@@ -4273,7 +4273,8 @@ def _header_region(rows: list[list[Word]], fmt=None) -> list[list[Word]]:
     PRIOR period's revenue. Sales (Revenues) read 1,516,811,244.12 for 2023 against a printed
     2,278,141,066.50, and the figure it took is this year's cost of sales.
     """
-    first = next((i for i, r in enumerate(rows) if _carries_amounts(r, fmt)), None)
+    # The page's folio is not its first figure (`_is_head_folio_row`).
+    first = _first_figure_row(rows, fmt)
     if first is not None:
         return rows[:first + 1]
     # No figure anywhere, so "above the figures" says nothing and the page fraction is all there is.
@@ -4352,6 +4353,130 @@ _FOLIO_SEP = re.compile(r"^[/／]$")
 _FOLIO_FOOT = 0.9
 
 
+# ...AND WHERE ITS HEAD ENDS: a folio printed at the TOP of the page stands above it. BHP prints
+# "128  BHP Annual Report 2026" over its income statement (sheet 131), Eni "284 ENI ANNUAL REPORT
+# 2025 …" (285), Press Metal a bare "311" (312) and Singtel a bare "144" (145). Each was read as
+# the page's first figure, so `_header_region` ended on it and the period headings and the
+# Group | Company band below it were never read: Eni's columns fell back to position, one year
+# off; Press Metal's and Singtel's Company columns were read as the Group's; and BHP's 128 kept a
+# phantom column of the titles' years alive, so every 2026 figure was filed under 2025.
+_FOLIO_HEAD = 0.1
+# A folio stands apart from the running header it is printed with — farther than words are spaced
+# (BHP's "128" is 0.028 of the width from "BHP", Eni's "284" 0.019 from "ENI"), and a numbered
+# section title is not ("1 Consolidated Financial Statements": 0.005).
+_FOLIO_APART = 0.012
+# The words of the page template (`pdf_extract._page_chrome` keys), for the build in progress:
+# a running header with its folio is a folio row only when every word of it is template.
+_CHROME_WORDS: ContextVar[frozenset[str]] = ContextVar("chrome_words", default=frozenset())
+
+
+# The sheet being read, for the build in progress: a folio at the FOOT is told from a figure by
+# the page sequence it follows (`_is_foot_folio_row`).
+_PAGE_INDEX: ContextVar[int | None] = ContextVar("page_index", default=None)
+# How far a folio may stand from its sheet's number (front matter, an inserted cover, a section
+# numbered on its own): OMV Petrom prints 213 on sheet 212, BHP 129 on sheet 132.
+_FOLIO_DRIFT = 15
+
+
+def _follows_the_sheet(folio: int) -> bool:
+    """Whether `folio` is a page number the sheet being read could print: near its own number, or
+    near twice it on a 2-up spread (Nornickel prints 276 | 277 on sheet 139)."""
+    index = _PAGE_INDEX.get()
+    if index is None:
+        return False
+    return (abs(folio - (index + 1)) <= _FOLIO_DRIFT
+            or abs(folio - 2 * (index + 1)) <= _FOLIO_DRIFT)
+
+
+def _folio_figures(tokens: list[Word], fmt=None) -> list[Word] | None:
+    """The page number printed at one end of a margin line, as its words — one ungrouped integer of
+    at most three digits, or a spread's two consecutive ones ("276 | 277") — when it is the line's
+    only figure (years and days aside), else None."""
+    figures = []
+    for w in tokens:
+        text = w.text.strip()
+        value = _num(text, fmt)
+        if value is not None and _is_money_like(text, fmt) and not _is_date_ish(value):
+            figures.append(w)
+    if not figures or len(figures) > 2 or not all(re.fullmatch(r"\d{1,3}", w.text.strip())
+                                                  for w in figures):
+        return None
+    figures.sort(key=lambda w: w.bbox.x0)
+    if len(figures) == 2:
+        between = [w for w in tokens if figures[0].bbox.x1 <= w.bbox.x0 <= figures[1].bbox.x0
+                   and w not in figures]
+        consecutive = int(figures[1].text) == int(figures[0].text) + 1
+        # "5 / 134" — the page of the total (ORLEN): the folio is the first.
+        of_total = (any(_FOLIO_SEP.match(w.text.strip()) for w in between)
+                    and int(figures[0].text) <= int(figures[1].text))
+        if not (consecutive or of_total):
+            return None
+    # At one END of the line, separators aside.
+    ordered = [w for w in sorted(tokens, key=lambda w: w.bbox.x0)
+               if w.text.strip() not in ("|", "/", "／")]
+    k = len(figures)
+    ids = {id(w) for w in figures}
+    if {id(w) for w in ordered[:k]} != ids and {id(w) for w in ordered[-k:]} != ids:
+        return None
+    return sorted(figures, key=lambda w: w.bbox.x0)
+
+
+def _chrome_word_set(page_chrome) -> frozenset[str]:
+    return frozenset(w for key in (page_chrome or ()) for w in _chrome_key(key).split())
+
+
+def _is_head_folio_row(tokens: list[Word], fmt=None) -> bool:
+    """A row in the top tenth of the page that is the page's folio: a lone ungrouped integer of at
+    most three digits, or one printed first or last on a running header, set apart from it, whose
+    every other word is the page template's (years aside)."""
+    if not tokens or max(w.bbox.y1 for w in tokens) > _FOLIO_HEAD:
+        return False
+    folio = _folio_figures(tokens, fmt)
+    if folio is None:
+        return False
+    ordered = sorted(tokens, key=lambda w: w.bbox.x0)
+    rest = [w for w in ordered if w not in folio and w.text.strip() not in ("|", "/", "／")]
+    if not rest:
+        return True
+    if _folio_apart(ordered, folio) < _FOLIO_APART:
+        return False
+    chrome = _CHROME_WORDS.get()
+    words = [_chrome_key(w.text) for w in rest]
+    words = [t for t in words if t and any(c.isalpha() for c in t)]
+    return bool(chrome) and bool(words) and all(t in chrome for t in words)
+
+
+def _folio_apart(ordered: list[Word], folio: list[Word]) -> float:
+    """How far the folio stands from the nearest word of its line."""
+    rest = [w for w in ordered if w not in folio and w.text.strip() not in ("|", "/", "／")]
+    if not rest:
+        return 1.0
+    if ordered.index(folio[0]) == 0 or ordered[0] in folio:
+        return min(w.bbox.x0 for w in rest) - max(w.bbox.x1 for w in folio)
+    return min(w.bbox.x0 for w in folio) - max(w.bbox.x1 for w in rest)
+
+
+# A FOOTER WITH ITS FOLIO. OMV Petrom closes each statement page with its own title and date and
+# the folio ("Consolidated statement of comprehensive income for the year ended December, 2025
+# 215"), Grupo Bimbo with the boilerplate sentence and the folio ("The accompanying notes are an
+# integral part of these consolidated financial statements. 16"). Neither is template — the one
+# changes with every page, the other moves — so neither was dropped, and the folio, or the title's
+# year, was read as a figure: OMV Petrom's 2025 was swept into its 2024 operating costs. At the
+# foot a real row can carry one small figure too, so the number must also follow the page sequence
+# and stand well apart, at the end of the line.
+_FOOT_APART = 0.02
+
+
+def _is_foot_folio_row(tokens: list[Word], fmt=None) -> bool:
+    if not tokens or min(w.bbox.y0 for w in tokens) < _FOLIO_FOOT:
+        return False
+    folio = _folio_figures(tokens, fmt)
+    if folio is None or not any(_follows_the_sheet(int(w.text)) for w in folio):
+        return False
+    ordered = sorted(tokens, key=lambda w: w.bbox.x0)
+    return len(ordered) == len(folio) or _folio_apart(ordered, folio) >= _FOOT_APART
+
+
 def _is_folio_row(row: list[Word], fmt=None) -> bool:
     """Whether this row is the page's folio and nothing else.
 
@@ -4370,6 +4495,8 @@ def _is_folio_row(row: list[Word], fmt=None) -> bool:
     tokens = [w for w in row if w.text.strip()]
     if (len(tokens) == 1 and re.fullmatch(r"\d{1,3}", tokens[0].text.strip())
             and tokens[0].bbox.y0 >= _FOLIO_FOOT):
+        return True
+    if _is_head_folio_row(tokens, fmt) or _is_foot_folio_row(tokens, fmt):
         return True
     if not any(_FOLIO_SEP.match(w.text.strip()) for w in row):
         return False
@@ -5318,7 +5445,7 @@ def column_headings(rows: list[list[Word]], value_bands: list[float], fmt=None,
     """
     if len(value_bands) < 2:
         return {}, []
-    first = next((i for i, row in enumerate(rows) if _carries_amounts(row, fmt)), None)
+    first = _first_figure_row(rows, fmt)
     if not first:
         return {}, []
     pitch = _pitch(value_bands)
@@ -8566,6 +8693,8 @@ def build_line_items(words: list[Word], **kwargs) -> tuple[list[LineItem], int]:
     a time, each on the basis its own heading names (`_equity_entity_blocks`)."""
     equity = kwargs.get("statement") == "changes_in_equity"
     token = _EQUITY_DATE_CAPTIONS.set(equity)
+    chrome_token = _CHROME_WORDS.set(_chrome_word_set(kwargs.get("page_chrome")))
+    index_token = _PAGE_INDEX.set(kwargs.get("page_index"))
     try:
         blocks = (_equity_entity_blocks(words, kwargs.get("number_format"),
                                         kwargs.get("page_fold", DETECT_FOLD))
@@ -8584,6 +8713,8 @@ def build_line_items(words: list[Word], **kwargs) -> tuple[list[LineItem], int]:
             items += got
         return items, ordinal
     finally:
+        _PAGE_INDEX.reset(index_token)
+        _CHROME_WORDS.reset(chrome_token)
         _EQUITY_DATE_CAPTIONS.reset(token)
 
 
@@ -9670,6 +9801,16 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
         # Drop running-header / statement-title / period-caption lines that leaked in as rows
         # (their only "value" is a date fragment) — never a genuine financial line.
         row_vals = [d for d in (_num(w.text, number_format) for w in value_words) if d is not None]
+        # THE RUNNING HEADER WITH ITS FOLIO (`_is_head_folio_row`): template words and the page
+        # number. BHP's odd pages print the navigation bar with "129" at its right end, under the
+        # balance sheet's 2025 column, and it was filed under other current assets with 129.
+        if on_face and label and (_is_head_folio_row([w for w in row if w.text.strip()],
+                                                     number_format)
+                                  or _is_foot_folio_row([w for w in row if w.text.strip()],
+                                                        number_format)):
+            if log:
+                log(f"extract:page={page_index}:running_header_with_folio_dropped({label[:40]!r})")
+            continue
         if (_is_noise_row(label, row_vals, steps, entity_signals, page_chrome)
                 and not (not on_face and _dated_balance_with_figures(label, row_vals))
                 # A ROW CAPTIONED BY ITS YEAR ("2026  $ 10,950") reads as nothing but a period

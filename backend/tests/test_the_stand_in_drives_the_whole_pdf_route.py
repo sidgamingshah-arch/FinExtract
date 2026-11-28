@@ -212,4 +212,7 @@ def test_end_to_end_the_whole_pdf_route_reads_the_script_and_does_not_fall_back(
     assert sorted(str(v.value_raw) for v in cash.values.values()) == ["1800", "2000"]
     assert all("whole_pdf:on_page" in v.confidence.flags for v in cash.values.values())
     whole = [c for c in rec.calls if c["schema"] == "WholePdfReply"]
-    assert whole and all(c["documents"][0]["report_pages"] == [0, 1] for c in whole)
+    # Every request carries the whole two-page filing, and the statements-alone part (the
+    # classifier now names page 1 a balance-sheet face, lane A) carries that face.
+    assert whole and all(c["documents"][0]["report_pages"] in ([0, 1], [1]) for c in whole)
+    assert any(c["documents"][0]["report_pages"] == [0, 1] for c in whole)

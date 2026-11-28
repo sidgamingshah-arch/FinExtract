@@ -232,6 +232,8 @@ def transpose_closing_balances(doc, *, log=None) -> int:
         log(f"extract:equity_matrix_total_columns={sorted(totals)}")
     cells: dict[str, dict[tuple[str, str], ExtractedValue]] = {}
     order: list[str] = []
+    printed = _balance_sheet_figures(doc, equity_pages)
+    shadowed = 0
     for when, row in balances:
         period = slot_of.get(when)
         if period is None:
@@ -243,6 +245,9 @@ def transpose_closing_balances(doc, *, log=None) -> int:
             if not component or component in totals:
                 continue
             basis = getattr(value.basis, "value", value.basis)
+            if value.value != 0 and (str(basis), period, value.value) in printed:
+                shadowed += 1
+                continue
             if component not in cells:
                 cells[component] = {}
                 order.append(component)
@@ -276,8 +281,36 @@ def transpose_closing_balances(doc, *, log=None) -> int:
             added += 1
     if log:
         log(f"extract:equity_matrix_transpose={added} component(s) "
-            f"current={dates[0]} prior={dates[1]}")
+            f"current={dates[0]} prior={dates[1]}"
+            + (f" printed_on_the_balance_sheet={shadowed}" if shadowed else ""))
     return added
+
+
+def _balance_sheet_figures(doc, equity_pages: set[int]) -> set[tuple[str, str, object]]:
+    """`(basis, period, figure)` of every figure the BALANCE SHEET's own pages printed.
+
+    A COMPONENT THE BALANCE SHEET PRINTED IS NOT RESTATED FROM THE MATRIX. The restatement only
+    stays behind the face when both name the same concept (`periods.summable`); where the face's
+    row was filed under another line, the restated figure filled the line the face "did not print"
+    and the one amount was counted twice. Dangote Cement 2024 (sheet 152) prints "Non-controlling
+    interest 53,202 / 34,806" in its balance sheet, read as an other reserve; once its equity
+    statements' columns were named (sheets 153-154) the transposed "Non-controlling interests"
+    added the same 53,202 / 34,806 again, and total equity came to 2,228,447 / 1,760,646 against
+    the printed 2,175,245 / 1,725,840. A cell is left out only when the face printed THAT figure,
+    for that basis and period, on a balance-sheet page; a zero is never matched."""
+    sheet_pages = {p.index for p in (doc.pages or ())
+                   if str(getattr(p, "statement", "") or "") == "balance_sheet"} - equity_pages
+    out: set[tuple[str, str, object]] = set()
+    if not sheet_pages:
+        return out
+    for row in (doc.line_items or ()):
+        for value in (row.values or {}).values():
+            if (value.value is None or value.provenance is None
+                    or value.provenance.page_index not in sheet_pages):
+                continue
+            basis = getattr(value.basis, "value", value.basis)
+            out.add((str(basis), str(value.period_label or ""), value.value))
+    return out
 
 
 # ── the movement rows, read down one column ─────────────────────────────────────────────────────

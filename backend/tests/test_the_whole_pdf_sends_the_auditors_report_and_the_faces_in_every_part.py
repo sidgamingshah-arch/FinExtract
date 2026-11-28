@@ -43,10 +43,14 @@ AUDITOR = {"688008_montage_2024_prc": range(147, 150), "000709_hesteel_2024_prc"
 #: of them carries, and the part that holds the statement faces alone (every page classified a
 #: face, a continuation it did not name included: 000709's p93, 688008's report pages 145-149).
 #: (With the classifier's statement and note pages only, they were [64, 63], [73, 73], [94],
-#: [94, 93] and [58, 58].)
+#: [94, 93] and [58, 58].) One page of each mainland auditor's report is no face any more (a face
+#: page that prints no amount is not a face, log "not_a_face(no_amounts)"): 000709's
+#: sheet 80 (printed 79, "五、管理层和治理层对财务报表的责任") and 300319's sheet 96 (printed 97,
+#: the auditor's responsibilities), so their faces-alone part is one page shorter (22 -> 21,
+#: 20 -> 19). The page is still sent: every page is.
 PARTS = {"688008_montage_2024_prc": ([97, 97, 96], 17, 22),
-         "000709_hesteel_2024_prc": ([81, 81, 80], 17, 22),
-         "300319_maijie_2024_prc": ([76, 76, 74], 19, 20), "hkex_1966_ar": ([98, 98, 96], 11, 11),
+         "000709_hesteel_2024_prc": ([81, 81, 80], 17, 21),
+         "300319_maijie_2024_prc": ([76, 76, 74], 19, 19), "hkex_1966_ar": ([98, 98, 96], 11, 11),
          "hkex_kaming_2025_26": ([85, 84], 7, 7)}
 #: What one page costs a request as a picture, as the audit estimated it (the text is counted by
 #: the app's own estimator); the window the requests are measured against.

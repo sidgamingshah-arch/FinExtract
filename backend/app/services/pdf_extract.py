@@ -152,7 +152,111 @@ def _chrome_key(text: str) -> str:
     return " ".join(_re.sub(r"\d+", "", str(text or "")).split()).casefold()
 
 
-def _page_chrome(pdf, targets) -> tuple[frozenset[str], dict[int, tuple[tuple[float, ...], ...]]]:
+# THE NAVIGATION A REPORT PRINTS ON EVERY PAGE — a side menu or a row of section tabs — is found by
+# where it is printed and how often, not by what it says. Atlas Copco runs a menu down the left of
+# every financial page (x 28-142 of 1032: "Consolidated income statement", "Consolidated balance
+# sheet", "Notes", "Parent company"), Nokia down the right ("Contents / Business overview / … /
+# Notes to the consolidated financial statements"), Repsol a row of eight tabs across the top.
+# None is a horizontal strip naming an Indian report section, so `classify._navigation_strip` kept
+# them: Atlas Copco's "Consolidated balance sheet" entry was read as the title of about fifty notes
+# pages, which then became balance-sheet faces; Nokia's entries were glued into the captions they
+# share a baseline with ("Translation differences Business overview"); Repsol's eight tabs filled
+# the whole title zone. A line is navigation when it is printed, with the same words, at the same
+# place on at least `_NAV_MIN_PAGES` pages, in a side band or the head or foot band, and when the
+# page prints at least `_NAV_MIN_ITEMS` such lines in that band (one band down a side, one baseline
+# across the head or foot). A running header or a notes banner is ONE line and is never navigation;
+# a statement title is printed on one or two pages, not five.
+_NAV_SIDE = 0.2
+# A row of tabs is printed in the outer margin, above the running header: Repsol's at 0.024-0.040
+# of the height. A table that runs over many pages repeats its column headings lower, just under the
+# running header — 000709's guarantee schedule at 0.094 on eight pages — and is no menu.
+_NAV_HEAD = 0.06
+_NAV_FOOT = 0.94
+# The entries of a side menu are stacked close: Atlas Copco's 0.02-0.03 apart, Nokia's 0.044. Three
+# lines at the same places down the margin of a section (a heading at 0.06, a sub-heading at 0.59, a
+# footer at 0.97, Asian Paints' sustainability pages) are not a menu.
+_NAV_STACK = 0.06
+_NAV_MIN_PAGES = 5
+_NAV_GRID = 0.004            # the same place: on a grid of 0.4% of the page
+_NAV_MIN_ITEMS = 3
+_NAV_ROW = 0.006             # the tabs of one strip share a baseline
+# A TABLE'S COLUMN HEADINGS ARE NOT A MENU. A 2-up statement spread prints the right page's
+# "As at / 31st March, 2025 / 31st March, 2024 / Particulars / Note" in the sheet's outer fifth, at
+# the same place on every statement page: Hindustan Unilever's sheets 143, 184 and 185 lost the
+# period heading of their right half that way, the half was no longer seen to continue the
+# balance sheet, and the Group's equity and liabilities went unread. A side menu names sections in
+# words: a line down a side that is a date or a year alone is a column heading, and so, in any
+# band, is a line of column-heading vocabulary alone ("Note", "Particulars", "As at", "(₹ in
+# crores)", "ThUS$"). A menu entry that names the year ("Nokia in 2025") is still a menu entry. (A running header across the head may name the
+# year — "ENI ANNUAL REPORT 2025 | REPORT | FINANCIAL STATEMENTS" — and stays template.)
+_NAV_DATED = re.compile(
+    r"^\s*(?:as\s+(?:at|on)\s+|(?:for\s+the\s+)?(?:year|period|quarter)s?\s+ended\s+)?"
+    r"(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+)?"
+    r"(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?(?:19|20)\d{2}\*?\s*$", re.I)
+_NAV_HEADING = re.compile(
+    r"^\s*\(?\s*(?:note|note\s+no\.?|particulars|as\s+at|as\s+on|(?:for\s+the\s+)?(?:year|period)s?\s+ended"
+    r"|amounts?(?:\s+in\b.*)?|(?:\S+\s+)?in\s+.*(?:crores?|lakhs?|millions?|thousands?|billions?).*"
+    r"|rs\.?|₹|ths?us\$|us\$|\$)\s*\)?\s*$", re.I)
+
+
+def navigation_template(pages) -> dict[int, list[tuple[float, float, float, float]]]:
+    """The navigation lines of each page, as page-relative boxes — see above.
+
+    `pages` is an iterable of `(index, width, height, lines)`, each line `(text, (x0, y0, x1, y1))`
+    in page units."""
+    from collections import defaultdict
+
+    seen: dict[tuple, set[int]] = defaultdict(set)
+    found: dict[int, list[tuple]] = defaultdict(list)
+    for index, width, height, lines in pages:
+        if not width or not height:
+            continue
+        for text, box in lines:
+            text = str(text or "")
+            if not text.strip() or _CHROME_AMOUNT.search(text) or _NAV_HEADING.match(text):
+                continue
+            key = _chrome_key(text)
+            if not key or not any(c.isalpha() for c in key):
+                continue
+            x0, y0, x1, y1 = box[0] / width, box[1] / height, box[2] / width, box[3] / height
+            band = ("L" if x1 <= _NAV_SIDE else "R" if x0 >= 1.0 - _NAV_SIDE
+                    else "T" if y1 <= _NAV_HEAD else "B" if y0 >= _NAV_FOOT else None)
+            if band is None or (band in ("L", "R") and _NAV_DATED.match(text)):
+                continue
+            sig = (key, band, round(x0 / _NAV_GRID), round(y0 / _NAV_GRID))
+            seen[sig].add(index)
+            found[index].append((sig, band, (x0, y0, x1, y1)))
+    out: dict[int, list[tuple[float, float, float, float]]] = {}
+    for index, entries in found.items():
+        nav = [(sig[0], band, box) for sig, band, box in entries
+               if len(seen[sig]) >= _NAV_MIN_PAGES]
+        keep: list[tuple[float, float, float, float]] = []
+        # A MENU NAMES SEVERAL PLACES: at least `_NAV_MIN_ITEMS` DIFFERENT entries. The same cell
+        # repeated down a table printed over many pages at the same place — 000709's guarantee
+        # note prints "否" (no) in its last column on nine pages — is a table, not a menu.
+        for band in ("L", "R"):
+            mine = sorted(((key, box) for key, b, box in nav if b == band), key=lambda e: e[1][1])
+            run: list[tuple] = []
+            for entry in mine + [None]:
+                if entry is not None and (not run or entry[1][1] - run[-1][1][1] <= _NAV_STACK):
+                    run.append(entry)
+                    continue
+                if len({key for key, _box in run}) >= _NAV_MIN_ITEMS:
+                    keep += [box for _key, box in run]
+                run = [entry] if entry is not None else []
+        for band in ("T", "B"):
+            mine = [(key, box) for key, b, box in nav if b == band]
+            for key, box in mine:
+                row = {k for k, o in mine if abs(o[1] - box[1]) <= _NAV_ROW}
+                if len(row) >= _NAV_MIN_ITEMS:
+                    keep.append(box)
+        if keep:
+            out[index] = keep
+    return out
+
+
+def _page_chrome(pdf, targets, nav_out: dict | None = None
+                 ) -> tuple[frozenset[str], dict[int, tuple[tuple[float, ...], ...]]]:
     """The captions this filing prints at the top or the FOOT of page after page — its template,
     as ``(keys, foot_boxes)``: the keys every band contributes, and — for the FOOT band only —
     where on each page those lines are printed, in the page-relative box the word reader uses.
@@ -185,6 +289,7 @@ def _page_chrome(pdf, targets) -> tuple[frozenset[str], dict[int, tuple[tuple[fl
     tops: dict[str, list[float]] = {}
     # page -> the foot-band lines found on it, as (key, page-relative box).
     feet: dict[int, list[tuple[str, tuple[float, float, float, float]]]] = {}
+    nav_pages: list[tuple] = []
     for ps in targets:
         if ps.index >= pdf.page_count:
             continue
@@ -192,7 +297,12 @@ def _page_chrome(pdf, targets) -> tuple[frozenset[str], dict[int, tuple[tuple[fl
             page = pdf[ps.index]
             width = max(page.rect.width, 1.0)
             height = max(page.rect.height, 1.0)
-            for line in _text_lines(page):
+            page_lines = _text_lines(page)
+            nav_pages.append((ps.index, width, height,
+                              [("".join(sp.get("text", "") for sp in ln.get("spans", [])),
+                                tuple(ln.get("bbox") or (0, 0, 0, 0))) for ln in page_lines
+                               if _dir_rotation(ln.get("dir")) in (0, 360)]))
+            for line in page_lines:
                 box = line.get("bbox") or (0, 0, 0, 0)
                 head = box[3] / height <= _CHROME_BAND
                 foot = box[1] / height >= _CHROME_FOOT_BAND
@@ -220,6 +330,10 @@ def _page_chrome(pdf, targets) -> tuple[frozenset[str], dict[int, tuple[tuple[fl
                  and max(tops[k]) - min(tops[k]) <= _CHROME_FOOT_ALIGN}
     boxes = {page: tuple(box for key, box in found if key in foot_keys)
              for page, found in feet.items()}
+    # The navigation lines (`navigation_template`), by page, for the caller that asks: their words
+    # are refused by box, as the foot template's are, on the pages the caller chooses.
+    if nav_out is not None:
+        nav_out.update(navigation_template(nav_pages))
     return (frozenset(keys | foot_keys),
             {page: found for page, found in boxes.items() if found})
 
@@ -432,6 +546,48 @@ def _join_split_figures(words: list[tuple]) -> list[tuple]:
     return _join_spaced_open_brackets(_join_spaced_thousands(words))
 
 
+# TEXT PRINTED SIDEWAYS IN THE MARGIN OF AN UPRIGHT PAGE IS NOT THE PAGE'S TEXT. An ASX
+# announcement stamps "For personal use only" down the left edge of every page (BHP 2026), Ryanair
+# prints its ribbon "RYANAIR GROUP ANNUAL REPORT 2026" up the left margin, Singtel and Sasol their
+# section tabs down the right edge. Each word box is tall, so it joined whichever body row lies at
+# its centre: BHP's "Profit after taxation" became "only Profit after taxation" and was swept into
+# operating expenses (13,026 inside operating profit), Ryanair's "RYANAIR" took each page's folio
+# as a figure, and Singtel's tab "Overview" split the title "CONSOLIDATED STATEMENT / OF
+# COMPREHENSIVE INCOME". The line's own writing direction says it is sideways and its box says it
+# is in the margin; a sideways column heading inside a table is neither in the margin nor dropped.
+_SIDE_MARGIN = 0.1
+
+
+def in_side_margin(box, width: float) -> bool:
+    """Whether a line box (page units) lies wholly in the left or right tenth of the page."""
+    return box[2] <= _SIDE_MARGIN * width or box[0] >= (1.0 - _SIDE_MARGIN) * width
+
+
+# A page whose sideways text is not confined to its margins prints a table or a half sideways
+# (JSW Steel's sheet 219: the equity statement set a quarter-turn, its title drawn up the left
+# edge); its margin lines are that table's, and nothing is dropped.
+_SIDEWAYS_BODY_CHARS = 40
+
+
+def margin_only_sideways(lines, width: float) -> bool:
+    """Whether every sideways line of a page (`(box, rotation, chars)`) stands in its side margins."""
+    body = sum(chars for box, rot, chars in lines
+               if rot not in (0, 360) and not in_side_margin(box, width))
+    return body < _SIDEWAYS_BODY_CHARS
+
+
+def _sideways_margin_boxes(page, w: float) -> list[tuple[float, float, float, float]]:
+    """The boxes of the text lines an UPRIGHT page draws at another angle in its side margins,
+    when that is the only sideways text it prints."""
+    lines = [(tuple(ln.get("bbox") or (0.0, 0.0, 0.0, 0.0)), _dir_rotation(ln.get("dir")),
+              sum(len(sp.get("text", "").strip()) for sp in ln.get("spans", [])))
+             for ln in _text_lines(page)]
+    if not margin_only_sideways(lines, w):
+        return []
+    return [box for box, rot, chars in lines
+            if rot not in (0, 360) and chars and in_side_margin(box, w)]
+
+
 def _native_words(page, w: float, h: float, rotation: int | None = None) -> list[Word]:
     """The page's words, in reading space, with the words drawn at some OTHER angle removed.
 
@@ -448,10 +604,20 @@ def _native_words(page, w: float, h: float, rotation: int | None = None) -> list
     rot = text_rotation(page) if rotation is None else rotation
     upright = rot in (0, 360)
     lines: list[tuple[tuple[float, float, float, float], int]] = []
+    margin: list[tuple[float, float, float, float]] = []
     if not upright:
         lines = [(tuple(ln.get("bbox") or (0.0, 0.0, 0.0, 0.0)), _dir_rotation(ln.get("dir")))
                  for ln in _text_lines(page)
                  if any(sp.get("text", "").strip() for sp in ln.get("spans", []))]
+    else:
+        margin = _sideways_margin_boxes(page, w)
+        if margin:
+            # Each word is matched to ITS line (`_rotation_at`, the smallest box that holds it):
+            # BHP's stamp line spans the left edge from y 277 to 565 and the captions start
+            # inside that box, so a box test alone dropped "Profit" of "Profit after taxation".
+            lines = [(tuple(ln.get("bbox") or (0.0, 0.0, 0.0, 0.0)), _dir_rotation(ln.get("dir")))
+                     for ln in _text_lines(page)
+                     if any(sp.get("text", "").strip() for sp in ln.get("spans", []))]
     out: list[Word] = []
     words = page.get_text("words")
     overdrawn = _overdrawn_words(page)
@@ -467,7 +633,10 @@ def _native_words(page, w: float, h: float, rotation: int | None = None) -> list
             continue
         if lines:
             at = _rotation_at(lines, (x0, y0, x1, y1))
-            if at is not None and at != rot:
+            if at is not None and at != rot and (not upright or any(
+                    bx0 - 0.5 <= (x0 + x1) / 2 <= bx1 + 0.5
+                    and by0 - 0.5 <= (y0 + y1) / 2 <= by1 + 0.5
+                    for bx0, by0, bx1, by1 in margin)):
                 continue
         page_box = BBox(x0=_clamp(x0 / w), y0=_clamp(y0 / h),
                         x1=_clamp(x1 / w), y1=_clamp(y1 / h))
@@ -578,8 +747,10 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
     number_format = _resolve_number_format(ctx, doc)
     # The page template is learnt from the pages an ordinary run reads, so a widened page cannot
     # change what is chrome on them.
+    chrome_nav: dict = {}
     chrome, chrome_feet = _page_chrome(
-        pdf, [t for t in targets if int(getattr(t, "index", -1)) not in widened_pages])
+        pdf, [t for t in targets if int(getattr(t, "index", -1)) not in widened_pages],
+        nav_out=chrome_nav)
     doc.page_chrome = sorted(chrome)
     if chrome:
         ctx.log(f"extract:page_chrome={sorted(chrome)[:6]}")
@@ -790,6 +961,12 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
             # Text drawn sideways is read in reading space; the page records the angle so the
             # run is auditable and the viewer knows the page is not upright.
             rot = text_rotation(page)
+            if rot and (ps.evidence or {}).get("spread"):
+                # A SHEET WITH AN UPRIGHT HALF AND A SIDEWAYS HALF (`classify._mixed_rotation`):
+                # read as it lies, the classifier's fold applies, and its sideways half is read in
+                # its own frame like any other (`_spread_batches`).
+                ctx.log(f"extract:page={ps.index}:mixed_rotation_spread(text_rotation={rot})")
+                rot = 0
             if rot:
                 ps.rotation = rot
                 ctx.log(f"extract:page={ps.index}:text_rotation={rot}")
@@ -802,6 +979,13 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
         # the face reader cannot build a row out of the boilerplate's wrapped halves and the notes
         # reader cannot read it as a note's prose.
         feet = chrome_feet.get(ps.index) or ()
+        # THE NAVIGATION IS TAKEN OFF A STATEMENT'S FACE, where its words were glued into captions
+        # (Nokia: "Translation differences Business overview"). Not off a notes page: there the
+        # note tables are read as before, so no note-sourced figure moves (measured on Gamma
+        # Civic, whose tab strip runs over its notes: taken off, its notes read a prior-year
+        # other-financial-assets total that the fill then added to the 2024 current assets).
+        if ps.kind == PageKind.FACE and chrome_nav.get(ps.index):
+            feet = tuple(feet) + tuple(chrome_nav[ps.index])
         if feet:
             words, before = _without_foot_chrome(words, feet), len(words)
             if len(words) != before:
@@ -1006,6 +1190,12 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
                             str(evidence.get("matched_title") or "") or None)]
                 ctx.log(f"extract:page={ps.index}:split_statement_at={split_y:.3f}"
                         f"({prior_statement}->{ps.statement})")
+        below_title = None
+        if override_batches is None and spread_batches is None and ps.kind == PageKind.FACE:
+            cut = _split_at_closing_title(batches, evidence, ps.statement, ps.index, ctx.log)
+            if len(cut) > len(batches):
+                below_title = len(cut) - 1
+            batches = cut
 
         items = []
         # What the reader decided each batch's entity from (see `build_line_items(scope_out=)`).
@@ -1024,6 +1214,17 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
             # ONLY THE FIRST BATCH OF A PAGE can continue the previous page's caption: a second
             # batch begins at a mid-page statement title, so its first row is not the page's.
             # And only from the page immediately before, read as the SAME statement.
+            if (page_scope is None and batch_index == below_title and reader_scopes
+                    and reader_scopes[-1].get("entity") in ("company", "consolidated")
+                    and reader_scopes[-1].get("rule") != "default"):
+                # THE STATEMENT BELOW A CLOSING TITLE IS PRINTED BY THE SAME ENTITY AS THE ONE
+                # ABOVE IT, when neither the classifier nor its own words name one. Sasol's sheet
+                # 119 prints Sasol Limited's balance sheet over its income statement: the balance
+                # sheet is the Company's by its investments in subsidiaries, and the income
+                # statement, cut off below "INCOME STATEMENT", prints no such line — read on the
+                # consolidated default, its taxation (-25 / -114) was added to the group's.
+                page_scope = reader_scopes[-1]["entity"]
+                ctx.log(f"extract:page={ps.index}:entity_scope_carried_below_title({page_scope})")
             spliced: list[str] = []
             carry = None
             if (batch_index == 0 and carried is not None
@@ -1167,6 +1368,72 @@ def in_sideways_half_frame(words, lo: float, hi: float, rotation: int) -> list:
     return out
 
 
+# A statement heads its columns with two periods, a US filing's income statement with three; a
+# line naming four years or more is a multi-year summary's heading (a five-year record).
+_SUMMARY_YEARS = 4
+_YEAR_WORD = re.compile(r"^[(\[]?((?:19|20)\d{2})[)\]]?[*,.:;]?$")
+
+
+def _prints_many_years(words) -> bool:
+    """Whether some printed line of `words` heads `_SUMMARY_YEARS` or more distinct years."""
+    years = sorted(((w.bbox.y0 + w.bbox.y1) / 2, m.group(1)) for w in words
+                   if (m := _YEAR_WORD.match(w.text.strip())))
+    line: set[str] = set()
+    last = None
+    for y, year in years:
+        if last is not None and y - last > 0.004:
+            line = set()
+        line.add(year)
+        last = y
+        if len(line) >= _SUMMARY_YEARS:
+            return True
+    return False
+
+
+def _split_at_closing_title(batches: list, evidence: dict, statement, page_index: int,
+                            log) -> list:
+    """`batches` with the last one cut at the page's CLOSING title (`classify._closing_statement`)
+    when that title opens another statement than the page's own: the rows below it are read as
+    their own batch, under that statement, its entity and its title.
+
+    WHY. A statement that starts part-way down a page was only handed on to the next page; its rows
+    on this page were read under the first statement, with the first statement's sections still
+    open. Canadian Natural prints its statement of changes in equity under its comprehensive income
+    (index 65): every equity row — the opening balance, the dividends, the buybacks — was read as an
+    income-statement row and swept into other operating expenses. Siemens prints its comprehensive
+    income under the income statement (42): the "Attributable to" block above the title stayed
+    open, and every OCI row was refused as printed in another section.
+
+    NOT A SECOND PRINTING OF THE SAME STATEMENT. A mainland filing closes a page with the parent
+    company's version of the statement it opened with (000709 p88, 合并现金流量表 then
+    母公司现金流量表), and `row_reconstruct` already switches the basis at that title; those pages
+    are read as they always were. The test is on the statement as printed, so a comprehensive
+    income printed under a profit and loss — filed under the same statement — is cut."""
+    closing_y = evidence.get("closing_title_y")
+    printed = evidence.get("closing_statement_printed")
+    own = getattr(statement, "value", statement)
+    if (not batches or not printed or printed == own
+            or not isinstance(closing_y, (int, float)) or not 0.0 < closing_y < 0.98):
+        return batches
+    words, stmt, scope, title = batches[-1]
+    above = [w for w in words if (w.bbox.y0 + w.bbox.y1) / 2 < closing_y]
+    below = [w for w in words if (w.bbox.y0 + w.bbox.y1) / 2 >= closing_y]
+    if not above or not below:
+        return batches
+    if _prints_many_years(words):
+        # A MULTI-YEAR SUMMARY IS NOT TWO STATEMENTS. Jerónimo Martins' "Financial Performance
+        # 2021-2025" (sheet 41) heads a balance-sheet block and an "Income Statement" block with
+        # five years each; cut, the share count printed under it (629,293,220) was read as an
+        # income-statement row and swept into the operating costs. The page is left as it was read.
+        log(f"extract:page={page_index}:closing_title_kept(multi_year_table)")
+        return batches
+    closing = evidence.get("closing_statement") or printed
+    log(f"extract:page={page_index}:split_at_closing_title={closing_y:.3f}({own}->{closing})")
+    return batches[:-1] + [(above, stmt, scope, title),
+                           (below, closing, evidence.get("scope_after_closing_title") or scope,
+                            str(evidence.get("closing_title") or "") or None)]
+
+
 def _spread_batches(words, spread: dict, page_index: int, source_kind: str, off,
                     notes_chapter, log, sideways=None) -> tuple[list, dict]:
     """The face batches of a 2-up spread page, one per face half (two where a statement ends part
@@ -1221,7 +1488,9 @@ def _spread_batches(words, spread: dict, page_index: int, source_kind: str, off,
         after = [w for w in half_words if w not in before] if before else half_words
         if before and after:
             batches.append((before, prior, ev.get("scope_before_title"), None))
-        batches.append((after, half.get("statement"), half.get("scope"), title))
+        batches.extend(_split_at_closing_title(
+            [(after, half.get("statement"), half.get("scope"), title)], ev, half.get("statement"),
+            page_index, log))
         log(f"extract:page={page_index}:spread_{side}=({half.get('statement')},"
             f"{half.get('scope') or '-'}{',split' if before and after else ''})")
     return batches, notes

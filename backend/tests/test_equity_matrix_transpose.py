@@ -316,3 +316,38 @@ def test_two_printed_components_on_one_template_line_still_add():
              _row("Statutory surplus reserve", 107, "1883822", "1897880", restated=True)]
     assert concept_value(group, "consolidated", "current") == -3247132.0
     assert concept_value(group, "consolidated", "prior") == -1698356.0
+
+
+def test_a_component_the_balance_sheet_printed_is_not_restated_from_the_matrix():
+    """Dangote Cement 2024, Naira million: the balance sheet (sheet 152) prints "Non-controlling
+    interest 53,202 / 34,806" and the equity statement (sheet 153) closes its "Non-controlling
+    interests" column at the same figures. The face row was filed under another line, so the
+    restated one filled the line the face "did not print" and total equity counted the 53,202
+    twice (2,228,447 against the printed 2,175,245). A component the balance sheet printed for that
+    basis and period is left to the face; one it did not print is still restated."""
+    cols = ("Share capital", "Retained earnings", "Non-controlling interests", "Total equity")
+    face = LineItem(source_label="Non-controlling interest", ordinal=0, role=LineRole.LINE,
+                    source=ValueSource.MACHINE)
+    for period, amount in (("current", "53202"), ("prior", "34806")):
+        face.set_value(ExtractedValue(
+            value_raw=Decimal(amount), value=Decimal(amount), basis=Basis.CONSOLIDATED,
+            period_label=period, period_display=period, column_index=0,
+            provenance=Provenance(page_index=152, bbox=BBox(x0=0, y0=0, x1=1, y1=1))))
+    doc = _Doc([
+        face,
+        _balance("Balance at 1 January 2023", "2023-01-01", 153,
+                 dict(zip(cols, ("8520", "1000000", "30000", "1038520")))),
+        _movement("Profit for the year", 153, {"Retained earnings": "98626"}),
+        _balance("Balance at 31 December 2023", "2023-12-31", 153,
+                 dict(zip(cols, ("8520", "1098626", "34806", "1141952")))),
+        _movement("Profit for the year", 153, {"Retained earnings": "-71580"}),
+        _balance("Balance at 31 December 2024", "2024-12-31", 153,
+                 dict(zip(cols, ("8437", "1027046", "53202", "1088685")))),
+    ], pages=(153,))
+    doc.pages.append(_Page(152, "balance_sheet"))
+    logs: list[str] = []
+    assert transpose_closing_balances(doc, log=logs.append) == 2
+    rows = _transposed(doc)
+    assert set(rows) == {"Share capital", "Retained earnings"}
+    assert _values(rows["Retained earnings"]) == {"current": "1027046", "prior": "1098626"}
+    assert any("printed_on_the_balance_sheet=2" in m for m in logs), logs

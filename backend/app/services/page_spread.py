@@ -190,6 +190,210 @@ def halves(words, centre: float):
     return left, right
 
 
+# ── two tables printed side by side on ONE printed page ──────────────────────────────────────
+# A LANDSCAPE PAGE OFTEN SETS ONE PRINTED PAGE IN TWO TABLES, side by side: the income statement
+# beside the statement of comprehensive income, the assets beside the equity and liabilities, the
+# operating and investing cash flows beside the financing ones. Measured in the 50-country test on
+# six filings, every statement page of each: Atlas Copco 2025 (sheets 105-108), Novo Nordisk 2025
+# (82-84), Nokia 2025 (199-202), Air Astana 2025 (117, 119, 121), Grupo Bimbo 2025 (11, 12, 15)
+# and UCB 2025 (190-192). The gap between the left table's last figure column and the right
+# table's captions is 0.007 to 0.020 of the width — far under `_MIN_GUTTER` — and a running header,
+# a title or a navigation word crosses it, so `gutter_x` found no fold; where it found one it was a
+# wider band INSIDE the left table (Atlas Copco 105: between the Note column and the figures), and
+# the left half kept captions without a single figure. Read whole, each printed line became one
+# row of both tables: Novo Nordisk's "Deferred income tax assets" carried total equity 194,047 /
+# 143,486, and the right table's captions were dropped.
+#
+# THE TABLES ARE FOUND BY THEIR COLUMN HEADINGS, NOT BY EMPTY SPACE. Each of the two tables prints
+# its own heading of periods ("Note 2025 2024", "Dec. 31, 2025 Dec. 31, 2024") and its own column
+# of captions down its own left edge. Two heading groups naming the SAME periods, one wholly to
+# the right of the other, with a caption column starting between them, are two tables; the cut is
+# the clearest vertical line between the left table's last figure column and the right table's
+# captions, however narrow. A table with a Group | Company band prints its periods twice too, but
+# nothing between the two groups is a caption — the first thing right of the Group columns on
+# every row is a Company figure — so it is never cut.
+_YEAR = re.compile(r"^[(\[]?((?:19|20)\d{2})[)\]]?[*,.:;]?$")
+_DATE_WORD = re.compile(
+    r"^(?:\d{1,2}(?:st|nd|rd|th)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|"
+    r"july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[.,]*$", re.I)
+_LETTER = re.compile(r"[^\W\d_]")
+# Rows the right table's own caption column must start on, as `_MIN_CAPTION_ROWS` for a spread.
+_TABLE_CAPTION_ROWS = 6
+# How far apart the left edges of one caption column's rows may lie (indented sub-captions).
+_TABLE_CAPTION_SPREAD = 0.02
+# Rows each table must print a figure on: a half of captions and no figures is not a table.
+_TABLE_FIGURE_ROWS = 3
+
+
+def _lines(words) -> list[list]:
+    """The words grouped into printed lines by their centres, each line in reading order."""
+    if not words:
+        return []
+    heights = sorted(w.bbox.y1 - w.bbox.y0 for w in words)
+    tol = max(heights[len(heights) // 2] * 0.5, 0.002)
+    out: list[list] = []
+    for w in sorted(words, key=lambda w: (w.bbox.y0 + w.bbox.y1) / 2):
+        cy = (w.bbox.y0 + w.bbox.y1) / 2
+        if out and cy - out[-1][0] <= tol:
+            out[-1][1].append(w)
+        else:
+            out.append([cy, [w]])
+    return [sorted(line, key=lambda w: w.bbox.x0) for _cy, line in out]
+
+
+def _period_groups(lines) -> list[tuple[tuple[str, ...], float, float]]:
+    """Each run of period headings printed on one line — two or more distinct years read left to
+    right, with at most a date's day and month between two of them — as `(years, x0, x1)`."""
+    groups = []
+    for line in lines:
+        i = 0
+        while i < len(line):
+            m = _YEAR.match(line[i].text.strip())
+            if not m:
+                i += 1
+                continue
+            years, first, last, last_i, j, between = [m.group(1)], line[i], line[i], i, i + 1, 0
+            while j < len(line):
+                t = line[j].text.strip()
+                ym = _YEAR.match(t)
+                if ym:
+                    years.append(ym.group(1))
+                    last, last_i, between = line[j], j, 0
+                elif _DATE_WORD.match(t) and between < 3:
+                    between += 1
+                else:
+                    break
+                j += 1
+            if len(years) >= 2 and len(set(years)) == len(years):
+                groups.append((tuple(years), first.bbox.x0, last.bbox.x1))
+            i = last_i + 1
+    return groups
+
+
+def _is_caption_word(text: str) -> bool:
+    return _is_wordy(text) and bool(_LETTER.search(text or "")) and not _YEAR.match(text.strip())
+
+
+def _caption_edge(lines, after: float, before: float) -> float | None:
+    """The left edge of a caption column that starts right of `after` and left of `before`: the
+    leftmost x where at least `_TABLE_CAPTION_ROWS` lines print, as the first thing right of
+    `after`, a caption word starting within `_TABLE_CAPTION_SPREAD`."""
+    starts = []
+    for line in lines:
+        nxt = next((w for w in line if w.bbox.x0 > after), None)
+        if nxt is not None and nxt.bbox.x0 < before and _is_caption_word(nxt.text):
+            starts.append(nxt.bbox.x0)
+    starts.sort()
+    for k, x in enumerate(starts):
+        if sum(1 for s in starts[k:] if s <= x + _TABLE_CAPTION_SPREAD) >= _TABLE_CAPTION_ROWS:
+            return x
+    return None
+
+
+def _clearest_cut(words, lo: float, hi: float, *, step: float = 0.001) -> float | None:
+    """The x in `[lo, hi]` that the fewest words cross, at the middle of the widest such run."""
+    if hi <= lo:
+        return None
+    best, runs, x, start = None, [], lo, None
+    samples = []
+    while x <= hi + 1e-9:
+        samples.append((x, sum(1 for w in words if w.bbox.x0 < x < w.bbox.x1)))
+        x += step
+    best = min(n for _x, n in samples)
+    for x, n in samples:
+        if n == best and start is None:
+            start = x
+        elif n != best and start is not None:
+            runs.append((start, x - step))
+            start = None
+    if start is not None:
+        runs.append((start, samples[-1][0]))
+    a, b = max(runs, key=lambda r: r[1] - r[0])
+    return (a + b) / 2
+
+
+def _figure_lines(lines, x0: float, x1: float) -> int:
+    """How many lines print a figure (not a year) between `x0` and `x1`."""
+    return sum(1 for line in lines
+               if any(x0 <= (w.bbox.x0 + w.bbox.x1) / 2 < x1 and not _is_wordy(w.text)
+                      and any(c.isdigit() for c in w.text) and not _YEAR.match(w.text.strip())
+                      for w in line))
+
+
+def table_cut(words) -> float | None:
+    """The x between two tables printed side by side on one page, or None — see above."""
+    if len(words) < 2 * _MIN_WORDS_PER_HALF:
+        return None
+    lines = _lines(words)
+    groups = _period_groups(lines)
+    if len(groups) < 2:
+        return None
+    tried: set[float] = set()
+    for years, _a0, a1 in sorted(groups, key=lambda g: g[2]):
+        for years_b, b0, _b1 in sorted(groups, key=lambda g: g[1]):
+            if years_b != years or b0 <= a1:
+                continue
+            edge = _caption_edge(lines, a1, b0)
+            if edge is None:
+                continue
+            cut = _clearest_cut(words, a1, edge)
+            if cut is None or round(cut, 3) in tried:
+                continue
+            tried.add(round(cut, 3))
+            if any(g0 < cut < g1 for _y, g0, g1 in groups):
+                continue
+            left, right = halves(words, cut)
+            if len(left) < _MIN_WORDS_PER_HALF or len(right) < _MIN_WORDS_PER_HALF:
+                continue
+            if not _covers_the_height(words, cut):
+                continue
+            if not (_has_own_caption_column(left, 0.0, cut)
+                    and _has_own_caption_column(right, cut, 1.0)):
+                continue
+            if (_figure_lines(lines, 0.0, cut) < _TABLE_FIGURE_ROWS
+                    or _figure_lines(lines, edge, 1.0) < _TABLE_FIGURE_ROWS):
+                continue
+            return cut
+    return None
+
+
+def fold_cuts_a_table(words, fold: float) -> bool:
+    """Whether a spread's fold falls INSIDE a table: some heading of periods stands right of the
+    fold with no caption column between the fold and it, so its captions are left of the fold.
+
+    A 2-up spread's right page starts with its own captions at its own margin, and every heading of
+    periods on it has that caption column to its left, right of the fold. Atlas Copco 105 was given
+    a fold at 0.4875, between the income statement's Note column and its "2025 2024" figures: the
+    first thing right of that fold on every line is a figure."""
+    lines = _lines(words)
+    return any(x0 > fold and _caption_edge(lines, fold, x0) is None
+               for _years, x0, _x1 in _period_groups(lines))
+
+
+def page_split(words, width: float, height: float, rotation: int | None = 0
+               ) -> tuple[float | None, str | None]:
+    """`(x, kind)`: where a landscape page is cut in two and why — `"pages"` for the fold of a
+    2-up spread (`gutter_x`), `"tables"` for two tables printed side by side on one printed page
+    (`table_cut`) — or `(None, None)` for a page read whole.
+
+    A SPREAD'S FOLD IS KEPT unless it falls inside a table (`fold_cuts_a_table`), so no 2-up spread
+    that read right moves: on the Indian and Mauritius test filings every fold stays where it was.
+    Only a fold that leaves a table's figures on the other side of its captions gives way to the
+    cut between the two tables — and where no such cut is found, the fold is kept as before.
+    """
+    quarter = (rotation or 0) % 180 == 90
+    wide, tall = (height, width) if quarter else (width, height)
+    if wide <= tall:
+        return None, None
+    fold = gutter_x(words)
+    if fold is not None and not fold_cuts_a_table(words, fold):
+        return fold, "pages"
+    cut = table_cut(words)
+    if cut is not None:
+        return cut, "tables"
+    return (fold, "pages") if fold is not None else (None, None)
+
+
 def page_fold(words, width: float, height: float, rotation: int | None = 0) -> float | None:
     """The fold of a WHOLE PAGE, or None — `gutter_x` behind the one test only the page can answer.
 
@@ -202,11 +406,7 @@ def page_fold(words, width: float, height: float, rotation: int | None = 0) -> f
     among them, where a figure column on the right read as a second printed page and the rows
     were rebuilt from half of each line. None of those filings is a spread at all.
     """
-    quarter = (rotation or 0) % 180 == 90
-    wide, tall = (height, width) if quarter else (width, height)
-    if wide <= tall:
-        return None
-    return gutter_x(words)
+    return page_split(words, width, height, rotation)[0]
 
 
 # ── which half a figure sits on ───────────────────────────────────────────────────────────────
@@ -297,6 +497,11 @@ def _half_folio(page, half: dict) -> str | None:
     Hindustan Unilever's sheet 233 prints 464 on its left page and nothing on its right."""
     if half.get("printed_page"):
         return str(half["printed_page"])
+    spread = (_field(page, "evidence") or {}).get("spread") or {}
+    if spread.get("layout") == "tables":
+        # One printed page set in two tables: the page's own folio, never a neighbour's.
+        folio = _field(page, "printed_page")
+        return str(folio) if folio else None
     halves_ = spread_halves(page)
     if len(halves_) != 2 or half not in halves_:
         return None
