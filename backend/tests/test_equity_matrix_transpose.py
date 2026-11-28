@@ -333,8 +333,18 @@ def test_a_component_the_balance_sheet_printed_is_not_restated_from_the_matrix()
             value_raw=Decimal(amount), value=Decimal(amount), basis=Basis.CONSOLIDATED,
             period_label=period, period_display=period, column_index=0,
             provenance=Provenance(page_index=152, bbox=BBox(x0=0, y0=0, x1=1, y1=1))))
+    # The balance sheet prints its total equity too (sheet 152: 2,175,245 / 1,725,840 on the
+    # filing; the fixture's figures below), which is what lets the transpose guard accept the
+    # matrix as that section restated (`_refused_slots`).
+    total = LineItem(source_label="Total equity", ordinal=1, role=LineRole.TOTAL,
+                     source=ValueSource.MACHINE)
+    for period, amount in (("current", "1088685"), ("prior", "1141952")):
+        total.set_value(ExtractedValue(
+            value_raw=Decimal(amount), value=Decimal(amount), basis=Basis.CONSOLIDATED,
+            period_label=period, period_display=period, column_index=0,
+            provenance=Provenance(page_index=152, bbox=BBox(x0=0, y0=0, x1=1, y1=1))))
     doc = _Doc([
-        face,
+        face, total,
         _balance("Balance at 1 January 2023", "2023-01-01", 153,
                  dict(zip(cols, ("8520", "1000000", "30000", "1038520")))),
         _movement("Profit for the year", 153, {"Retained earnings": "98626"}),

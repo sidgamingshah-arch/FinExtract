@@ -93,6 +93,7 @@ def _text_lines(page) -> list[dict]:
     return [line for block in blocks for line in block.get("lines", [])]
 
 
+_CHROME_NEVER = frozenset({"total", "totals", "subtotal", "grand total"})
 _CHROME_BAND = 0.12          # the top eighth of the page, where a running header is printed
 # …AND THE FOOT OF THE PAGE, where the other half of the template is printed. A statement page
 # carries a footer as reliably as a header — the folio, the entity's own name, and the boilerplate
@@ -302,8 +303,19 @@ def _page_chrome(pdf, targets, nav_out: dict | None = None
                               [("".join(sp.get("text", "") for sp in ln.get("spans", [])),
                                 tuple(ln.get("bbox") or (0, 0, 0, 0))) for ln in page_lines
                                if _dir_rotation(ln.get("dir")) in (0, 360)]))
+            # ON A ROTATED PAGE the text boxes are in the page's unrotated space while `page.rect`
+            # is the page as displayed, so a line was measured against the wrong axis: Samsung
+            # Electronics 2025 prints its four statements of changes in equity on /Rotate 90 pages
+            # (p11-14), every row caption landed in the "foot band", and 'Profit for the year' and
+            # 'Purchase of treasury shares' were learnt as page furniture and dropped from the
+            # income statement and the cash flow. Measured as displayed (lane B2).
+            rot = page.rotation_matrix if getattr(page, "rotation", 0) else None
             for line in page_lines:
                 box = line.get("bbox") or (0, 0, 0, 0)
+                if rot is not None:
+                    import fitz as _fitz
+                    shown = _fitz.Rect(box) * rot
+                    box = (shown.x0, shown.y0, shown.x1, shown.y1)
                 head = box[3] / height <= _CHROME_BAND
                 foot = box[1] / height >= _CHROME_FOOT_BAND
                 if not (head or foot):
@@ -312,7 +324,13 @@ def _page_chrome(pdf, targets, nav_out: dict | None = None
                 if _CHROME_AMOUNT.search(text):
                     continue
                 key = _chrome_key(text)
-                if not key:
+                # A KEY WITH NO WORD IN IT IS NO RUNNING HEADER: a lone "$" heads the first row of
+                # many tables (Canadian Natural 2025), and as a chrome key it dropped the balance
+                # sheet's uncaptioned grand totals "$ 91,830 $ 85,359" as noise.
+                # …AND A CAPTION THAT IS A TOTAL'S WHOLE NAME IS NO HEADER EITHER: "Total" heads the
+                # last column of many segment tables (Canadian Natural 2025), and as a key it would
+                # drop every face row printed as a bare "Total" with its figures.
+                if not key or not re.search(r"[^\W\d_]", key) or key in _CHROME_NEVER:
                     continue
                 if head:
                     heads.setdefault(key, set()).add(ps.index)
@@ -535,6 +553,29 @@ def _join_spaced_thousands(words: list[tuple]) -> list[tuple]:
     return out
 
 
+# The heading over a parent company's own notes, and over the group's — see `extract_pdf`'s
+# ``notes_part``. "Annual" names the company's statements only where the filing ALSO prints the
+# group's (the reader asks this only when the faces print both bases).
+_COMPANY_NOTES_HEADING = re.compile(
+    r"\bnotes\s+to\s+(?:the\s+)?(?:unconsolidated|separate|stand-?alone|company(?:['’]s)?|"
+    r"parent\s+company(?:['’]s)?|annual)\s+financial\s+statements\b", re.IGNORECASE)
+#: HELD BACK (stage S2 of the 50-country plan; the one place to switch it on). When on, the notes
+#: printed after a "Notes to the stand-alone / separate / company's / annual financial statements"
+#: heading are read as standalone. Measured rules-only on 50 countries and 31 corpus filings, it
+#: fired on three filings only (Hindustan Unilever, Asian Paints, JSW Steel) and on none of the
+#: countries it was designed on (Siemens AG, ICTSI's parent notes). On both Ind AS filings it read
+#: the company's notes as standalone correctly, and the note part then stood beside the face row
+#: it breaks down without being settled against it (`stages.note_sourced` face settlement): HUL
+#: standalone total assets 78,313 / 77,076 printed -> 79,068 / 77,828; Asian Paints standalone
+#: total non-current assets 12,828.03 -> 14,632.19, current assets 17,256.23 -> 12,988.62, total
+#: assets 30,084.26 -> 27,620.81 (and the prior year), all right before. On again once the note
+#: part settles against a standalone face row the way it does on the consolidated side.
+COMPANY_NOTES_HEADING_SETS_THE_BASIS = False
+
+_GROUP_NOTES_HEADING = re.compile(
+    r"\bnotes\s+to\s+(?:the\s+)?(?:consolidated|group)\s+financial\s+statements\b", re.IGNORECASE)
+
+
 def _join_split_figures(words: list[tuple]) -> list[tuple]:
     """One printed figure the text layer split into words, joined back into one word.
 
@@ -542,8 +583,113 @@ def _join_split_figures(words: list[tuple]) -> list[tuple]:
     "( 52 079)", closes its bracket only once "52" and "079)" are one word. In the other order the
     "(" was left alone in the caption and "52,079)" read as +52,079. No test filing prints both
     conventions on one page today (Vivo prints "( 111,807)", Phoenix "(52 079)").
+
+    THE PAGE'S FIGURES ARE PUT IN ONE SHAPE FIRST (`_figures_in_one_shape`): a minus printed as a
+    dash, dot thousands and a currency mark set tight against the figure are read here, once, so
+    every reader after this one sees "-96", "22,980,532" and "2,389,063,462".
     """
-    return _join_spaced_open_brackets(_join_spaced_thousands(words))
+    words = _figures_in_one_shape(words)
+    joined = _join_spaced_thousands(words)
+    if len(joined) < len(words):
+        joined = _decimal_commas_of_a_spaced_page(joined)
+    return _join_spaced_open_brackets(joined)
+
+
+# A MINUS PRINTED AS A DASH, set tight against the figure: "–96 131" (Atlas Copco 2025, every
+# negative of its statements, p105-108), "–13,975" (OMV 2025). The en dash (U+2013), the figure dash
+# (U+2012) and the minus sign (U+2212) are the minus a typesetter uses; the row reader's number shape
+# knows the ASCII hyphen only, so each negative was text — "–96" opened the caption and "131" was the
+# figure. Only a dash glued to digits: a dash standing alone is the nil mark and stays one.
+_DASH_MINUS = re.compile(r"^(\(?)[‒–−](\d[\d,. ]*\)?)$")
+
+
+# DOT THOUSANDS, decided on the page: "22.980.532", "(141.025.025)" (Türk Telekom 2025, every figure of
+# its statements). Read with a comma for thousands, a two-group figure was no number at all and a
+# one-group one ("346.507") a decimal a thousand times too small. The page's convention is decided by
+# its UNAMBIGUOUS figures — two dot groups or more, or one with a decimal comma after it — and only
+# where the page prints at least `_DOT_GROUPED_MIN` of them and no unambiguous comma-grouped figure.
+# A date ("31.12.2025") has a two-digit group and is never one; a bilingual page that prints its
+# Indonesian prose with dots and its figures with commas (Astra, p426) has comma figures and is left
+# as printed.
+_DOT_GROUPED_SURE = re.compile(r"^\(?-?\d{1,3}(?:\.\d{3}){2,}(?:,\d+)?\)?$|^\(?-?\d{1,3}\.\d{3},\d+\)?$")
+_COMMA_GROUPED_SURE = re.compile(r"^\(?-?\d{1,3}(?:,\d{3}){2,}(?:\.\d+)?\)?$|^\(?-?\d{1,3},\d{3}\.\d+\)?$")
+_DOT_GROUPED_ANY = re.compile(r"^(\(?-?)(\d{1,3}(?:\.\d{3})+)(?:,(\d+))?(\)?)$")
+_DOT_GROUPED_MIN = 5
+
+
+# A CURRENCY MARK SET TIGHT AGAINST THE FIGURE: "US$2,389,063,462" (ICTSI 2025, the first row of every
+# block and most totals, p95-100). It was no number, so the figures became words of the caption and
+# the caption was welded onto the next row. Only a whole grouped amount after the mark — "$0.001 par
+# value", "HK$4.14" and "US$(000)" are not — and only in FIGURE COLUMNS: a printed row that ends on
+# two such amounts or more with nothing but figures between them, on a page that prints at least
+# `_GLUED_CURRENCY_MIN` such rows. A remuneration band ("HK$1,500,001 to HK$2,000,000", 1966 p30,
+# 佳明 p25) and an amount in a sentence ("US$50,000,000 guaranteed notes", 1966 p86) are left alone:
+# surveyed on every page of the 31 test filings, no other page passes.
+_GLUED_CURRENCY = re.compile(
+    r"^(\(?)(?:[A-Z]{0,3}\$|€|£|¥|₱|₹|R\$)(\(?-?\d{1,3}(?:,\d{3})+(?:\.\d+)?\)?)$")
+_GLUED_CURRENCY_MIN = 1
+_PLAIN_FIGURE = re.compile(r"^\(?-?\d{1,3}(?:,\d{3})*(?:\.\d+)?\)?$|^[-–—]$")
+
+
+def _glued_currency_lines(words: list[tuple]) -> set[int]:
+    """The words (by position in ``words``) of printed rows that END on two glued-currency amounts or
+    more, with nothing but figures and nil dashes between them — see `_GLUED_CURRENCY`. A row is the
+    words on one baseline (the text layer gives each cell of a table a line of its own)."""
+    order = sorted(range(len(words)), key=lambda k: ((words[k][1] + words[k][3]) / 2, words[k][0]))
+    rows: list[list[int]] = []
+    for k in order:
+        yc = (words[k][1] + words[k][3]) / 2
+        half = max(words[k][3] - words[k][1], 1.0) / 2
+        if rows and abs(yc - rows[-1][1]) <= half:
+            rows[-1][0].append(k)
+        else:
+            rows.append([[k], yc])
+    out: set[int] = set()
+    lines = 0
+    for members, _yc in rows:
+        members.sort(key=lambda k: words[k][0])
+        glued: list[int] = []
+        for k in reversed(members):
+            t = words[k][4]
+            if _GLUED_CURRENCY.match(t):
+                glued.append(k)
+            elif not _PLAIN_FIGURE.match(t):
+                break
+        if len(glued) >= 2:
+            out.update(glued)
+            lines += 1
+    return out if lines >= _GLUED_CURRENCY_MIN else set()
+
+
+def _figures_in_one_shape(words: list[tuple]) -> list[tuple]:
+    """The page's words with its figures printed in the one shape the readers know — see
+    `_DASH_MINUS`, `_DOT_GROUPED_SURE` and `_GLUED_CURRENCY`. A word that is not a figure is untouched."""
+    dot_page = (sum(1 for wd in words if _DOT_GROUPED_SURE.match(wd[4])) >= _DOT_GROUPED_MIN
+                and not any(_COMMA_GROUPED_SURE.match(wd[4]) for wd in words))
+    currency_words = _glued_currency_lines(words)
+    out: list[tuple] = []
+    for k, wd in enumerate(words):
+        text = wd[4]
+        new = _DASH_MINUS.sub(r"\1-\2", text)
+        if k in currency_words:
+            new = _GLUED_CURRENCY.sub(r"\1\2", new)
+        if dot_page and (m := _DOT_GROUPED_ANY.match(new)) is not None:
+            lead, body, decimals, close = m.groups()
+            new = lead + body.replace(".", ",") + (f".{decimals}" if decimals else "") + close
+        out.append(wd if new == text else (*wd[:4], new, *wd[5:]))
+    return out
+
+
+# A DECIMAL COMMA ON A PAGE THAT GROUPS ITS THOUSANDS WITH SPACES: Sasol 2026 prints its earnings per
+# share as "18,99" beside "272 118" (p24). A comma followed by one or two digits is no thousands group
+# — a group has three — so on a page whose thousands are spaces (`_join_spaced_thousands` joined
+# them, with a comma) it is the decimal point. Read as thousands, basic earnings per share were 1,899.
+_SHORT_DECIMAL_COMMA = re.compile(r"^(\(?-?\d{1,3}),(\d{1,2}\)?)$")
+
+
+def _decimal_commas_of_a_spaced_page(words: list[tuple]) -> list[tuple]:
+    return [wd if not _SHORT_DECIMAL_COMMA.match(wd[4])
+            else (*wd[:4], _SHORT_DECIMAL_COMMA.sub(r"\1.\2", wd[4]), *wd[5:]) for wd in words]
 
 
 # TEXT PRINTED SIDEWAYS IN THE MARGIN OF AN UPRIGHT PAGE IS NOT THE PAGE'S TEXT. An ASX
@@ -848,10 +994,35 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
             + (" (a note that prints no basis of its own is read as standalone)"
                if notes_basis else ""))
 
+    # WHOSE NOTES THESE ARE, WHERE THE NOTES SAY SO. A filing that prints the parent company's own
+    # statements after the group's prints their notes under a heading of their own: Siemens 2025's
+    # "3. Notes to Annual Financial Statements" of Siemens AG (sheet 113, after the AG's balance sheet
+    # and income statement on 111-112), Lucky Cement's "Notes to the Unconsolidated Financial
+    # Statements" (sheet 240). With both bases on the faces no single default applies, and a note
+    # that prints no basis took the row builder's consolidated default: the AG's other receivables
+    # 1,448 / 1,836 (sheet 118) reached the group's current assets. The heading's basis holds for
+    # the notes after it until a heading names the group's notes; the CAS chapter 母公司财务报表主要
+    # 项目注释 is read by `notes_extract` itself and is untouched.
+    notes_part: list = [None]
+    both_bases = {"consolidated", "standalone"} <= set(faces.bases or ())
+
+    def _notes_heading_basis(region: list, page_index: int) -> None:
+        if not COMPANY_NOTES_HEADING_SETS_THE_BASIS or not both_bases or not region:
+            return
+        top = sorted((w for w in region if w.bbox.y0 < 0.25), key=lambda w: (round(w.bbox.y0, 2), w.bbox.x0))
+        text = " ".join(w.text for w in top)
+        if _GROUP_NOTES_HEADING.search(text):
+            notes_part[0] = None
+        elif _COMPANY_NOTES_HEADING.search(text):
+            if notes_part[0] is None:
+                ctx.log(f"extract:page={page_index}:notes_of_the_company_from_here")
+            notes_part[0] = Basis.STANDALONE
+
     def _read_notes(region: list, page_index: int, source_kind: str, fold,
                     carry_note, carry_grid, carry_group, carry_header=None):
         """Read ``region`` as note text and return the carries the next page continues with."""
         from app.services.notes_extract import extract_note_tables
+        _notes_heading_basis(region, page_index)
         grids: list = []
         groups: list = []
         headers: list = []
@@ -865,7 +1036,7 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
                                      chapter=notes_chapter,
                                      known_captions=captions, page_fold=fold,
                                      carry_header=carry_header, header_out=headers,
-                                     default_basis=notes_basis,
+                                     default_basis=notes_basis or notes_part[0],
                                      reporting_year=_reporting_year(), open_out=opened,
                                      note_years=note_years)
         doc.notes.extend(tables)

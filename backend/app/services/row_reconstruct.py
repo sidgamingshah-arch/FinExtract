@@ -73,6 +73,19 @@ _NOTE = re.compile(r"^note[s]?\.?$", re.IGNORECASE)
 # A column header for the note-reference column (English + Chinese). Real statements print it
 # once at the top; the cells beneath it hold bare note numbers, not monetary values.
 _NOTE_HDR = re.compile(r"^(notes?|附註|附注)$", re.IGNORECASE)
+# …AND THE SAME HEADER IN THE LANGUAGES AN IFRS FACE IS PRINTED IN BESIDE ENGLISH, or set as a
+# bilingual pair: "Nota" (Ecopetrol 2025, every face, p9-13), "Notas", "Noter", "Catatan/Notes"
+# (Astra 2025). With only the English word known, Ecopetrol's note references (6, 7, … 24.5) were a
+# value column of their own and every row that cites a note carried a stray current-year figure.
+# Read by the note-column detector only (`_names_the_note_column`); `_NOTE_HDR` itself is untouched, as
+# the basis-caption and header tests read it as the English word.
+_NOTE_COLUMN_HDR = re.compile(r"^(?:notes?|nota|notas|noter|catatan|附註|附注)[.:]?$", re.IGNORECASE)
+
+
+def _names_the_note_column(text: str) -> bool:
+    t = text.strip()
+    return bool(_NOTE_COLUMN_HDR.match(t)) or (
+        "/" in t and any(_NOTE_COLUMN_HDR.match(part) for part in t.split("/") if part))
 
 
 # The shape of a printed note reference: a small integer, optionally with the sub-note letter the
@@ -403,7 +416,8 @@ _AT_A_DATE = re.compile(
 def _is_noise_row(label: str, vals: list,
                   steps: tuple[tuple[str, object], ...] = (),
                   signals: tuple[tuple[Basis, str], ...] = (),
-                  page_chrome: frozenset[str] = frozenset()) -> bool:
+                  page_chrome: frozenset[str] = frozenset(),
+                  printed: list[str] | None = None) -> bool:
     """A title / running-header / period-caption line that leaked in as a row. Dropped only when
     the label is header-like AND every extracted value is a date fragment — so a genuine line that
     merely mentions a statement name (its value being a real amount) is never removed.
@@ -461,6 +475,17 @@ def _is_noise_row(label: str, vals: list,
         return True
     if bool(vals) and all(_is_date_ish(v) for v in vals) and _is_dated_note_column_header(norm or label):
         return True
+    # A SHARE-CAPITAL LINE DESCRIBES ITS SHARES, and its dates are the description's: NVIDIA 2026
+    # (p141) "Common stock, $0.001 par value; 80,000 shares authorized; 24,304 shares issued and
+    # outstanding as of January 25, 2026; … as of January 26, 2025  24  24". Its figures are small
+    # and its caption ends on a date, so the cut-sentence and the as-of rules below both took it for
+    # a header: total equity came out 24 short in both years.
+    if _SHARE_CAPITAL_DESCRIPTION.search(label):
+        figs = list(vals)
+        if figs and _ENDS_ON_A_US_DATE.search(label) and _HEADING_YEAR.match(str(figs[0]).strip().split(".")[0]):
+            figs = figs[1:]         # the year of the date the caption ends on
+        if len(figs) >= 2 and not any(_HEADING_YEAR.match(str(v).strip().split(".")[0]) for v in figs):
+            return False
     if cut_sentence_figures(label, vals):
         return True
     # A SIGNATORY'S IDENTIFIER UNDER THE FACE. An Indian face is signed on the page, and the
@@ -472,7 +497,111 @@ def _is_noise_row(label: str, vals: list,
         return True
     if _signature_block_identifiers(label, vals):
         return True
-    return bool(vals) and bool(_HDR_LABEL.search(label)) and all(_is_date_ish(v) for v in vals)
+    # THE COLUMN-HEADING LINE, on every template — see `_is_column_heading_line`.
+    if _is_column_heading_line(label, printed if printed is not None else vals):
+        return True
+    # A title or period line is SHORT once its header words are taken out; a caption that merely
+    # says "as of" inside a long description is not one. NVIDIA's 2026 balance sheet prints
+    # "Common stock, $0.001 par value; 80,000 shares authorized; 24,304 shares issued and
+    # outstanding as of January 25, 2026; …  24  24" (p141), and its figures 24 / 24 read as days
+    # of the month: the row was dropped and total equity came out 24 short in both years.
+    # …ONLY a long caption whose "dates" hold no year, and that prints a figure for each period: a
+    # sentence cut at "as at 31 March 2026" keeps its year among the figures, and a sentence whose
+    # date stays in its caption (`_scan_row` keeps "31 March 2026" whole) leaves one stray day —
+    #佳明 2025/26 notes 3 and 21 (p72, p128) print such prose with a lone "31" — and both are dropped.
+    # …AND THE YEAR OF A US DATE THE CAPTION ENDS ON IS THE CAPTION'S: NVIDIA's line ends "… as of
+    # January 26," with "2025 24 24" after it, and the 2025 is that date's year, not a figure (the
+    # column bands drop it downstream), so it does not count as a year among the figures.
+    figs = list(vals)
+    if figs and _ENDS_ON_A_US_DATE.search(label) and _HEADING_YEAR.match(str(figs[0]).strip().split(".")[0]):
+        figs = figs[1:]
+    return (bool(vals) and bool(_HDR_LABEL.search(label)) and all(_is_date_ish(v) for v in vals)
+            and (_header_words_left(label) <= _HEADER_LINE_MAX_WORDS or len(figs) < 2
+                 or any(_HEADING_YEAR.match(str(v).strip().split(".")[0]) for v in figs)))
+
+
+_HEADER_LINE_MAX_WORDS = 8
+_SHARE_CAPITAL_DESCRIPTION = re.compile(
+    r"\bpar\s+value\b|\bshares?\s+(?:authori[sz]ed|issued(?:\s+and\s+outstanding)?)\b", re.IGNORECASE)
+_ENDS_ON_A_US_DATE = re.compile(
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2},\s*$", re.IGNORECASE)
+
+
+def _header_words_left(label: str) -> int:
+    """How many Latin words of two or more letters a caption keeps once its header phrases
+    (`_HDR_LABEL`), period tokens and month names are taken out."""
+    t = _HDR_LABEL.sub(" ", label or "")
+    t = _PERIOD_TOKEN.sub(" ", t)
+    t = re.sub(r"(?i)\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?", " ", t)
+    return len(re.findall(r"[A-Za-z]{2,}", t))
+
+
+# A STATEMENT'S COLUMN-HEADING LINE READ AS A ROW: "(in millions of €, per share amounts in €)  Note
+# 2025  2024" (Siemens 2025, p43), "Note  2025  2024" (LATAM 2025, p6), "EURm  Note  2025  2024",
+# "In millions of CHF  2025  2024", "Particulars  Notes  Amount in Taka" over "30 June 2025  30 June
+# 2024" (Square Pharmaceuticals 2024-25, p82). The years land in the value columns and the caption
+# names nothing, so the row reached the revenue block (`map_ontology._revenue_block_parts`: revenue
+# published as 2,025 / 2,024) or was swept into an "other" line (2,025 added to total assets).
+# `_is_period_only_label` and the note-column tests know only HK$ / RMB / '000 and 'Note No.'; the
+# years-only arm below them ran on a US 10-K alone (`us_10k_rows`).
+#
+# "(EUR millions, except for earnings per share)  Notes  2025  2024  2023" (LVMH 2025, p336) is one
+# too: "earnings" is a filler word of "except for earnings per share".
+#
+# THE CAPTION IS NOTHING BUT COLUMN-HEADING WORDS: once units, currency codes, symbols and names,
+# the note column's title, 'Particulars', a few connectives and the side names (Assets, Liabilities,
+# Equity) are taken out, nothing is left — and at least one heading word of its own was there, so a
+# prose fragment "and 31 2023" is kept. THE FIGURES ARE NOTHING BUT THE HEADING'S DATES, as printed:
+# bare four-digit years running one by one (repeated per basis is fine), or a stacked date line's
+# day numerals beside at least one such year. A printed "2,025" never qualifies (it has a separator),
+# and a days-only line is NOT dropped: "Euro 20 8 23" (a currency table) is a real row.
+_CCY_CODES = ("eur|usd|gbp|chf|dkk|sek|nok|isk|pln|czk|huf|ron|bgn|try|zar|ngn|egp|sar|aed|qar|kwd|"
+              "bhd|omr|ils|inr|pkr|bdt|lkr|thb|myr|sgd|idr|php|vnd|krw|jpy|twd|cny|rmb|hkd|mxn|brl|"
+              "ars|clp|cop|pen|aud|nzd|cad|kzt|rub|uah|mad|tnd|kes|ghs")
+_HEADING_UNITS = re.compile(
+    r"(?i)[’'`]\s*0{3}|\b(?:thousands?|millions?|billions?|mn|bn|tsd|mio|mrd|crores?|lakhs?|m|k|"
+    r"(?:k|m|t)?(?:" + _CCY_CODES + r")(?:m|mn|bn|k)?|taka|rupees?|baht|kroner|kronor|krone|euros?|"
+    r"dollars?|yen|yuan|renminbi|won|pesos?|reais|rand|naira|pounds?|sterling|francs?|lira|"
+    r"ringgit|rupiah|dirhams?|riyals?|shekels?|zloty|koruna|forint|lei|leu|tenge|roubles?|rubles?)\b"
+    r"|[€£$¥₹₩₺₽₱₦₫฿₪₸₴]")
+_HEADING_NOTE = re.compile(r"(?i)\b(?:notes?|catatan|notas?|noter)\b(?:\s+no\b\.?)?")
+_HEADING_SIDE = re.compile(r"(?i)\b(?:assets|liabilities|equity|shareholders|stockholders)\b")
+_HEADING_FILLER = re.compile(r"(?i)\b(?:in|of|per|share|earnings|amounts?|except|for|and|data|figures|"
+                             r"expressed|particulars|the|all|unless|otherwise|stated)\b")
+_HEADING_PUNCT = re.compile(r"[\s\-–—/,，.。:：;()（）\[\]'’\u00a0\u2009\u202f\"*&]+")
+_HEADING_YEAR = re.compile(r"^(?:19|20)\d{2}$")
+_HEADING_DAY = re.compile(r"^\d{1,2}$")
+
+
+def _is_column_heading_caption(label: str) -> bool:
+    """Whether ``label`` is made of column-heading words only, one of them a heading word."""
+    t = label or ""
+    if not t.strip():
+        return False
+    if not (_HEADING_UNITS.search(t) or _HEADING_NOTE.search(t) or _HEADING_SIDE.search(t)
+            or re.search(r"(?i)\bparticulars\b", t)):
+        return False
+    for rx in (_HEADING_UNITS, _HEADING_NOTE, _HEADING_SIDE, _HEADING_FILLER):
+        t = rx.sub(" ", t)
+    return not _HEADING_PUNCT.sub(" ", t).strip()
+
+
+def _heading_dates(tokens: list[str]) -> bool:
+    """Whether the printed figures are a column heading's dates: bare years running one by one, with
+    the day numerals of a stacked date line allowed beside at least one year."""
+    toks = [str(t).strip() for t in tokens]
+    toks = [t[:-2] if t.endswith(".0") else t for t in toks]
+    if not toks or not all(_HEADING_YEAR.match(t) or (_HEADING_DAY.match(t) and 1 <= int(t) <= 31)
+                           for t in toks):
+        return False
+    years = sorted({int(t) for t in toks if _HEADING_YEAR.match(t)})
+    if not years or not all(1990 <= y <= 2099 for y in years):
+        return False
+    return all(b - a == 1 for a, b in zip(years, years[1:]))
+
+
+def _is_column_heading_line(label: str, tokens) -> bool:
+    return bool(tokens) and _is_column_heading_caption(label) and _heading_dates(list(tokens))
 
 
 # …AND THE SAME IDENTIFIERS WHEN THE BLOCK'S NAMES AND TITLES ARE READ AS THEIR CAPTION. The
@@ -487,7 +616,8 @@ def _is_noise_row(label: str, vals: list,
 # eight digits — no thousands separator, no decimals, no sign — which is how an identifier is
 # printed and how no statement prints a figure of a thousand or more.
 _SIGNATURE_WORDS = re.compile(
-    r"membership\s+no|\bdin\b|\budin\b|firm'?s?\s+registration|\bfrn\b|\bplace\s*:|\bdate\s*:|"
+    r"membership\s+no|enrol{1,2}ment\s+no|\bdvc\b|\bdin\b|\budin\b|firm'?s?\s+registration|\bfrn\b|"
+    r"\bplace\s*:|\bdate\s*:|"
     r"chartered\s+accountants|company\s+secretary|chief\s+(?:financial|executive)\s+officer|"
     r"\bpartner\b|managing\s+director|\bchairman\b|\bchairperson\b", re.IGNORECASE)
 _BARE_IDENTIFIER = re.compile(r"^\d{4,8}$")
@@ -516,7 +646,10 @@ def _is_dated_note_column_header(label: str) -> bool:
     return _is_period_only_label(_NOTE_COLUMN_TITLE.sub(" ", label))
 _SIGNATORY_ID = re.compile(
     r"^\s*(?:DIN|PAN|CIN|M\.?\s*No|Membership\s+No|(?:ICAI\s+)?Firm\s+Registration\s+(?:No|Number)"
-    r"|FRN|F\.\s*R\.\s*N)\.?\s*[:：.]?\s*$", re.IGNORECASE)
+    # …and the enrolment number and document verification code a Bangladeshi auditor signs with:
+    # Square Pharmaceuticals 2024-25 prints "Enrollment No. 1517" under each face (p82-83), and the
+    # number was swept into other current liabilities.
+    r"|FRN|F\.\s*R\.\s*N|Enrol{1,2}ment\s+No|DVC)\.?\s*[:：.]?\s*$", re.IGNORECASE)
 
 
 # A SENTENCE CUT AT A DATE OR A CROSS-REFERENCE IS NOT A ROW. Prose that wraps over a date — "…
@@ -859,7 +992,10 @@ def _split_banner_prefix(label_words: list[Word], steps: tuple[tuple[str, object
         # caption, "Equity Equity share capital". Over "investments designated at FVOCI" it is the
         # first word of that caption, and still not a banner (`_is_banner_line`).
         if not (_is_banner_line(text, steps)
-                or (_is_one_word_banner(text, steps) and _opens_a_caption(lines[i + 1]))):
+                or (_is_one_word_banner(text, steps) and _opens_a_caption(lines[i + 1]))
+                # …or a heading by its content, the umbrella "Equity and liabilities" among them —
+                # see `_is_heading_by_content`.
+                or (_is_heading_by_content(text) and len(text.split()) >= 2)):
             break
         # A banner does not wrap into the line beneath it; a long caption does. Reuse the grammar
         # test that already tells those apart — without it "Equity" printed above "investments
@@ -961,6 +1097,25 @@ def us_10k_rows(on: bool):
 # BY IDENTITY (id -> the word itself), so a stale entry can only ever match the very word it was
 # decided for, never a later word that happens to reuse its id.
 _CAPTION_YEARS: ContextVar[dict[int, Word] | None] = ContextVar("caption_years", default=None)
+# THE VALUE COLUMNS OF A FACE THAT HAS NO NOTE COLUMN, while its rows are read (`_build_line_items`):
+# a bare integer standing IN one of them is the row's figure, not its note — see
+# `_stands_in_a_value_column`. Empty everywhere else, so the first pass that finds the columns, the
+# notes and a face with a note column read exactly as before.
+_FACE_VALUE_COLUMNS: ContextVar[tuple[float, ...]] = ContextVar("face_value_columns", default=())
+
+
+def _stands_in_a_value_column(w: Word) -> bool:
+    """Whether a bare integer the note fallback would read as a note stands in a value column.
+
+    WITH NO NOTE COLUMN ON THE PAGE, a 1-2 digit integer before an amount is read as the row's note
+    ("Revenue  6  45,230"), and the guard for a row of small figures refuses only when ONE cell
+    follows. A three-year statement prints two: Equinor's OCI "Share of OCI from equity accounted
+    investments  51  (42)  (113)" (p78), ICL's cash flow "Change in provisions  26  (50)  (32)"
+    (p348), Taiwan's "89  (1,007,936)" — the current-year figure was taken as note 51 / 26 / 89 and
+    deleted. A note number stands left of the figures; a figure stands in its column. So where the
+    page's value columns are known, an integer whose centre is within `_COL_TOL` of one is a figure."""
+    bands = _FACE_VALUE_COLUMNS.get()
+    return bool(bands) and any(abs(_xc(w) - b) <= _COL_TOL for b in bands)
 
 
 # A FOOTNOTE'S MARKER: "(1)" … "(99)" opening its line.
@@ -1078,6 +1233,111 @@ def _bare_subtotal_of(value_words: list[Word],
     return None
 
 
+def _is_current_section(section: str | None) -> bool:
+    """Whether the banner in force names a balance sheet's CURRENT assets or liabilities."""
+    if not section:
+        return False
+    from app.services.mapping import section_of_banner
+
+    return section_of_banner(normalize_label(section)) in ("current_assets", "current_liabilities")
+
+
+# The section's NET total, its activity phrase ending the caption: not an intermediate subtotal
+# ("Net cash flows from operating activities before changes in working capital", ADNOC Gas 2025 p52).
+_CF_NET_TOTAL = re.compile(
+    r"^net\s+cash\b(?!.*\bbefore\b).*\b(operating|investing|financing)\s+activities[^a-z]*$")
+_CF_SECTION_ACTIVITY = {"cash_flow_from_operating_activities": "operating",
+                        "cash_flow_from_investing_activities": "investing",
+                        "cash_flow_from_financing_activities": "financing"}
+
+
+def _closes_its_cash_flow_section(label: str, section: str | None) -> bool:
+    """Whether a valued face row is the net total of the cash-flow section in force."""
+    if not label or not section:
+        return False
+    from app.services.mapping import section_of_banner
+
+    activity = _CF_SECTION_ACTIVITY.get(section_of_banner(normalize_label(section)) or "")
+    m = _CF_NET_TOTAL.match(normalize_label(label))
+    return bool(activity and m and m.group(1) == activity)
+
+
+_NAMES_A_CURRENT_SECTION = re.compile(
+    r"(?<!non-)(?<!non )(?<!non)\bcurrent\s+(?:assets|liabilities)\b", re.IGNORECASE)
+# The non-current twin of a current section, and the banner that names it.
+_NON_CURRENT_TWIN = {"current_assets": ("non_current_assets", "Non-current assets"),
+                     "current_liabilities": ("non_current_liabilities", "Non-current liabilities")}
+
+
+def _implied_twin_section(rows: list[list[Word]], at: int, closed: str, seen: set[str], fmt, note_x,
+                          steps) -> str | None:
+    """The section the rows after a CURRENT section's bare total are in, where the page prints none.
+
+    A balance sheet that lists a side's current section and closes it with its bare total, then the
+    same side's remaining lines under no banner, is listing that side's NON-CURRENT lines: Canadian
+    Natural 2025 (p64) prints current liabilities 8,063 bare, then Long-term debt 16,176, Other
+    long-term liabilities 11,936 and Deferred income taxes 11,289, then "Shareholders' equity". Read
+    under no section, the last two were swept into equity (total equity 67,591 for a printed 44,366).
+
+    Only where the page says nothing else. Not when the non-current section was printed already (a
+    non-current-first layout), not when a captioned total of the closed section still follows before
+    the next banner (Hindustan Unilever 2024-25: "Assets held for sale" and "Total - Current assets"
+    after the bare subtotal), and not when the next banner IS the twin's (佳明 2025/26 prints "Net
+    current liabilities" and "Total assets less current liabilities" and then "Non-current
+    liabilities")."""
+    from app.services.mapping import section_of_banner
+
+    twin = _NON_CURRENT_TWIN.get(section_of_banner(normalize_label(closed)) or "")
+    if twin is None or twin[0] in seen:
+        return None
+    for row in rows[at + 1:]:
+        lw, _nr, vw = _scan_row(row, fmt, extract_note_refs=True, note_x=note_x)
+        lab = _join_words(lw) if lw else ""
+        if not lab:
+            continue
+        if vw and _totals_its_section(lab, closed):
+            return None
+        # …nor where a later line is worked out from the current section ("Net current liabilities",
+        # "Total assets less current liabilities"): that is the net-current-assets layout, whose
+        # non-current rows follow under their own banner, on the next page if not on this one.
+        if vw and _NAMES_A_CURRENT_SECTION.search(lab):
+            return None
+        if not vw and (_is_banner_line(lab, steps) or _looks_like_header(lw, steps)):
+            tok = section_of_banner(normalize_label(lab))
+            if tok is None:
+                continue        # a heading that names no section (an umbrella, a sub-heading)
+            return None if tok == twin[0] else twin[1]
+    return twin[1]
+
+
+def _section_goes_on(rows: list[list[Word]], at: int, section: str | None, fmt, note_x, steps) -> bool:
+    """Whether the section in force goes on after the line at ``rows[at]``: the next printed line is a
+    row with figures or a heading of the SAME section, not a new section's banner or the end of the page.
+
+    WHAT MAKES A BARE LINE A SUB-HEADING'S SUBTOTAL rather than its section's total. AstraZeneca 2025
+    (p127) prints its "Items that will not be reclassified" block's bare 384 and then the next block;
+    China Resources Power (0836) prints its "Cash flow hedges:" bare 674,974 and then the exchange
+    differences. Chemplast Sanmar 2024-25 (p164) prints its "Financial liabilities" sub-heading, the
+    rows under it AND the deferred tax and other non-current liabilities after it (the face group
+    still reads "Financial liabilities" for them), the bare 987.35 - and then "Current liabilities": that
+    bare line is the non-current liabilities total, and naming it after the sub-heading lost it."""
+    from app.services.mapping import section_of_banner
+
+    current = section_of_banner(normalize_label(section)) if section else None
+    for row in rows[at + 1:]:
+        lw, _nr, vw = _scan_row(row, fmt, extract_note_refs=True, note_x=note_x)
+        lab = _join_words(lw) if lw else ""
+        if not lab and not vw:
+            continue
+        if vw:
+            return True
+        if _is_banner_line(lab, steps) or _looks_like_header(lw, steps):
+            tok = section_of_banner(normalize_label(lab))
+            return not (tok and tok != current)
+        return True
+    return False
+
+
 def _totals_its_section(label: str, section: str | None) -> bool:
     """Whether a captioned row is printed as the total of the section in force: a "Total" caption
     naming that section's banner — "Total - Current assets (B)" under "Current assets"."""
@@ -1107,6 +1367,13 @@ def _open_brackets(words: list[Word]) -> int:
     """How many round brackets the words open and leave unclosed."""
     text = " ".join(w.text for w in words)
     return text.count("(") + text.count("\uff08") - text.count(")") - text.count("\uff09")
+
+
+_NOTE_ASIDE_OPEN = re.compile(r"^\((?:notes?|refer\s+notes?)$", re.IGNORECASE)
+_NOTE_ASIDE_PART = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,2}[a-z]?(?:\([a-z]{1,3}\))?[,;]?|and|&)$",
+                              re.IGNORECASE)
+_NOTE_ASIDE_CLOSE = re.compile(r"^\d{1,2}(?:\.\d{1,2}){0,2}[a-z]?(?:\([a-z]{1,3}\))?\)[,;.]?$",
+                               re.IGNORECASE)
 
 
 def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
@@ -1181,6 +1448,24 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
             label_words.append(row[i])
             i += 1
             continue
+        # A NOTE ASIDE IN BRACKETS THAT CITES SEVERAL NOTES — "(Notes 1, 6 and 15)", "(Notes 7 and 24)"
+        # (ICTSI 2025, every balance-sheet row, p95-96) — is the row's note reference, whole. Read
+        # word by word its closing "15)" parsed as a figure (`_NUM`'s brackets are each optional), the
+        # row's first column took it, and the caption was left open — "Property and equipment (Notes
+        # 1, 6 and" — so the residual sweep refused it and the next caption was welded on. Only an
+        # aside that closes on this line, before figures; the first note it names is the reference.
+        if extract_note_refs and not value_words and label_words and _NOTE_ASIDE_OPEN.match(tok):
+            j = i + 1
+            while j < len(row) and _NOTE_ASIDE_PART.match(row[j].text.strip()):
+                j += 1
+            if (j < len(row) and j > i and _NOTE_ASIDE_CLOSE.match(row[j].text.strip())
+                    and any(_is_money_like(w.text, fmt) for w in row[j + 1:])):
+                first = next((row[k].text.strip() for k in range(i + 1, j + 1)
+                              if re.match(r"^\d", row[k].text.strip())), None)
+                if first is not None and note_ref is None:
+                    note_ref = re.match(r"^\d{1,2}[a-z]?", first, re.IGNORECASE).group(0)
+                i = j + 1
+                continue
         if (extract_note_refs and _NOTE.match(tok) and i + 1 < len(row) and _is_note_ref_token(row[i + 1].text)
                 and not (i and _tight_after(row[i - 1], row[i]))):
             note_ref = _note_ref_value(row[i + 1].text)
@@ -1205,6 +1490,7 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
                 and any(_is_money_like(w.text, fmt) for w in row[i + 1:])
                 and not _small_figure_beside_its_comparative(tok, row[i + 1:], fmt)
                 and not _outside_the_note_column(row[i], note_x)
+                and not (note_x is None and _stands_in_a_value_column(row[i]))
                 and not _tight_after(row[i - 1], row[i])):
             note_ref = _note_ref_value(tok)
             note_list_open = "part" if tok.endswith(",") else "joiner"
@@ -1322,6 +1608,8 @@ _MONTH_WORD = re.compile(r"^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|
                          re.I)
 _DAY = re.compile(r"^\d{1,2}$")
 _BRACKETED_YEAR = re.compile(r"^(?:19|20)\d{2}\)?[,;:]?$")
+# "(2024:" — a bracket opened on a year and a colon: the comparative of an amount in the caption.
+_INLINE_COMPARATIVE = re.compile(r"^\((?:19|20)\d{2}\s*:$")
 
 
 def _number_inside_the_caption(row: list[Word], i: int, label_words: list[Word]) -> bool:
@@ -1358,6 +1646,19 @@ def _number_inside_the_caption(row: list[Word], i: int, label_words: list[Word])
     if _CURRENCY_WORD.match(prev.text.strip()):
         return (len(label_words) >= 2 and _tight_after(label_words[-2], prev)
                 and bool(re.search(r"[A-Za-z]{2,}", label_words[-2].text)))
+    # AN AMOUNT WRITTEN INTO THE CAPTION WITH ITS COMPARATIVE: Astra International 2025 wraps
+    # "Additions of other investments, including investments made by insurance companies within
+    # the Group" / "of 4,828 (2024: 4,584)" (p432), and read token by token the line became a row
+    # whose figures were 4,828 and 4,584, swept into other investing cash flows. The number tight
+    # after a caption word with a bracketed "(2024:" tight after it is the caption's; so is any
+    # number inside a bracket that opened on a year and a colon.
+    if (re.search(r"[A-Za-z]{2,}", prev.text) and i + 1 < len(row)
+            and _INLINE_COMPARATIVE.match(row[i + 1].text.strip())
+            and _tight_after(w, row[i + 1])):
+        return True
+    if _open_brackets(label_words) > 0 and any(
+            _INLINE_COMPARATIVE.match(x.text.strip()) for x in label_words[-3:]):
+        return True
     if _open_brackets(label_words) <= 0:
         return False
     if _DAY.match(tok):
@@ -1684,7 +1985,53 @@ def _looks_like_header(label_words: list[Word],
         return True
     if text.endswith(":"):                  # "Represented by:" style headers
         return True
+    # …OR A HEADING BY ITS CONTENT, in any case — see `_is_heading_by_content`.
+    if _is_heading_by_content(text):
+        return True
     return False
+
+
+# A SECTION HEADING IS DECIDED BY WHAT IT SAYS, NOT BY ITS LETTER CASE. `_looks_like_header` said
+# "heading" only for ALL CAPS or a trailing colon, and the banner test (`_is_banner_line`) only for a
+# line made of nothing but section words, so the sentence-case forms of the commonest headings fell
+# through both and were glued onto the first caption beneath them: "Cash flows from operating
+# activities Net income" (Siemens 2025, p45), "Equity and liabilities Equity Share capital" (Edita
+# 2024, ADNOC Gas 2025), "Shareholders' equity Issued share capital" (Ryanair 2026). No section
+# opened, the caption matched no alias, and the residual sweep filed the rows by the last banner in
+# force. The same words in capitals were banners all along. A CLOSED LIST OF WHOLE-LINE SHAPES,
+# not a case-blind header test: dropping the case test altogether moved 16 of 18 HKEX reference face
+# pages (bilingual captions wrap mid-phrase), where this list moves none.
+#
+#   * a cash-flow section banner, an enumerator allowed in front ("A. Cash flows from operating
+#     activities", "Cash flows (used in)/from investing activities");
+#   * the balance sheet's umbrella over its second half ("Equity and liabilities", "Liabilities and
+#     shareholders' equity"), which names two sections and opens neither, exactly as its capitals do;
+#   * the equity block's own heading ("Shareholders' equity", "Share capital and reserves").
+#     "Owners' equity" is left out: it is an alias of share capital.
+_CONTENT_ENUM = r"(?:(?:[a-c]|[ivx]{1,4}|\d{1,2})\s*[.)]?\s+)?"
+_CONTENT_CASH_FLOW_HEADING = re.compile(
+    r"^" + _CONTENT_ENUM + r"cash\s*flows?\s+(?:(?:from|used|in|generated|arising|provided|by|"
+    r"applied|utilised|utilized|of|and|for|net|inflows?|outflows?|out|flows?)\s+)+"
+    r"(?:operating|investing|financing)\s+activities$")
+_CONTENT_OWNERS = r"(?:(?:shareholders|stockholders|owners|members)\s+)?"
+_CONTENT_UMBRELLA = re.compile(
+    r"^(?:" + _CONTENT_OWNERS + r"equity\s+and\s+liabilities|liabilities\s+and\s+"
+    + _CONTENT_OWNERS + r"equity)$")
+_CONTENT_EQUITY_HEADING = re.compile(
+    r"^(?:(?:shareholders|stockholders)\s+equity|share\s+capital\s+and\s+reserves)$")
+
+
+def _is_heading_by_content(text: str) -> bool:
+    """Whether a figure-less line is, whole, one of the heading shapes above (any letter case). A
+    trailing note reference is allowed ("Equity 16")."""
+    from app.services.mapping import normalize_label
+
+    t = normalize_label(text or "")
+    t = re.sub(r"(?:\s+\d{1,2}(?:\.\d{1,2})?(?:\([a-z]{1,4}\))*)+$", "", t).strip()
+    t = re.sub(r"[()/]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return bool(t) and bool(_CONTENT_CASH_FLOW_HEADING.match(t) or _CONTENT_UMBRELLA.match(t)
+                            or _CONTENT_EQUITY_HEADING.match(t))
 
 
 # Words that cannot END a finished caption ("TOTAL ASSETS LESS CURRENT …") or that can only
@@ -1844,8 +2191,13 @@ _EQUITY_BLOCK_HEADING = re.compile(
 _OCI_BLOCK_HEADING = re.compile(
     r"(?i)^\W*(?:[a-h](?:[.)]\s*|\s+))?(?:\(?[ivx]{1,4}[.)]\s*)?"
     r"(?:items?|other\s+comprehensive\s+\(?(?:income|loss|expense)\)?"
-    r"(?:\s*/\s*\(?(?:income|loss|expense)\)?)?)"
-    r"\s+that\s+(?:will|would|may)\s+(?:not\s+)?(?:subsequently\s+)?(?:be\s+)?"
+    r"(?:\s*/\s*\(?(?:income|loss|expense)\)?)?)\s+"
+    # …and the IFRS wording "Other comprehensive income (that will) not (to) be reclassified to
+    # profit or loss in subsequent periods" (ADNOC Gas 2025, p50), "Items that can/cannot be
+    # reclassified" (CLP 2025, p167), which were glued onto the row under them.
+    r"(?:that\s+(?:will|would|may|can(?=not\b)|can)\s*|(?:that\s+)?(?:is|are)\s+)?(?:not\s+)?"
+    r"(?:subsequently\s+)?"
+    r"(?:to\s+)?(?:be\s+)?"
     r"(?:subsequently\s+)?reclassified\s+(?:subsequently\s+)?(?:in)?to\s+(?:the\s+)?"
     r"(?:statement\s+of\s+)?profit\s+(?:or|and|&)\s+loss"
     r"(?:\s+in\s+subsequent\s+(?:periods?|years?)|\s+subsequently)?\s*:?$")
@@ -2161,6 +2513,42 @@ def _wrap_reaches_a_value(rows: list[list[Word]], idx: int, fmt=None,
         if not _wrap_adjacent(_row_box(rows[j - 1]), _row_box(rows[j]), label_words):
             return False
     return False
+
+
+# A STATEMENT TITLE LINE, for a page whose title the classifier did not record: "consolidated
+# statement(s) of …", "statement of …", "(consolidated) income statement", "balance sheet(s)", on
+# text `normalize_label` has folded.
+# THE BOTTOM LINE A SECOND STATEMENT OPENS BY RESTATING: a statement of comprehensive income printed
+# on its own page starts from the profit or loss for the year (佳明 2025/26 p63 "Loss for the year
+# 年內虧損", under the income statement's "Loss for the year 本年虧損" on p62).
+_RESTATED_BOTTOM_LINE = re.compile(
+    r"^(?:net\s+)?(?:profit\s+loss|loss\s+profit|profit|loss|income|earnings)"
+    r"\s+(?:after\s+tax(?:ation)?\s+)?for\s+the\s+(?:financial\s+)?(?:year|period)\b"
+    r"|^(?:本年|年内|本期|年度)(?:溢利|亏损|利润|净利润|盈利)")
+
+
+# A MEMO BLOCK UNDER A STATEMENT: figures the statement already INCLUDES, disclosed after it. Ryanair 2026
+# (p277) prints, under its closing cash, "Included in the cash flows from operating activities for the
+# year are the following amounts:" over "Interest income received 81.0" and "Interest expense paid
+# (51.0)". They are inside "Net cash from operating activities" 3,694.9 already; read as rows they were
+# added a second time - to financing while its section ran on, to operating once it closed at its net
+# total. The block's rows are not lines of the statement, so they are held apart.
+_MEMO_HEADING = re.compile(
+    r"\bincluded\s+(?:in|within)\b.*\b(?:following|below)\b|\b(?:following|below)\b.*\bincluded\s+(?:in|within)\b",
+    re.IGNORECASE)
+
+
+# THE SPLIT OF A NET TOTAL IS NO LINE OF ITS SECTION. UCB 2025 (p193) prints the net total of a cash-flow
+# section as a heading ending on a colon, "Net cash flow used in (-)/generated by investing activities:",
+# over "From continuing operations -389" and "From discontinued operations 0", and then the total itself,
+# "-389". The two rows split the total; read as lines they were added to the section's own lines, so
+# the investing total came out at -778. Only these two captions, and only straight after such a heading.
+_SPLIT_OF_A_TOTAL = re.compile(r"^(?:from|of\s+which)\s+(?:continuing|discontinued)\s+operations?\W*$")
+
+
+_STATEMENT_TITLE_LINE = re.compile(
+    r"^(?:the\s+)?(?:(?:consolidated|separate|standalone|group|company|parent|interim|condensed)\s+)*"
+    r"(?:statements?\s+of\b|income\s+statements?$|balance\s+sheets?$)")
 
 
 def _is_page_title(label_words: list[Word], page_title: str | None) -> bool:
@@ -2639,6 +3027,19 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
         if pending and _opens_its_own_line(label_words):
             out.append(pending)
             pending = []
+        # …and a pending FACE HEADING that is complete once its lines are joined is the heading of
+        # the caption this line opens, as on a valued row above — the heading may wrap and so may
+        # the caption under it: ADNOC Gas 2025 (p50) prints "Other comprehensive income not to be
+        # reclassified to profit" / "or loss in subsequent periods" over "Re-measurement gain on
+        # employees' end of service benefits" / "obligations", its figures between the last two.
+        if on_face and pending and label_words:
+            held = _join_words(_scan_row(pending, fmt)[0])
+            if (_is_face_group_heading(held) and not _HEAD_INCOMPLETE.search(held)
+                    and not _ENDS_ON_AN_ARTICLE.search(held)
+                    and _opens_a_caption(label_words, numbered=_is_numbered_face_heading(held))
+                    and not _translates(_scan_row(pending, fmt)[0], label_words)):
+                out.append(pending)
+                pending = []
         # …and the same on a label-only line: a pending caption that is complete does not take the
         # next caption's first line as its continuation.
         if (pending and label_words
@@ -2658,7 +3059,11 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
             and (not _is_known_caption(label_words, steps, known)
                  or _translates(label_words, _scan_row(nxt, fmt)[0])
                  # …or the next line opens on a connective — see `_continues_on_a_connective`.
-                 or _continues_on_a_connective(row, _scan_row(nxt, fmt)[0], fmt))
+                 or _continues_on_a_connective(row, _scan_row(nxt, fmt)[0], fmt)
+                 # …or the two lines together are a longer caption the rulebook knows, the second
+                 # opening on "at"/"on" — see `_joins_on_at_into_a_known_caption`.
+                 or _joins_on_at_into_a_known_caption(label_words, _scan_row(nxt, fmt)[0],
+                                                      steps, known))
             # …and on a face, an enumerated 其他 is one too — see `_is_enumerated_other`.
             and not (on_face and _is_enumerated_other(label_words))
             # …and so is a caption the CAS sign note closes — see `_closed_by_its_sign_note`.
@@ -2679,7 +3084,9 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
             # losing the section for the whole block. A recognised banner is not a continuation.
             and (not (_looks_like_header(label_words, steps)
                       or _any_banner_line(label_words, steps))
-                 or _is_wrapped_head(label_words, _scan_row(nxt, fmt)[0], steps))
+                 or _is_wrapped_head(label_words, _scan_row(nxt, fmt)[0], steps)
+                 or _joins_on_at_into_a_known_caption(label_words, _scan_row(nxt, fmt)[0],
+                                                      steps, known))
             # …AND A NOTE TABLE'S COLUMN HEADER IS NOT A CAPTION'S HEAD — see
             # `_is_note_column_header`. Unconditional, with no `_is_wrapped_head` escape: a header
             # naming the measure columns is never the first line of a line item's name.
@@ -3110,6 +3517,28 @@ def _continues_on_a_connective(head_row: list[Word], label_words: list[Word], fm
     line_h = max(head_box.y1 - head_box.y0, 1e-4)
     return (tail_box.x0 >= head_box.x0 - 0.01 and tail_box.x0 <= head_box.x0 + 0.06
             and 0 < tail_box.y0 - head_box.y0 <= 2.0 * line_h)
+
+
+_CONT_ON_AT = re.compile(r"^\s*(?:on|at)\b", re.IGNORECASE)
+
+
+def _joins_on_at_into_a_known_caption(head: list[Word], cont: list[Word],
+                                      steps: tuple[tuple[str, object], ...],
+                                      known: frozenset[str]) -> bool:
+    """Whether a figure-less line and the next one, which opens on "at" or "on", are together a
+    caption the rulebook knows. ICTSI 2025 prints "EFFECT OF EXCHANGE RATE CHANGES" / "ON CASH AND
+    CASH EQUIVALENTS" and "CASH AND CASH EQUIVALENTS" / "AT BEGINNING OF YEAR" in capitals (p118):
+    the first line was kept apart as a banner — or as a complete caption, "cash and cash
+    equivalents" being one — and the figures kept "ON CASH AND CASH EQUIVALENTS" or "AT BEGINNING
+    OF YEAR", which name nothing. "At" and "on" are not continuation words in general
+    (`_CONT_STARTS` leaves them out: "At 1 January" opens a balance row), so only where the whole
+    joined caption is known."""
+    if not head or not cont or not known or not _CONT_ON_AT.match(_join_words(cont)):
+        return False
+    from app.services.mapping import normalize_label
+
+    joined = normalize_label(apply_pipeline(_join_words(head) + " " + _join_words(cont), steps))
+    return bool(joined) and joined in known
 
 
 def _is_known_caption(label_words: list[Word], steps: tuple[tuple[str, object], ...],
@@ -3734,7 +4163,11 @@ def _completes_the_caption_above(prev_label: list[Word], label_words: list[Word]
 # outstanding dues of micro enterprises and small enterprises; and" / "(B) …", where "; and" joins
 # two complete items of a list and the line below is the next item, not the rest of this one.
 _HANGING_CONNECTIVE = re.compile(
-    r"(?:(?<![;；])\s(?:and|or|of|in|for|to|from|with|by|on|at|the|less|including|excluding)"
+    r"(?:(?<![;；])\s(?:and|or|of|in|for|to|from|with|by|on|at|the|less|including|excluding"
+    # …or on "through", "via", "into": "Disposal of financial assets at fair value through" over
+    # "other comprehensive income" (Samsung Electronics 2025, p15), whose tail opened an OCI
+    # section in the middle of investing activities.
+    r"|through|via|into)"
     r"|[&,])\s*$", re.IGNORECASE)
 # A line that opens on its own enumerator — "(B)", "(ii)", "VII.", "b)", "1." — starts an item.
 _OPENS_ENUMERATED = re.compile(
@@ -4823,7 +5256,7 @@ def _detect_note_column(rows: list[list[Word]]) -> float | None:
     header_xs: list[tuple[float, bool]] = []
     for row in rows:
         for w in row:
-            if _NOTE_HDR.match(w.text.strip()):
+            if _NOTE_HDR.match(w.text.strip()) or _names_the_note_column(w.text):
                 header_xs.append(((w.bbox.x0 + w.bbox.x1) / 2, False))
             elif (gx := _glued_note_header_x(w)) is not None:
                 header_xs.append((gx, True))
@@ -4831,18 +5264,47 @@ def _detect_note_column(rows: list[list[Word]]) -> float | None:
     for cx, glued in header_xs:
         n = 0
         amounts = 0         # rows with an AMOUNT within reach instead (a year heading is neither)
+        cited = 0           # rows whose reference is one only a note column prints — see below
         for row in rows:
             near = [w for w in row if abs((w.bbox.x0 + w.bbox.x1) / 2 - cx) <= 0.03]
             if any(_is_note_number(w.text) for w in near):
                 n += 1
+            elif any(_cited_in_a_note_column(w.text) for w in near) and any(
+                    _num(w.text) is not None and _xc(w) > cx + 0.03 for w in row):
+                n += 1
+                cited += 1
             elif any(_is_money_like(w.text) and not _YEAR_ONLY.fullmatch(w.text.strip())
                      for w in near):
                 amounts += 1
         if glued and n < 0.8 * (n + amounts):
             continue
+        # A COLUMN OF SECTIONED, LISTED OR BRACKETED REFERENCES — "11.1", "19.1.1" (Pampa 2025, p12),
+        # "2.1, 2.2" (Nokia, Novo Nordisk, ORLEN), "(6)", "(26)" (Eni 2025, p285) — is a note column
+        # under its header too. None is a bare note number, so the column was never found and every
+        # reference was read as a figure: Pampa's 2025 column held the note numbers and the printed
+        # 2025 figures moved to 2024; Eni's references became negative current-year figures. Such a
+        # token is also an amount's shape ("2.2", "(6)"), so it counts only on a row that prints a
+        # figure to the RIGHT of it, and the column is believed only when such references are most
+        # of what stands under the header — a value column of small decimals headed "Note" is not.
+        if cited and n < 0.8 * (n + amounts):
+            continue
         if n > best_n:
             best, best_n = cx, n
     return best if best_n >= 2 else None
+
+
+# THE REFERENCES A NOTE COLUMN PRINTS that are not a bare note number: a sectioned note ("11.1",
+# "19.1.1", "30.2.1"), a list ("2.1, 2.2", "3,4"), a pair ("18/26"), a bracketed one ("(6)", "(26)").
+# Each is read as the reference ONLY inside a detected note column (`_note_column_ref`); elsewhere
+# every one of them can be a figure.
+_BRACKETED_NOTE_REF = re.compile(r"^\((\d{1,2}[A-Za-z]?)\)[.,;]?$")
+_SECTIONED_NOTE_PART = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){1,3}[A-Za-z]?)(?:\([a-z0-9]{1,4}\)){0,3}[.,;]?$")
+
+
+def _cited_in_a_note_column(t: str) -> bool:
+    s = t.strip()
+    return bool(_SECTIONED_NOTE_PART.match(s) or _NOTE_REF_LIST.match(s)
+                or _NOTE_REF_PAIR.match(s) or _BRACKETED_NOTE_REF.match(s))
 
 
 # WHAT ELSE A NOTE COLUMN HOLDS, besides a bare "14" or "16(b)": a Schedule III face numbers its
@@ -4869,7 +5331,8 @@ def _note_column_ref(t: str) -> str | None:
     s = t.strip()
     if (ref := _note_ref_value(s)) is not None:
         return ref
-    m = _SECTIONED_NOTE_REF.match(s) or _NOTE_REF_LIST.match(s) or _NOTE_REF_PAIR.match(s)
+    m = (_SECTIONED_NOTE_REF.match(s) or _NOTE_REF_LIST.match(s) or _NOTE_REF_PAIR.match(s)
+         or _BRACKETED_NOTE_REF.match(s) or _SECTIONED_NOTE_PART.match(s))
     return m.group(1) if m else None
 
 
@@ -4902,10 +5365,107 @@ def _resolve_note_column(note_ref: str | None, value_words: list[Word],
         return note_ref, value_words
     if (len(value_words) >= 2 and _is_note_number(value_words[0].text)
             and not _no_note_column_on_a_10k(note_x)
+            and not _stands_in_a_value_column(value_words[0])
             and any(_is_money_like(w.text, fmt) for w in value_words[1:])
             and not _small_figure_beside_its_comparative(value_words[0].text, value_words[1:], fmt)):
         return _note_ref_value(value_words[0].text), value_words[1:]
     return note_ref, value_words
+
+
+# A WORD OF A NOTE CELL: a reference in any of the forms a Notes column prints — "2.1,", "30.2.1",
+# "24-25" (any dash), "6(30)", "2.4(b)(ii)", "(6)", "3,4", "18/26" — or the words a list of them is
+# joined with ("and", "&"). Read as the note cell only where it stands IN a detected note column
+# (`_take_the_note_cell`); a word of this shape elsewhere is the caption's or a figure.
+_NOTE_CELL_WORD = re.compile(
+    r"^[(\[]?\d{1,2}(?:[.\-\u2010\u2011\u2013]\d{1,2}){0,3}[a-z]{0,2}(?:\([a-z0-9]{1,4}\)){0,4}[)\]]?"
+    r"(?:[,/]\d{1,2}(?:\.\d{1,2}){0,2}[a-z]?)*[.,;:]?$|^(?:and|&|,|y|e|et|og|och|und)$", re.IGNORECASE)
+_NOTE_CELL_JOINER = re.compile(r"^(?:and|&|,|y|e|et|og|och|und)$", re.IGNORECASE)
+
+
+def _take_the_note_cell(label_words: list[Word], note_ref: str | None, value_words: list[Word],
+                        note_x: float | None, note_left: float | None = None,
+                        cell_lefts: list[float] | None = None
+                        ) -> tuple[list[Word], str | None, list[Word]]:
+    """The NOTE CELL taken out of the caption and the figures, BY WHERE IT STANDS, on a page with a
+    detected note column (`_detect_note_column`).
+
+    A note column prints more than one shape of reference, and the caption reader judges each word by
+    its shape: "Revenue 24‑25" (LVMH 2025, p337, a range with a non-breaking hyphen), "Selling and
+    distribution expenses 30.2.1" (Thai Union, p281), "Net sales 4, 5, 6(23), 7" (MediaTek, p9),
+    "Inventories 6(a) and 2.4(d)" (Peru) — each kept its references in the caption, which then
+    matched no alias and was swept into an "other" line; and where the list ran on past the column
+    ("…write-offs 12, 13, 14  12,473", Equinor p81) its last number was read as the year's figure.
+
+    The cell is the run of words at the END of the caption that are all references, joiners or a
+    currency mark, holding at least one word that stands in the note column (within 0.03 of its
+    header, the column's own test). Its first word must stand in the column or apart from the
+    caption word before it: a number set tight after a caption word outside the column is the
+    caption's ("IFRS 16"). A figure-shaped word that CONTINUES a list the cell left open (it ended on
+    a comma or a joiner) is the cell's too. The cell's first reference is the row's note, as the
+    first of "14, 16(b)" always was."""
+    if note_x is None or len(label_words) < 2:
+        return label_words, note_ref, value_words
+    k = len(label_words)
+    while k > 1 and (_NOTE_CELL_WORD.match(label_words[k - 1].text.strip())
+                     or _CELL_CURRENCY.match(label_words[k - 1].text.strip())):
+        k -= 1
+    if k == len(label_words):
+        return label_words, note_ref, value_words
+    in_column = [j for j in range(k, len(label_words))
+                 if abs(_xc(label_words[j]) - note_x) <= _NOTE_CELL_REACH
+                 and _NOTE_CELL_WORD.match(label_words[j].text.strip())
+                 and not _NOTE_CELL_JOINER.match(label_words[j].text.strip())]
+    # …or the cell's last reference was read as the row's first figure ("4, 5, 6(23), 7": the 7
+    # stands in the column and parses as a number).
+    first_value_in_column = bool(value_words) and _note_column_ref(value_words[0].text) is not None \
+        and abs(_xc(value_words[0]) - note_x) <= _NOTE_CELL_REACH
+    # …or, on a page whose cells were seen to start further left than the header's reach (a list
+    # filled from the left under a centred header), a run that starts at or right of that edge.
+    from_the_edge = (note_left is not None and not in_column and not first_value_in_column
+                     and label_words[k].bbox.x0 >= note_left - 0.005
+                     and not _tight_after(label_words[k - 1], label_words[k])
+                     and not _NOTE_CELL_JOINER.match(label_words[k].text.strip()))
+    if not in_column and not first_value_in_column and not from_the_edge:
+        return label_words, note_ref, value_words
+    anchor = in_column[0] if in_column else len(label_words)
+    if from_the_edge:
+        anchor = k
+    # A joiner opens the cell only where the reference before it was read already ("6(a) and
+    # 2.4(c)": `_scan_row` took "6(a)" as the note, and "and" is the cell's, not the caption's).
+    while (k < anchor and (_tight_after(label_words[k - 1], label_words[k])
+                           or not _NOTE_CELL_WORD.match(label_words[k].text.strip())
+                           or (_NOTE_CELL_JOINER.match(label_words[k].text.strip())
+                               and note_ref is None))):
+        k += 1
+    cell = label_words[k:]
+    if not cell:
+        return label_words, note_ref, value_words
+    kept_values = list(value_words)
+    while (kept_values and _note_column_ref(kept_values[0].text) is not None
+           and (((cell[-1].text.strip().endswith((",", "&"))
+                  or _NOTE_CELL_JOINER.match(cell[-1].text.strip()))
+                 and _xc(kept_values[0]) - note_x <= 0.06)
+                or abs(_xc(kept_values[0]) - note_x) <= _NOTE_CELL_REACH)):
+        cell.append(kept_values.pop(0))
+    if note_ref is None:
+        for w in cell:
+            m = re.match(r"^[(\[]?(\d{1,2}(?:\.\d{1,2}){0,3}[a-z]{0,2}(?:\([a-z0-9]{1,4}\))?)",
+                         w.text.strip(), re.IGNORECASE)
+            if m:
+                note_ref = m.group(1)
+                break
+    if cell_lefts is not None:
+        cell_lefts.append(min(w.bbox.x0 for w in cell))
+    return label_words[:k], note_ref, kept_values
+
+
+# How far from the note column's header a word of its cell may stand: the column's own test (0.03,
+# `_detect_note_column`) and a little more, because a header is centred over a cell that a list of
+# references fills from the left (MediaTek's "4, 5, 6(23), 7" under "Notes", p9).
+_NOTE_CELL_REACH = 0.035
+# A currency mark a figure column prints on its first row ("$", "NT$"), standing between the note
+# cell and the figures: no word of the caption.
+_CELL_CURRENCY = re.compile(r"^(?:[A-Z]{0,3}\$|€|£|¥|₩|₹)$")
 
 
 def _no_note_column_on_a_10k(note_x: float | None) -> bool:
@@ -4961,6 +5521,7 @@ def _period_bands(rows: list[list[Word]], fmt=None) -> list[tuple[str, float]]:
     periods then fell back to column position on the filings that most need the date read.
     """
     best: list[tuple[str, float]] = []
+    best_phrases: list[tuple[list[Word], str]] = []
     region = _column_header_region(rows, fmt)
     best_at = -1
     for at, row in enumerate(region):
@@ -4969,7 +5530,10 @@ def _period_bands(rows: list[list[Word]], fmt=None) -> list[tuple[str, float]]:
         for w in row:
             # A token the PDF set with a space inside it ("ended 31") is date-ish when each of
             # its parts is: read whole it matched nothing and broke "Year ended 31 March" in two.
-            dateish = all(_DATEISH_WORD.match(part.strip(" .,") or part)
+            # …and a year with a footnote mark set on it, "2024*)" (Astra 2025, restated
+            # comparatives, p428-432): read without it the heading was no date and the year line
+            # above the figures gave one heading for two columns.
+            dateish = all(_DATEISH_WORD.match(_without_footnote_mark(part) or part)
                           for part in (w.text.split() or [w.text]))
             # A wide horizontal gap means a new column — flush the current phrase even between
             # two date-ish words (e.g. "…2025    31 March 2024" are two separate headers).
@@ -4997,24 +5561,52 @@ def _period_bands(rows: list[list[Word]], fmt=None) -> list[tuple[str, float]]:
         if run:
             phrases.append(run)
         bands: list[tuple[str, float]] = []
+        kept_phrases: list[tuple[list[Word], str]] = []
         for ph in phrases:
-            text = " ".join(w.text for w in ph).strip(" ,.")
+            text = " ".join(_without_footnote_mark(w.text) if _YEAR_ONLY.search(w.text) else w.text
+                            for w in ph).strip(" ,.")
             if _DATE_PHRASE.search(text):         # keep only phrases with a real year/month
                 xc = sum((w.bbox.x0 + w.bbox.x1) / 2 for w in ph) / len(ph)
                 bands.append((text, xc))
+                kept_phrases.append((ph, text))
         if len(bands) > len(best):
-            best, best_at = bands, at
+            best, best_at, best_phrases = bands, at, kept_phrases
         if len(bands) >= 2:                        # a two-column header is a confident match
             break
     # A HEADING WRAPPED BEFORE ITS YEAR — "Year ended 31 March" over "2025 | 2024" (f1's profit and
     # loss and cash flow faces). The years are the next header line's, one under each heading.
     if (len(best) >= 2 and not any(_YEAR_ONLY.search(t) for t, _x in best)
             and 0 <= best_at < len(region) - 1):
-        years = [w for w in region[best_at + 1] if _YEAR_ONLY.fullmatch(w.text.strip(" ."))]
+        years = [w for w in region[best_at + 1] if _YEAR_ONLY.fullmatch(w.text.strip(" .*"))]
         if len(years) == len(best):
             ordered = sorted(best, key=lambda b: b[1])
             ys = sorted(years, key=lambda w: w.bbox.x0)
             best = [(f"{t} {y.text.strip(' .')}", x) for (t, x), y in zip(ordered, ys)]
+        elif len(years) > len(best):
+            # …AND A HEADING PRINTED ONCE OVER TWO YEARS: Equinor 2025 heads its balance sheet "At 31
+            # December" over "2025 | 2024" and "At 1 January" over the restated "2024" (p79). Paired
+            # one to one the three years did not fit the two headings, so the years were read alone,
+            # two columns were "2024" and the 1 January column was taken for the prior year — every
+            # 2024 balance-sheet total was the 1 January figure. Each year takes the heading printed
+            # above it and to its left (a heading starts at or before the first column it heads); the
+            # year's own position is the column's.
+            starts = sorted(((min(w.bbox.x0 for w in ph), t) for ph, t in best_phrases), key=lambda b: b[0])
+            joined: list[tuple[str, float]] = []
+            for y in sorted(years, key=lambda w: w.bbox.x0):
+                above = [t for x0, t in starts if x0 <= _xc(y) + 0.01]
+                if not above:
+                    joined = []
+                    break
+                joined.append((f"{above[-1]} {y.text.strip(' .*')}", _xc(y)))
+            # …AND ONLY WHERE EVERY JOINED HEADING IS A DATE OF ITS OWN. Two tables set side by side
+            # under one header line repeat it: Atlas Copco's parent-company balance sheet prints
+            # "As at December 31" over "2025 | 2024" for its assets and again for its equity and
+            # liabilities (p149). Joined, the four columns were two pairs of one date each, and the
+            # pair with more rows took the plain periods: total assets read 386 (the other
+            # provisions beside it) for a printed 203,454. Two tables are A2's to read apart; the
+            # heading is left as it was.
+            if joined and len({t for t, _x in joined}) == len(joined):
+                best = joined
     return best
 
 
@@ -5058,6 +5650,89 @@ def _bands_from_a_sentence(rows: list[list[Word]], bands: list[tuple[str, float]
                 continue
             return any(not _DATEISH_WORD.match(w.text.strip(" .,") or w.text) for w in run)
     return False
+
+
+_PERCENT_HEADING = re.compile(r"^[%％]$")
+
+
+def _percent_columns(rows: list[list[Word]], value_bands: list[float], fmt=None) -> list[float]:
+    """The value columns whose header is "%" — see the caller. A band is one when a "%" heading in
+    the page's column-header region stands within `_COL_TOL` of it and no period heading stands
+    nearer; the page must keep at least one other column."""
+    if len(value_bands) < 2:
+        return []
+    # The lines above the first row of figures: the column header, whatever else the page prints there.
+    first = next((i for i, row in enumerate(rows)
+                  if sum(1 for w in row if _is_money_like(w.text, fmt)
+                         and not _YEAR_ONLY.fullmatch(w.text.strip(" .*"))) >= 2), len(rows))
+    region = rows[:first]
+    pct = [_xc(w) for row in region for w in row if _PERCENT_HEADING.match(w.text.strip())]
+    # …AND A COLUMN HEADED "of which …", the part of the column before it that a related party or a
+    # segment accounts for: Eni 2025 prints "Total amount | of which with related parties" under each
+    # year (p285-292). Read as columns of their own, the four were given periods by position, and the
+    # 2024 totals landed in a third column that nothing reads. The column is the row's breakdown, not a
+    # period's figure, and is dropped the same way.
+    for row in region:
+        ordered = sorted(row, key=lambda w: w.bbox.x0)
+        for a, b in zip(ordered, ordered[1:]):
+            if a.text.strip().lower() == "of" and b.text.strip().lower().startswith("which"):
+                pct.append((a.bbox.x0 + max(w.bbox.x1 for w in ordered
+                                            if w.bbox.x0 >= a.bbox.x0 and w.bbox.x0 - a.bbox.x0 < 0.12)) / 2)
+    if not pct:
+        return []
+    dated = [_xc(w) for row in region for w in row if _YEAR_ONLY.fullmatch(w.text.strip(" .*"))]
+    out = []
+    for b in value_bands:
+        near_pct = min(abs(x - b) for x in pct)
+        near_year = min((abs(x - b) for x in dated), default=1.0)
+        if near_pct <= _COL_TOL and near_pct < near_year:
+            out.append(b)
+    return out if len(out) < len(value_bands) else []
+
+
+def _without_footnote_mark(part: str) -> str:
+    """A heading word without the footnote mark a filing sets on it: "2024*)" -> "2024"."""
+    t = part.strip(" .,*")
+    if t.endswith(")") and "(" not in t:
+        t = t[:-1].rstrip("*")
+    return t
+
+
+def _headings_over_the_columns(bands: list[tuple[str, float]], value_bands: list[float]) -> bool:
+    """Whether each value column has a period heading of its own standing over it: the nearest
+    heading to every column is a different one, and within `_HEADING_REACH` of the column."""
+    if not bands or len(bands) < len(value_bands):
+        return False
+    taken: set[int] = set()
+    for vx in value_bands:
+        k = min(range(len(bands)), key=lambda i: abs(bands[i][1] - vx))
+        if k in taken or abs(bands[k][1] - vx) > _HEADING_REACH:
+            return False
+        taken.add(k)
+    return True
+
+
+def _a_period_per_column(headings: list[tuple[str, float]], value_bands: list[float],
+                         bases: list[tuple[Basis, float]]) -> bool:
+    """Whether no two value columns of ONE basis would take the same heading — see the caller. With
+    no two-basis header on the page, every heading must differ."""
+    if len({t for t, _x in headings}) == len(headings):
+        return True
+    if len({b for b, _x in bases}) < 2:
+        return False
+    seen: dict = {}
+    for vx in value_bands:
+        basis = min(bases, key=lambda b: abs(b[1] - vx))[0]
+        text = min(headings, key=lambda h: abs(h[1] - vx))[0]
+        if text in seen.setdefault(basis, set()):
+            return False
+        seen[basis].add(text)
+    return True
+
+
+# How far a period heading's centre may stand from its column's: a heading is centred over the
+# figures, which are right-aligned, so it can sit a little left of their centres.
+_HEADING_REACH = 0.06
 
 
 def _period_for(x: float, bands: list[tuple[str, float]]) -> str | None:
@@ -6901,6 +7576,8 @@ def _period_date(text: str) -> tuple[int, int, int] | None:
         a, b, c = (int(g) for g in nd.groups())
         if a > 31:                     # y-m-d
             month, day = b, c
+        elif b > 12 and a <= 12:       # m-d-y: Pampa 2025 heads its faces "12.31.2025" (p12)
+            month, day = a, b
         else:                          # d-m-y
             month, day = b, a
     return year, month, day
@@ -7243,7 +7920,8 @@ def _scale_conflict(rows: list[list[Word]], factor: Decimal, fmt=None,
         # indistinguishable from an amount once it is in it — so the same noise test the main loop
         # applies decides what counts as a line here, with the same declared basis signals (a
         # "Group Company 2024 2023" band row would otherwise add a year to the running total).
-        if not label or not vals or _is_noise_row(label, vals, steps, signals):
+        if not label or not vals or _is_noise_row(label, vals, steps, signals,
+                                                  printed=[w.text for w in value_words]):
             continue
         first = vals[0]
         if _TOTAL_LABEL.search(label):
@@ -7536,6 +8214,8 @@ class _Matrix:
     bands: list[tuple[float, float]]     # (left, right) x-extent of each component column
     first_data: int                      # row index of the first movement row
     pitch: float                         # median column pitch, the scale for header heuristics
+    # The x-extent of a Notes column taken out of the components (`_without_note_band`), if any.
+    note_band: tuple[float, float] | None = None
 
 
 def _pitch(edges: list[float]) -> float:
@@ -7823,6 +8503,9 @@ def _heads_indented_block(words: list[Word]) -> bool:
     """
     if _looks_like_header(words):
         return True
+    # …OR A SECTION BANNER BY ITS WORDS ("Financing activities"), as the two-column path asks.
+    if _any_banner_line(words, ()):
+        return True
     return " ".join(w.text for w in words).strip().endswith(("：", "﹕"))
 
 
@@ -7879,6 +8562,24 @@ _EQUITY_OWNERS_HEADING = re.compile(
     r"(?:\s+of\s+the\s+(?:company|group|parent))?)\s*:?$")
 
 
+# A BALANCE DATE PRINTED AS A LINE OF ITS OWN: "01/01/2025", "31.12.2024", "1 January 2025",
+# "As at 31 December 2025", "January 1, 2025".
+_BALANCE_DATE_LINE = re.compile(
+    r"(?i)^(?:(?:balance\s+)?(?:as\s+)?(?:at|on)\s+)?(?:\d{1,2}[./-]\d{1,2}[./-](?:19|20)\d{2}"
+    r"|\d{1,2}\s+[a-z]{3,9}\.?,?\s+(?:19|20)\d{2}|[a-z]{3,9}\.?\s+\d{1,2},?\s+(?:19|20)\d{2})$")
+_RESTATEMENT_NOTE = re.compile(
+    r"(?i)^\(\s*(?:restated|as\s+(?:restated|published|reported|previously\s+reported)|audited"
+    r"|unaudited|adjusted)\s*\*?\)$")
+
+
+def _continues_the_matrix_caption(label_words: list[Word]) -> bool:
+    """Whether an English line under a matrix row's figures continues that row's caption."""
+    text = _join_words(label_words).strip()
+    if not text or _HAN.search(text):
+        return False
+    return text[0].islower() or bool(_RESTATEMENT_NOTE.match(text))
+
+
 def _matrix_items(m: _Matrix, names: list[str], *, page_index: int, document_id: str | None,
                   source_kind: str, ordinal_start: int, fmt=None,
                   unit_ctx: UnitContext | None = None, dims: tuple[str, ...] = (),
@@ -7922,7 +8623,12 @@ def _matrix_items(m: _Matrix, names: list[str], *, page_index: int, document_id:
                 and _heads_a_movement_block(above, first):
             block = _join_words(above)
         elif (above and not first and not _matrix_cells(m.rows[m.first_data - 1], fmt)
-              and _opens_its_own_line(above)):
+              and (_opens_its_own_line(above)
+                   # …or a BALANCE DATE printed as the line above its figures: ORLEN 2025 (p7)
+                   # prints "01/01/2025" over the opening balance's figures and "(restated)" under
+                   # them, and the date line sat in the header band, so the opening row had no
+                   # caption and was lost — the 2025 block was never recognised.
+                   or _BALANCE_DATE_LINE.match(_join_words(above).strip()))):
             # THE FIRST MOVEMENT'S CAPTION, printed above its figures: "1.期初余" over a figure
             # line that carries no caption of its own (see `_figures_beside`).
             pending, tail = list(above), _row_box(above)
@@ -8021,6 +8727,20 @@ def _matrix_items(m: _Matrix, names: list[str], *, page_index: int, document_id:
                          or _completes_the_matrix_caption(label_words, nxt_label))):
                 label_words = label_words + nxt_label
                 spliced.add(i + 1)
+            # A CAPTION WRAPPED AROUND ITS FIGURES, the figures set between its two lines: ORLEN
+            # 2025 (p7) prints "Components of other" / figures / "comprehensive income", "Total
+            # comprehensive" / figures / "income" and "01/01/2025" / figures / "(restated)". The
+            # second line was folded FORWARD onto the next movement — "comprehensive income Total
+            # comprehensive", "income Change in equity interests", "(restated) Net profit". It is the
+            # caption above's when the figures sit beside that caption and the line sits tight under
+            # the figures, and it reads as a continuation: it opens in lower case, or it is the
+            # bracketed restatement note of a balance.
+            elif (nxt_label and not nxt_cells and cells
+                  and _figures_beside(_row_box(label_words), _row_box(cells))
+                  and _tight_below(_row_box(cells), _row_box(nxt_label))
+                  and _continues_the_matrix_caption(nxt_label)):
+                label_words = label_words + nxt_label
+                spliced.add(i + 1)
         if on_face and label_words:
             # THE NOTES COLUMN IS NO PART OF THE CAPTION — see `note_x` above. Only at the END of
             # the caption, never inside it ("At 1 July 2024" keeps its day): a note number under the
@@ -8035,6 +8755,14 @@ def _matrix_items(m: _Matrix, names: list[str], *, page_index: int, document_id:
             if len(ordered) < len(label_words):
                 keep = {id(w) for w in ordered}
                 label_words = [w for w in label_words if id(w) in keep]
+        if m.note_band is not None and label_words:
+            # …AND A NOTES COLUMN TAKEN OUT OF THE COMPONENTS keeps its references out of the caption
+            # too: Nokia 2025 (p204) printed "Dividends 5.1" and "Other comprehensive loss 5.1".
+            n_lo, n_hi = m.note_band
+            label_words = [w for w in label_words
+                           if not (n_lo < _xc(w) <= n_hi
+                                   and (_is_note_number(_cell_text(w.text))
+                                        or _note_column_ref(_cell_text(w.text).strip("()")) is not None))]
         label = _join_words(_regroup_scripts(label_words))
         if not label:
             continue
@@ -8161,7 +8889,42 @@ def _maybe_matrix(words: list[Word], *, statement: str | None,
         return _small_equity_matrix(rows, fmt)
     if m is None:
         return None, None
-    return m, _matrix_column_names(m)
+    names = _matrix_column_names(m)
+    if names is None and statement == "changes_in_equity":
+        trimmed = _without_note_band(m, fmt)
+        if trimmed is not None and (again := _matrix_column_names(trimmed)) is not None:
+            m, names = trimmed, again
+    return m, names
+
+
+
+# A STATEMENT OF CHANGES IN EQUITY WITH A NOTES COLUMN left of its components: Petrobras 2025 (p7),
+# LATAM 2025 (p8-9), Nokia 2025 (p204), Eni 2025 (p289-290) and Toyota 2026 (p166-167) print
+# "Notes" over a column of note numbers (32.3, 24, 5.1, (26)) between the captions and the first
+# component. `_caption_words` drops the "Notes" heading on purpose, so that band had no name and the
+# whole page was skipped (`equity_matrix_unnamed_columns`). When the matrix cannot be named and its
+# FIRST band holds nothing but note numbers under a "Note(s)" heading, that band is the note column:
+# it is taken out of the components (its numbers stay with the captions, where the face reader
+# reads note references) and the rest is named again. Equity statements only — a note matrix's
+# leading band of small integers (a directors' table of ages, 688008 p81) is not this.
+def _without_note_band(m: _Matrix, fmt=None) -> _Matrix | None:
+    if len(m.bands) < 3:
+        return None
+    lo, hi = m.bands[0]
+    cells = [w for row in m.rows[m.first_data:] for w in row
+             if lo < _xc(w) <= hi and (_num(_cell_text(w.text), fmt) is not None
+                                       or _note_column_ref(_cell_text(w.text).strip("()")) is not None)]
+    if not cells or not all(_note_column_ref(_cell_text(w.text).strip("()")) is not None
+                            or _is_note_number(_cell_text(w.text)) for w in cells):
+        return None
+    head = [w for row in m.rows[:m.first_data] for w in row
+            if _NOTE_TOKEN.search(w.text) and lo - m.pitch < _xc(w) <= hi + 0.25 * m.pitch]
+    if not head:
+        return None
+    rest = m.bands[1:]
+    edges = [r for _l, r in rest]
+    return _Matrix(rows=m.rows, bands=[(hi, rest[0][1]), *rest[1:]], first_data=m.first_data,
+                   pitch=_pitch(edges) if len(edges) > 1 else m.pitch, note_band=(lo, hi))
 
 
 # THE FEWEST COMPONENTS AN EQUITY STATEMENT PRINTS: share capital, retained earnings and their
@@ -8683,6 +9446,156 @@ def fuse_figures_wrapped_over_the_page(words: list[Word], next_words: list[Word]
             [w for w in next_words if id(w) not in dropped], joined)
 
 
+# DOT LEADERS ARE NO PART OF A CAPTION. Toyota's 2026 20-F runs every note caption into its figures
+# with ". . . . ." (one word per dot): "Current assets . . . ." no longer matched the end-anchored
+# portion patterns of note 9, so the note's current and non-current parts summed the whole note,
+# and 105 note captions passed 120 characters only by their dots and were skipped as prose. A
+# word made only of dots is dropped where a page prints a run of them.
+_DOT_LEADER = re.compile(r"^[.…·]+$")
+
+
+def _without_dot_leaders(words: list[Word]) -> list[Word]:
+    dots = sum(1 for w in words if _DOT_LEADER.match(w.text.strip()))
+    if dots < 6:
+        return words
+    return [w for w in words if not _DOT_LEADER.match(w.text.strip())]
+
+
+# A FACE'S LINE-CODE COLUMN, printed LEFT of every caption under a "Code" heading — the Vietnamese
+# Accounting Standards number each line of the statement (100, 110, 111 …, "411a"), and so does any
+# filing that follows a line-numbered statutory form. Read as a figure, the code was the row's first
+# value and the caption printed after it was dropped (`_scan_row` keeps text only before the first
+# figure): Vinhomes 2025 (p89-92) gave no balance-sheet row at all — "100 | A. CURRENT ASSETS |
+# 496,890,087 | 285,478,928" read as 0 rows from 248 words. A code column is believed only when its
+# heading is printed ("Code", "Mã số") and at least three rows below it open with a code-shaped
+# token standing under it, a caption to its right.
+_CURRENCY_ONLY = re.compile(r"^(?:[$€£¥₹₩₺₽₱₦₫฿₪₸₴]|US\$|HK\$|S\$|A\$|C\$|R\$|RM|Rp)$")
+_CODE_HDR = re.compile(r"^(?:codes?|mã\s*số|ma\s*so|mã|line\s*no\.?)$", re.IGNORECASE)
+_LINE_CODE = re.compile(r"^\d{2,3}[a-z]?$", re.IGNORECASE)
+
+#: THE STATEMENTS WHOSE LINE-CODE COLUMN IS DROPPED (user decision U3 of the 50-country plan; this
+#: is the one place to switch it). Only the cash flow, for now. A VAS balance sheet prints its
+#: totals ABOVE their items (100 = "A. CURRENT ASSETS" over 110 = "I. Cash and cash equivalents"
+#: over 111 and 112), and once the codes were dropped every level of that hierarchy was read as a
+#: part of the same sum: Vinhomes 2025 total current assets 1,996,000,000-odd against a printed
+#: 496,890,087 (p90), total assets 2,376,420,000-odd against 787,857,267, total equity (6,755,610)
+#: against 249,216,707 - all missing before, all wrong after. Its income statement went the same
+#: way (operating profit (244,297,000)-odd against 52,437,535). The cash flow prints no such
+#: hierarchy and reads right: operating 41,189,141 / (22,399,550), investing (78,087,978) /
+#: 25,384,515, opening cash 28,780,123 / 14,103,181 (p93). Add "balance_sheet" and
+#: "profit_and_loss" here once the codes are kept as the statement's structure (a code that heads
+#: the codes below it is their total, and the printed line is its check).
+LINE_CODE_STATEMENTS: frozenset[str] = frozenset({"cash_flow"})
+
+
+def _without_line_codes(words: list[Word], fmt=None, log=None,
+                        page_index: int | None = None) -> list[Word]:
+    rows = _group_rows(words, _line_tol(words)) if words else []
+    heads = [(w.bbox.x0 + w.bbox.x1) / 2 for row in rows for w in row if _CODE_HDR.match(w.text.strip())]
+    drop: set[int] = set()
+    for cx in heads:
+        hits, codes = 0, []
+        for row in rows:
+            ordered = sorted(row, key=lambda w: w.bbox.x0)
+            if len(ordered) < 2:
+                continue
+            first = ordered[0]
+            if (_LINE_CODE.match(first.text.strip())
+                    and abs((first.bbox.x0 + first.bbox.x1) / 2 - cx) <= 0.03
+                    and re.search(r"[^\W\d_]", "".join(w.text for w in ordered[1:3]))):
+                codes.append(id(first))
+                if re.search(r"[^\W\d_]{2,}", " ".join(w.text for w in ordered[1:3])):
+                    hits += 1
+        if hits >= 3:
+            drop.update(codes)
+    if not drop:
+        return words
+    if log:
+        log(f"extract:page={page_index}:line_codes_dropped={len(drop)}")
+    return [w for w in words if id(w) not in drop]
+
+
+# A STATEMENT PRINTED WITH ITS CAPTION ON BOTH SIDES OF ITS FIGURES — an Indonesian face prints
+# "Pendapatan bersih | 28 | 323,392 | 328,480 | Net revenue" (Astra International 2025, p429-432):
+# the Indonesian caption left of the note and figure columns, the English one right of them. Text
+# after the figures is dropped by `_scan_row`, so only the Indonesian caption reached the mapper and
+# the statement's English captions — the ones the rulebook's aliases are written in — never did.
+# The page is that layout when at least five rows print words both left and right of their figures;
+# the side whose captions the rulebook knows more often is read, set where the other one was printed
+# (its own source box kept for provenance), and the other side is dropped.
+_MIRROR_MIN_ROWS = 5
+
+
+def _mirror_captions(words: list[Word], fmt=None, known: frozenset[str] = frozenset(),
+                     steps: tuple[tuple[str, object], ...] = (), log=None,
+                     page_index: int | None = None) -> list[Word]:
+    from app.services.mapping import normalize_label
+
+    rows = _group_rows(words, _line_tol(words)) if words else []
+    lefts: list[float] = []
+    rights: list[float] = []
+    for row in rows:
+        money = [w for w in row if _is_money_like(w.text, fmt) and not _YEAR_ONLY.fullmatch(w.text.strip())
+                 and not _is_note_number(w.text)]
+        if money:
+            lefts.append(min(w.bbox.x0 for w in money))
+            rights.append(max(w.bbox.x1 for w in money))
+    if len(rights) < _MIRROR_MIN_ROWS:
+        return words
+    v0, v1 = _median(lefts), _median(rights)
+    # The left caption ends where the note column (if any) begins: its references stay put.
+    note_x0s = [w.bbox.x0 for row in rows for w in row
+                if w.bbox.x0 < v0 and _is_note_number(w.text)
+                and any(_is_money_like(x.text, fmt) and x.bbox.x0 > w.bbox.x1 for x in row)]
+    edge = min(v0 - 0.005, _median(note_x0s) - 0.005) if len(note_x0s) >= 3 else v0 - 0.005
+    def sides(row):
+        left = [w for w in row if w.bbox.x1 <= edge]
+        right = [w for w in row if w.bbox.x0 > v1 + 0.01]
+        return left, right
+    both = []
+    for row in rows:
+        left, right = sides(row)
+        has_fig = any(_is_money_like(w.text, fmt) for w in row if v0 - 0.01 <= w.bbox.x0 <= v1 + 0.01)
+        if (left and right and has_fig and any(re.search(r"[A-Za-z]{2,}", w.text) for w in right)
+                and any(re.search(r"[^\W\d_]{2,}", w.text) for w in left)):
+            both.append((left, right))
+    if len(both) < _MIRROR_MIN_ROWS:
+        return words
+    def score(group):
+        return sum(1 for ws in group if normalize_label(apply_pipeline(_join_words(ws), steps)) in known)
+    left_hits = score([l for l, _r in both]); right_hits = score([r for _l, r in both])
+    if right_hits <= left_hits:
+        return words
+    # Read the right-hand captions, set at the left caption column's edge.
+    lx0 = _median([min(w.bbox.x0 for w in l) for l, _r in both])
+    rx0 = _median([min(w.bbox.x0 for w in r) for _l, r in both])
+    limit = edge
+    out: list[Word] = []
+    moved = 0
+    for row in rows:
+        left, right = sides(row)
+        if not right or not any(re.search(r"[A-Za-z]{2,}", w.text) for w in right):
+            out.extend(row)
+            continue
+        drop = {id(w) for w in left}
+        keep = [w for w in row if id(w) not in drop and w not in right]
+        shift = lx0 - rx0
+        span1 = max(w.bbox.x1 for w in right) + shift
+        squeeze = 1.0
+        if span1 > limit and span1 - lx0 > 0:
+            squeeze = max(0.05, (limit - lx0) / (span1 - lx0))
+        for w in right:
+            x0 = lx0 + (w.bbox.x0 + shift - lx0) * squeeze
+            x1 = lx0 + (w.bbox.x1 + shift - lx0) * squeeze
+            out.append(Word(text=w.text, bbox=BBox(x0=x0, y0=w.bbox.y0, x1=max(x1, x0 + 1e-4), y1=w.bbox.y1),
+                            page_bbox=w.source_bbox))
+            moved += 1
+        out.extend(keep)
+    if log:
+        log(f"extract:page={page_index}:mirror_captions(right_side,{right_hits}>{left_hits},{moved}_words)")
+    return out
+
+
 def build_line_items(words: list[Word], **kwargs) -> tuple[list[LineItem], int]:
     """Reconstruct the line items of one page (or one half of a spread) — see `_build_line_items`.
 
@@ -8870,7 +9783,11 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
     defect the grid exists to close, reappearing three rows later. ``grid_out``, when given, is
     appended the grid these rows were actually read with, so the caller can carry it forward."""
     _call_args = dict(locals())
+    words = _without_dot_leaders(words)
     words = _fuse_wrapped_numbers(_fuse_bucket_numbers(words, number_format))
+    if on_face and statement in LINE_CODE_STATEMENTS:
+        # A face's line-code column — see `_without_line_codes` and `LINE_CODE_STATEMENTS`.
+        words = _without_line_codes(words, number_format, log=log, page_index=page_index)
     if not on_face:
         words = _without_maturity_years(words)
     if not on_face and _US_10K_ROWS.get():
@@ -8882,6 +9799,9 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
     steps = _pipeline_steps(normalisation, scope)
     dims = guard_dimensions(scope)
     unit_signals = _unit_signals(scope)
+    if on_face and known_captions:
+        words = _mirror_captions(words, number_format, known_captions, steps, log=log,
+                                 page_index=page_index)
 
     matrix, names = _maybe_matrix(words, statement=statement, fmt=number_format,
                                   page_fold=page_fold)
@@ -9003,6 +9923,7 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
     # column is added to the Group's. (Value words are untouched by the merge, so the note column
     # and the value columns come out the same either way.)
     raw_rows = _group_rows(words, row_tolerance(words, source_kind), fold=page_fold)
+    _FACE_VALUE_COLUMNS.set(())                 # the first pass finds the columns unguarded
     entity_signals = _entity_signals(scope)
     # real period-end dates for column headers, if any
     period_bands = _period_bands(raw_rows, number_format)
@@ -9015,9 +9936,12 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
     nil_xs: list[float] = []
     # The same figures as WORDS, row by row, for the one reader that needs their edges.
     col_words: list[list[Word]] = []
+    # Where the note cells the first pass took begin — see `_take_the_note_cell`'s `note_left`.
+    note_cell_lefts: list[float] = []
     for row in raw_rows:
         _lw, _nr, _vw = _scan_row(row, number_format, extract_note_refs=on_face, note_x=note_x)
         if on_face:
+            _lw, _nr, _vw = _take_the_note_cell(_lw, _nr, _vw, note_x, cell_lefts=note_cell_lefts)
             _nr, _vw = _resolve_note_column(_nr, _vw, note_x, number_format)
         figures = [w for w in _vw if _num(w.text, number_format) is not None]
         if figures and not _is_folio_row(row, number_format):
@@ -9064,6 +9988,19 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                 log(f"extract:page={page_index}:value_columns=header_declared"
                     f"({len(declared)}>{len(value_bands)})")
             value_bands = declared
+    # A COLUMN HEADED "%" IS NO PERIOD'S. MediaTek 2025 prints a common-size column after each
+    # year's amounts — "2025 | % | 2024 | %" (p9) — and its figures carry no "%" of their own, so the
+    # four columns were given current, prior, col2 and col3 by position: every 2024 P&L figure in the
+    # output was a percentage (operating income 17, net income 18). A value column whose own header
+    # is "%" (nearer to it than any period heading) is dropped, with the figures printed in it.
+    percent_xs = _percent_columns(raw_rows, value_bands, number_format) if on_face else []
+    if percent_xs:
+        value_bands = [b for b in value_bands if b not in percent_xs]
+        col_xs = [[(x, t) for x, t in r if not any(abs(x - px) <= _COL_TOL for px in percent_xs)]
+                  for r in col_xs]
+        col_xs = [r for r in col_xs if r]
+        if log:
+            log(f"extract:page={page_index}:percent_columns_dropped={len(percent_xs)}")
     bands = _basis_bands(raw_rows, value_bands, _value_area(value_bands, col_xs),
                          signals=entity_signals, fmt=number_format,
                          log=log, page_index=page_index)
@@ -9101,6 +10038,38 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                 log(f"extract:page={page_index}:period_headings_over_the_figures="
                     f"{'|'.join(t for t, _x in reread)}"
                     f"(not the sentence's {'|'.join(t for t, _x in period_bands)})")
+            period_bands = reread
+    # A FACE'S PERIOD HEADINGS STAND OVER ITS FIGURES. The first header line naming two dates wins
+    # `_period_bands`, and on a face that is often the title's own date line: "As of December 31,
+    # 2025 and 2024" (Pampa p12, Petrobras p2, Galp p77, Taiwan's faces), "For the years ended
+    # December 31, 2025, 2024 and 2023" (Peru p11-15, Nornickel), or a bilingual date line across
+    # both halves of the page (Astra p429). Each column then took the nearest of the title's words:
+    # every value was headed "2024", or — where the order fell back to position — the oldest year was
+    # read as the current one (Nornickel's 2023 published as 2025) or the years were swapped (Astra's
+    # cash flow). When the bands read do not stand one over each value column, the headings are read
+    # again from the words over the figures only, and taken when they give exactly one heading per
+    # column, each over its own. A face whose header row already stands over its columns (688008,
+    # 1966, 佳明) is read as before.
+    if (on_face and len(value_bands) >= 2
+            and not _headings_over_the_columns(period_bands, value_bands)):
+        area = _value_area(value_bands, col_xs)
+        over = [[w for w in r if _over_value_columns(_xc(w), area)] for r in raw_rows]
+        reread = _period_bands([r for r in over if r], number_format)
+        # …and only when every column gets a period of its OWN within its basis. Two columns under
+        # one year are two bases or two statements: Petrobras heads consolidated | parent "2025 |
+        # 2024 | 2025 | 2024" under a two-basis header (p2-5), which places each pair, so the years
+        # repeat ACROSS bases and are taken; Singtel 2025-26 prints Group | Company the same way with
+        # no basis header the reader finds (p145), and Jerónimo Martins two statements side by side
+        # (p76). Taken there, the repeated years made the second pair "_colN" columns that the
+        # by-position fallback read: Singtel's Company figures reached the Group's totals (total
+        # assets 50,696.9 read as 70,134.8) and Jerónimo Martins' 2024 profit 606 was read from the
+        # fourth column (162). Such a page keeps the bands it had.
+        if (len(reread) == len(value_bands) and _a_period_per_column(reread, value_bands, bands)
+                and _headings_over_the_columns(reread, value_bands)):
+            if log:
+                log(f"extract:page={page_index}:period_headings_over_the_figures="
+                    f"{'|'.join(t for t, _x in reread)}"
+                    f"(not {'|'.join(t for t, _x in period_bands) or 'none'})")
             period_bands = reread
     rows = _merge_wrapped_labels(raw_rows, number_format, steps, page_title=page_title,
                                  known=known_captions or frozenset(), on_face=on_face)
@@ -9369,14 +10338,69 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
     # set inboard of it — see "WHERE A FACE SUB-HEADING'S BLOCK ENDS" below.
     face_group_seen: tuple[str, float | None] | None = None
     face_group_inset = False
+    _FACE_VALUE_COLUMNS.set(tuple(value_bands) if on_face and note_x is None else ())
+    # The note column's left edge, where at least two cells were seen to start left of the header's
+    # reach; None otherwise, and the cell is then found by the header's reach alone.
+    note_left = (min(note_cell_lefts) if note_x is not None and len(note_cell_lefts) >= 2
+                 and min(note_cell_lefts) < note_x - _NOTE_CELL_REACH else None)
+    # WHETHER A ROW WITH FIGURES HAS BEEN READ YET — above the first, a line can be the page's title.
+    figures_seen = False
+    # …AND WHETHER THAT FIRST ROW RESTATES ANOTHER STATEMENT'S BOTTOM LINE: a statement of
+    # comprehensive income printed on a page of its own opens on the profit or loss for the year,
+    # which the income statement before it already printed. Its title keeps the section it names
+    # (the OCI split), so the restatement is not read as a second income-statement bottom line:
+    # 佳明 2025/26 p63 prints "Loss for the year 年內虧損" (349,498) / (292,055) worded unlike p62's
+    # "本年虧損", so the duplicate-fact rule (`periods.summable`) could not tell them apart, and the
+    # profit for the year was counted twice in its checks. See "THE STATEMENT'S OWN TITLE" below.
+    opens_on_restated_bottom_line = False
+    if on_face:
+        from app.services.mapping import normalize_label as _norm_label
+        for _row in rows:
+            _lw, _nr, _vw = _scan_row(_row, number_format, extract_note_refs=on_face, note_x=note_x)
+            # The first row with AMOUNTS: a column-heading line of years ("2026 2025") or a
+            # date line has figures too, and is no row of the statement.
+            if _vw and _lw and not all(re.fullmatch(r"(?:19|20)\d{2}|\d{1,2}", w.text.strip())
+                                       for w in _vw):
+                # …nor is a units line ("HK$'000  HK$'000", Hon Kwok Land 2023/24 p57) or any other
+                # row the reading below drops as noise.
+                if _is_noise_row(_join_words(_lw),
+                                 [d for d in (_num(w.text, number_format) for w in _vw) if d is not None],
+                                 steps, entity_signals, page_chrome, printed=[w.text for w in _vw]):
+                    continue
+                opens_on_restated_bottom_line = bool(
+                    _RESTATED_BOTTOM_LINE.match(_norm_label(_join_words(_lw))))
+                break
+    # The section a bare total closed (see "A SECTION ENDS AT ITS BARE TOTAL"); a new banner ends it.
+    closed_section: str | None = None
+    # Inside a memo block below the statement (`_MEMO_HEADING`): its rows are held apart.
+    memo_block = False
+    # Under a net cash-flow total printed as a heading: its split rows are held apart (`_SPLIT_OF_A_TOTAL`).
+    split_of_total = False
+    # The balance-sheet sections whose banner this page printed (for `_implied_twin_section`).
+    seen_sections: set[str] = set()
+    last_section_text: str | None = None
+    memo_rows = 0
     for row in rows:
         held, held_head = held_head, None
         above, held_line = held_line, None
         label_words, note_ref, value_words = _scan_row(
             row, number_format, extract_note_refs=on_face, note_x=note_x)
+        title_zone = not figures_seen
+        if value_words:
+            figures_seen = True
+        if on_face and section and section != last_section_text:
+            last_section_text = section
+            _tok = section_of_banner(normalize_label(section))
+            if _tok:
+                seen_sections.add(_tok)
         if on_face:
+            label_words, note_ref, value_words = _take_the_note_cell(
+                label_words, note_ref, value_words, note_x, note_left=note_left)
             note_ref, value_words = _resolve_note_column(
                 note_ref, value_words, note_x, number_format)
+            if percent_xs:
+                value_words = [w for w in value_words
+                               if not any(abs(_xc(w) - px) <= _COL_TOL for px in percent_xs)]
         # A LINE OF FIGURES WHOSE ONLY TEXT IS ITS NOTE REFERENCE, where no wrapped caption above
         # claimed it (`_merge_wrapped_labels`), keeps the reference as its caption: an uncaptioned
         # row is dropped below, and the figures are better sent under "七、70" than not at all.
@@ -9406,6 +10430,11 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                 log(f"extract:page={page_index}:column_heading_line({_join_words(label_words)[:40]!r})")
             continue
 
+        # A CAPTION THAT IS ONLY A CURRENCY SYMBOL IS NO CAPTION: Canadian Natural 2025 (p64) prints
+        # its grand totals "$ 91,830 $ 85,359" with nothing else on the line. Read bare, the line
+        # faces the same arithmetic as every other uncaptioned figure line below.
+        if value_words and label_words and all(_CURRENCY_ONLY.match(w.text.strip()) for w in label_words):
+            label_words = []
         if value_words:
             # Only for a VALUED row: a label-only row is already handled by the banner branch
             # below, and splitting one there would hand that branch the caption instead of the
@@ -9471,7 +10500,8 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
         above_emitted = False
         if carry_open and label and not _is_noise_row(
                 label, [d for d in (_num(w.text, number_format) for w in value_words)
-                        if d is not None], steps, entity_signals, page_chrome):
+                        if d is not None], steps, entity_signals, page_chrome,
+                printed=[w.text for w in value_words]):
             carry_open = False          # the page's first body line has been read
 
         # A FIGURE WITH NO CAPTION, DIRECTLY UNDER A BLOCK IT TOTALS.
@@ -9576,35 +10606,69 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
         # bare figure is far likelier a stray, so the arithmetic is the evidence: it is the
         # section's total only when, in every column it prints, it is exactly the sum of the rows
         # printed under the banner in force. Its caption is that banner, as printed.
+        close_section_after = False
         section_total_line = False
         if value_words and not label and on_face and not promoted and section:
             if face_section[0] == section and _face_section_total(
                     value_words, face_section[1], number_format):
-                label = section
-                promoted = True
-                # A SUBTOTAL STANDS FOR ITS ROWS. Kaming prints "Fixed assets" over investment
-                # properties and PPE, their bare subtotal 7,550,503, three more rows and then the
-                # bare total of non-current assets 7,670,734; Lai Sun prints share capital and
-                # reserves, their bare subtotal, non-controlling interests and the bare total equity.
-                # The first bare line added up and took the banner; the members were then emptied,
-                # so the real total added up to nothing and was dropped. The members now restart
-                # with the subtotal itself, and when a later bare line closes over it, THAT line is
-                # the section's total: it takes the banner, and the earlier one is captioned with
-                # the rows it totals ("Share capital + Reserves"), in the filing's own words, so
-                # two rows never carry the one banner.
-                if face_partial is not None and face_section[1] and face_partial[0].values:
-                    partial, parts = face_partial
-                    partial.source_label = " + ".join(
-                        c for c in (str(r.source_label or "").strip() for r in parts) if c)
-                    if COMPOSED_CAPTION_FLAG not in partial.confidence.flags:
-                        partial.confidence.flags.append(COMPOSED_CAPTION_FLAG)
+                # THE INNERMOST HEADING OVER THE ROWS IT TOTALS NAMES IT. Where every row it adds
+                # up was printed under a sub-heading of the section, the bare line is that heading's
+                # subtotal, not the section's total: AstraZeneca 2025 (p126) prints "Other
+                # comprehensive income:" / "Items that will not be reclassified to profit and loss:"
+                # over two rows and their bare subtotal 384 / 188, and CLP 2025 (p183) the same
+                # shape — each was captioned "Other comprehensive income" and bound the TOTAL OCI.
+                under_heading = (bool(group.rstrip(":：")) and bool(face_captions)
+                                 and all(c.group_hint == group for c in face_captions)
+                                 and _section_goes_on(rows, next((k for k, r in enumerate(rows)
+                                                                  if r is row), len(rows)),
+                                                      section, number_format, note_x, steps))
+                # …AND A SECTION THAT ALREADY HAS ITS OWN TOTAL GETS NO SECOND ONE. Where the bare
+                # line before was the section's total (its rows under no sub-heading), a later bare
+                # line adding it to more rows totals something wider: Canadian Natural 2025 (p64)
+                # prints current liabilities 8,063 bare, the non-current rows under no banner, then
+                # total liabilities 47,464 bare — and the second took the "Current liabilities"
+                # caption while the first was renamed after its rows.
+                # ONLY UNDER A CURRENT BANNER: a balance sheet lists a current section's rows and
+                # closes it with its total, while a non-current one may print a sub-block's bare
+                # subtotal first and its own bare total after three more rows (Kaming 2025/26
+                # "Fixed assets" 7,550,503, then non-current assets 7,670,734 — the composed
+                # recaption below is for that).
+                current = _is_current_section(section)
+                wider = (current and face_partial is not None and bool(face_section[1])
+                         and bool(face_partial[0].values) and not face_partial[0].group_hint)
+                if wider and not under_heading:
                     if log:
-                        log(f"extract:page={page_index}:face_subtotal_recaptioned("
-                            f"{partial.source_label[:60]!r})")
-                face_total_now = list(face_captions)
-                section_total_line = True
-                if log:
-                    log(f"extract:page={page_index}:face_section_total({section!r})")
+                        log(f"extract:page={page_index}:bare_total_wider_than_section({section!r})")
+                else:
+                    label = group.rstrip(":：") if under_heading else section
+                    promoted = True
+                    close_section_after = current and not under_heading
+                    # A SUBTOTAL STANDS FOR ITS ROWS. Kaming prints "Fixed assets" over investment
+                    # properties and PPE, their bare subtotal 7,550,503, three more rows and then the
+                    # bare total of non-current assets 7,670,734; Lai Sun prints share capital and
+                    # reserves, their bare subtotal, non-controlling interests and the bare total
+                    # equity. The first bare line added up and took the banner; the members were then
+                    # emptied, so the real total added up to nothing and was dropped. The members now
+                    # restart with the subtotal itself, and when a later bare line closes over it,
+                    # THAT line is the section's total: it takes the banner, and the earlier one is
+                    # captioned with the rows it totals ("Share capital + Reserves"), in the filing's
+                    # own words, so two rows never carry the one banner.
+                    if face_partial is not None and face_section[1] and face_partial[0].values:
+                        partial, parts = face_partial
+                        partial.source_label = " + ".join(
+                            c for c in (str(r.source_label or "").strip() for r in parts) if c)
+                        if COMPOSED_CAPTION_FLAG not in partial.confidence.flags:
+                            partial.confidence.flags.append(COMPOSED_CAPTION_FLAG)
+                        if log:
+                            log(f"extract:page={page_index}:face_subtotal_recaptioned("
+                                f"{partial.source_label[:60]!r})")
+                    face_total_now = list(face_captions)
+                    # The Mauritius FACE_SECTION_TOTAL_FLAG: a section's own total only.
+                    section_total_line = not under_heading
+                    if log:
+                        log(f"extract:page={page_index}:face_"
+                            + ("heading_subtotal" if under_heading else "section_total")
+                            + f"({label!r})")
 
         if not label or not value_words:
             # EVERY CAPTION-ONLY NOTE LINE IS A HEADING TO `_bare_subtotal_of`, whether or not the
@@ -9727,8 +10791,42 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                     log(f"extract:page={page_index}:wrapped_banner({shown[:60]!r})")
             if on_face and label and not value_words and label_words:
                 held_line = (label, label_words)
+            if (on_face and label and not value_words and figures_seen
+                    and _MEMO_HEADING.search(shown or label)):
+                memo_block = True
+                if log:
+                    log(f"extract:page={page_index}:memo_block({label[:60]!r})")
+                continue
+            if memo_block and banner is not None:
+                memo_block = False      # a new section of the statement ends the memo block
+            split_of_total = bool(on_face and label and not value_words
+                                  and (shown or label).rstrip().endswith(":")
+                                  and _CF_NET_TOTAL.match(normalize_label(shown or label)))
+            if split_of_total and log:
+                log(f"extract:page={page_index}:split_of_a_net_total({label[:60]!r})")
             if label and caption and not value_words and (heading or banner is not None
                                                           or sub_head):
+                # THE STATEMENT'S OWN TITLE IS NO SECTION BANNER. Printed in capitals it passes for
+                # one, and "CONSOLIDATED STATEMENT OF COMPREHENSIVE INCOME" (Pampa Energia 2025,
+                # p11; MediaTek 2025, p10) or the second line of a wrapped title, "COMPREHENSIVE
+                # INCOME" (ORLEN 2025, p5), named the total-comprehensive-income split for every row
+                # beneath it — the section gate then refused Revenue, Gross profit and the rest even
+                # on exact aliases. A line above the page's first figure that is (part of) the title
+                # the classifier matched, or a "statement of" title line, heads the page, not a
+                # section.
+                # …and so does any other heading printed above the first figure that names no
+                # section: the entity line over the title ("TOYOTA MOTOR CORPORATION", Toyota 2026
+                # 20-F p164; "MEDIATEK INC. AND SUBSIDIARIES", MediaTek 2025 p10) became the section
+                # once the title no longer was, and Toyota's income statement rows were then swept
+                # into other operating expenses.
+                if (on_face and title_zone and not opens_on_restated_bottom_line
+                        and (_is_page_title(label_words, page_title)
+                             or _STATEMENT_TITLE_LINE.match(caption)
+                             or (heading and banner is None and not sub_head
+                                 and not _ends_with_colon(label, steps)))):
+                    if log:
+                        log(f"extract:page={page_index}:title_not_a_section({label[:60]!r})")
+                    continue
                 if _is_units_caption(label_words):
                     # A units caption is not a section, whatever it is printed in. The declared
                     # unit-and-currency annotation step strips the currencies the RULEBOOK NAMES,
@@ -9745,6 +10843,7 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                 inset_head = None       # every heading starts its own scope; see below
                 if banner is not None or (heading and not _ends_with_colon(label, steps)):
                     section = shown
+                    closed_section = None
                     group = ""          # a new section ends the sub-heading's scope
                     open_breakdowns.clear()     # …and every 其中 breakdown above it
                 else:
@@ -9798,6 +10897,20 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                 held_head = (label, label_words)
             continue
 
+        if split_of_total:
+            if label and _SPLIT_OF_A_TOTAL.match(normalize_label(label)):
+                # A row splitting the net total above — see `_SPLIT_OF_A_TOTAL`.
+                memo_rows += 1
+                if log:
+                    log(f"extract:page={page_index}:split_row_held_apart({label[:50]!r})")
+                continue
+            split_of_total = False
+        if memo_block:
+            # A row of the memo block — see `_MEMO_HEADING`.
+            memo_rows += 1
+            if log:
+                log(f"extract:page={page_index}:memo_row_held_apart({label[:50]!r})")
+            continue
         # Drop running-header / statement-title / period-caption lines that leaked in as rows
         # (their only "value" is a date fragment) — never a genuine financial line.
         row_vals = [d for d in (_num(w.text, number_format) for w in value_words) if d is not None]
@@ -9811,7 +10924,8 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
             if log:
                 log(f"extract:page={page_index}:running_header_with_folio_dropped({label[:40]!r})")
             continue
-        if (_is_noise_row(label, row_vals, steps, entity_signals, page_chrome)
+        if (_is_noise_row(label, row_vals, steps, entity_signals, page_chrome,
+                          printed=[w.text for w in value_words])
                 and not (not on_face and _dated_balance_with_figures(label, row_vals))
                 # A ROW CAPTIONED BY ITS YEAR ("2026  $ 10,950") reads as nothing but a period
                 # caption — which is what it is, of a ROW — and its figure is real. Only that
@@ -10036,7 +11150,7 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
         # (23) and "Total - Current assets (B)" (20,899): both carried the total, and the residual
         # read the section as 41,775 — 20,876 short, on both entities and both years.
         if (on_face and face_partial is not None and face_total_now is None and label
-                and value_words and _totals_its_section(label, section)):
+                and value_words and _totals_its_section(label, section or closed_section)):
             partial, parts = face_partial
             if partial is not li and partial.values and parts:
                 partial.source_label = " + ".join(
@@ -10070,14 +11184,42 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
             vals = [(w.bbox.x1, v) for w in value_words
                     if (v := _num(w.text, number_format)) is not None]
             if promoted or face_section[0] != section:
+                # …and a section a bare total closed keeps that total as its partial, for the
+                # captioned total that may still follow (see `closed_section`).
+                keep_partial = bool(closed_section) and face_section[0] == closed_section
                 face_section = (section, [])
                 face_captions = []
-                if not promoted:
+                if not promoted and not keep_partial:
                     face_partial = None
             if vals:
                 # The promoted subtotal is its section's first member from here on.
                 face_section[1].append(vals)
                 face_captions.append(li)
+            # A SECTION ENDS AT ITS BARE TOTAL: the rows after it are not its rows, whatever banner
+            # the page does not print next. Canadian Natural 2025 (p64) prints no "Non-current"
+            # banner, so its PPE and long-term debt were read under "Current assets" / "Current
+            # liabilities" and the section gate refused their aliases.
+            if close_section_after:
+                # …kept as the section a later captioned total may still name ("Total current
+                # assets" after the bare subtotal, Lai Sun 2024/25 and Hindustan Unilever 2024-25).
+                closed_section, section = section, None
+                # …and where the page prints no banner for the rest of that side, the rows below
+                # are its non-current rows — see `_implied_twin_section`.
+                at = next((k for k, r in enumerate(rows) if r is row), None)
+                implied = (_implied_twin_section(rows, at, closed_section, seen_sections,
+                                                 number_format, note_x, steps)
+                           if at is not None and statement == "balance_sheet" else None)
+                if implied is not None:
+                    section = implied
+                    if log:
+                        log(f"extract:page={page_index}:implied_section({implied!r})")
+        # …AND A CASH-FLOW SECTION ENDS AT ITS NET TOTAL ("Net cash used in investing activities"):
+        # where the next section's banner is printed in words no test recognises — LATAM 2025 (p10)
+        # heads its financing section "Cash flows inflow (out flow) from financing activities" — the
+        # investing section stayed open over the financing rows and the opening and closing cash,
+        # and the section gate refused the opening cash its exact alias.
+        if on_face and value_words and label and _closes_its_cash_flow_section(label, section):
+            section = None
         if promoted or li.role is not LineRole.LINE:
             recent_rows = []
         elif not on_face and label_words:
@@ -10117,6 +11259,7 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
         if header_out is not None:
             header_out.append(named)
     _CAPTION_YEARS.set(None)
+    _FACE_VALUE_COLUMNS.set(())
     return items, ordinal
 
 

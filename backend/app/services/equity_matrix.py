@@ -253,6 +253,15 @@ def transpose_closing_balances(doc, *, log=None) -> int:
                 order.append(component)
             cells[component].setdefault((str(basis), period), value)
 
+    has_sheet = any(str(getattr(p, "statement", "") or "") == "balance_sheet"
+                    for p in (doc.pages or ()) if p.index not in equity_pages)
+    refused = _refused_slots(balances, slot_of, totals, cells, printed, has_sheet=has_sheet,
+                             log=log)
+    if refused:
+        for component in order:
+            for key in refused:
+                cells[component].pop(key, None)
+
     added = 0
     ordinal = max((int(getattr(r, "ordinal", 0) or 0) for r in doc.line_items), default=0)
     for component in order:
@@ -284,6 +293,83 @@ def transpose_closing_balances(doc, *, log=None) -> int:
             f"current={dates[0]} prior={dates[1]}"
             + (f" printed_on_the_balance_sheet={shadowed}" if shadowed else ""))
     return added
+
+
+def _amount(value) -> float:
+    return float(value)
+
+
+def _same_amount(a, b) -> bool:
+    return abs(_amount(a) - _amount(b)) < 1e-6 * max(1.0, abs(_amount(a)), abs(_amount(b)))
+
+
+def _refused_slots(balances, slot_of: dict[str, str], totals: frozenset[str],
+                   cells: dict[str, dict[tuple[str, str], ExtractedValue]],
+                   printed: set[tuple[str, str, object]], *, has_sheet: bool = True,
+                   log=None) -> set[tuple[str, str]]:
+    """The `(basis, period)` slots whose transposed components are REFUSED (the transpose guard).
+
+    WHY. A transposed component stands in for a balance-sheet equity line, so the matrix's balance
+    row must be the balance sheet's equity section restated, and nothing less. Two tests, per basis
+    and period, on the balance row the transpose read:
+
+    1. THE PLACED COMPONENTS ADD UP TO THE MATRIX'S OWN TOTAL. Every component cell kept (the ones
+       transposed plus the ones the face already printed) must sum to the row's last total column.
+       A row whose cells were read from two different balance rows, or whose total column is not
+       the sum of what was placed, is not one restatement of one section.
+    2. THE FACE PRINTED THAT SECTION. The matrix's total (its last total column, or the sum of its
+       components where it prints none) must be a figure the balance sheet's own pages printed for
+       that basis and period. Where it is not, the balance sheet's equity block was not read, and
+       the transposed components would stand alone for a section the face did not print. Nokia
+       2025 (fi): once its equity statement's note band was named (p204), the transpose placed 5
+       of its 10 components on balance-sheet equity lines and nothing else reached the section:
+       total equity went from missing to 2,712 against a printed 21,058 (p202). Missing is the
+       honest answer there; a total built from half its parts is not. Test 2 needs a page
+       classified as the balance sheet to compare with (`has_sheet`); a document with none is the
+       geometric fallback the module docstring describes, and is left as it was.
+
+    A refusal is logged with the figures, and the slot keeps nothing from the matrix."""
+    refused: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str]] = set()
+    for when, row in balances:
+        period = slot_of.get(when)
+        if period is None:
+            continue
+        by_basis: dict[str, list[tuple[int, str, object]]] = {}
+        for value in (row.values or {}).values():
+            if value.value is None:
+                continue
+            basis = str(getattr(value.basis, "value", value.basis))
+            by_basis.setdefault(basis, []).append(
+                (value.column_index if value.column_index is not None else 0,
+                 str(getattr(value, "period_label", "") or ""), value.value))
+        for basis, cells_in_row in by_basis.items():
+            key = (basis, period)
+            if key in seen:
+                continue
+            seen.add(key)
+            cells_in_row.sort(key=lambda c: c[0])
+            components = [(name, amount) for _i, name, amount in cells_in_row
+                          if name and name not in totals]
+            total_cells = [amount for _i, name, amount in cells_in_row if name in totals]
+            parts = sum(_amount(a) for _n, a in components)
+            total = _amount(total_cells[-1]) if total_cells else parts
+            placed = sum(_amount(v.value) for comp in cells.values()
+                         for k, v in comp.items() if k == key and v.value is not None)
+            shadowed = sum(_amount(a) for name, a in components
+                           if _amount(a) != 0 and (basis, period, a) in printed
+                           and key not in (cells.get(name) or {}))
+            reason = ""
+            if total_cells and not _same_amount(placed + shadowed, total):
+                reason = f"components {placed + shadowed:g} != total column {total:g}"
+            elif has_sheet and not any(b == basis and p == period and _same_amount(fig, total)
+                                       for b, p, fig in printed):
+                reason = f"total {total:g} not printed on the balance sheet"
+            if reason:
+                refused.add(key)
+                if log:
+                    log(f"extract:equity_matrix_transpose_refused({basis},{period}: {reason})")
+    return refused
 
 
 def _balance_sheet_figures(doc, equity_pages: set[int]) -> set[tuple[str, str, object]]:

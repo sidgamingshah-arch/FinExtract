@@ -197,7 +197,9 @@ def test_every_printed_line_of_the_statement_is_filed(statement):
     doc, _ctx, _tpl = statement
     unmapped = [(li.source_label or "").strip() for li in doc.line_items if not li.canonical_key]
 
-    assert unmapped == ["Notes"], unmapped
+    # The column-heading line "Notes | 2024 | 2023" is no longer read as a row
+    # (row_reconstruct._is_column_heading_line), so nothing is left unmapped.
+    assert unmapped == [], unmapped
 
 
 @pytest.mark.xfail(strict=True, reason=(

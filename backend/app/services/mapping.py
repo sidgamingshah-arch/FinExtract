@@ -1250,7 +1250,9 @@ _CASH_FLOW_SECTION_TOKENS = frozenset({
 # "cash flows generated from", "cash flows arising from" — on text `normalize_label` has folded.
 _CASH_FLOW_LEAD_IN = re.compile(
     r"^cash ?flows? (?:(?:from|used|in|generated|arising|provided|by|applied|utilised|utilized"
-    r"|for)\s+)+(?=(?:operating|investing|financing) activities\b)")
+    # …and LATAM 2025's "Cash flows inflow (out flow) from financing activities" (p10): the same
+    # lead-in words row_reconstruct's content-heading shape accepts (`_CONTENT_CASH_FLOW_HEADING`).
+    r"|for|net|inflows?|outflows?|out|flows?)\s+)+(?=(?:operating|investing|financing) activities\b)")
 
 
 def section_of_banner_only(text: str | None) -> str | None:
