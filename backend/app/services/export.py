@@ -338,6 +338,12 @@ def units_scale(source_units: dict | None, target: str | None) -> tuple[float, s
         src = float(source_units.get("scale_factor") or 1.0)
     except (TypeError, ValueError):
         src = 1.0
+    # A SCALE OF ONE CONVERTS ONLY WHEN IT WAS STATED. Detection records a stated scale of one
+    # ("单位：元", "(Unit: Baht)") as the label "units" (`normalize._detect_units`, decision U9); a
+    # filing that names a currency and no scale carries factor 1 and no label, and that 1 is not a
+    # scale anyone read — converting it to thousands would be the guess this function refuses.
+    if not label and src == 1.0:
+        return 1.0, label
     tgt = _TARGET_UNIT_SCALE.get(target.lower(), 1.0)
     return (src / tgt if tgt else 1.0), target
 

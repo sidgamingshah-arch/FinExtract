@@ -167,9 +167,6 @@ _CCY = [("₹", "INR"), ("inr", "INR"), ("mauritian rupee", "MUR"), ("mur", "MUR
         # LAST, and only after every compound above has had its chance: on a Chinese filing a
         # lone 元 or ¥ means renminbi.
         ("¥", "CNY"), ("元", "CNY")]
-# A statement-face count high enough to cover every face of a group annual report, but bounded
-# so a mis-classified 270-page document can't turn detection into a full-text scan.
-_MAX_FACE_SCAN = 12
 
 
 # A LATIN CURRENCY CODE IS A WORD OF ITS OWN. Matched as a bare substring, "rs." was found in
@@ -293,40 +290,337 @@ def _scan_scale(text: str, *, front_matter: bool = False) -> str | None:
     return best[1] if best else None
 
 
+# ── THE STATEMENTS' OWN UNITS DECLARATION, DECIDED BY THE STATEMENTS ─────────────────────────
+#
+# The rulebook says it in one sentence (`scope_selection.units_and_currency.rule`): "Resolve
+# currency and scale from the statement header, not the cover page". The scan this replaces read
+# the front matter and then the face pages IN PAGE ORDER, and the first chunk that printed ANY
+# scale word anywhere ended it, with the first currency of a fixed table found anywhere on the
+# pages before it. Measured on one annual report from each of the 50 largest economies, at the
+# Mauritius head (7e6b46b), the units line was right on 14 of 50 exports:
+#
+#   * A PAGE TAKEN AS A FACE DECIDED FOR THE STATEMENTS. ADNOC Gas (ae) prints USD'000 over every
+#     statement and "US$ million" over the CFO's table on sheet 17, which came first: every figure
+#     was labelled a thousand times too large. Edita (eg, full EGP) read "billion" from "EGP 9.5
+#     billion" in its MD&A; Delta Thailand (th, "(Unit: Baht)") read "million" from a note headed
+#     "(Unit: Million Baht)" that also named "INR 339 million" — THB came out INR.
+#   * A DECLARATION WITH NO SCALE WORD DID NOT COUNT. "(Unit: Baht)", "Amount in Taka", a column
+#     head "EGP" say the figures are in units; the scan walked past them.
+#   * THE COMPACT FORMS WERE NOT A SCALE: "€M" (Ryanair), "EURm" (Nokia), "ThUS$" (LATAM),
+#     "US$(000)" (Buenaventura), "MSEK" (Atlas Copco), "Rm" (Sasol), "S$ Mil" (Singtel).
+#   * THE CURRENCY WAS THE FIRST OF EIGHT IN TABLE ORDER, ANYWHERE ON THE PAGE. "$" sits before
+#     "€", so a euro filing whose first scanned page printed "$/bbl" (Eni) or "€ per $" (Ahold) was
+#     USD; CHF, CAD, BRL, MXN, KRW, SEK, DKK, PLN, ZAR and fifteen more were not known at all, and
+#     "In millions of CHF" was refused as a COUNT ("millions of <not a currency>").
+#
+# SO THE STATEMENTS DECIDE, BY MAJORITY. Every resolved face page casts one vote: the first units
+# declaration it prints (`_page_units`) — a scale phrase in a declaration's form (no figure in front
+# of it or straight after it: "(€ million)", "In millions of CHF", "RMB’000", "S$ Mil", "€M"), or,
+# with no scale word on the page, an explicit currency-only declaration ("(Unit: Baht)", "Amount in
+# Taka", "(Expressed in RMB Yuan)", a column head that is only "EGP"), which is a scale of one. The
+# scale carried by the most pages wins, ties to the earliest; a page declaring nothing abstains,
+# because a statement's continuation page and a filing that states its rounding once in note 1
+# ("rounded off to the nearest thousand") are common and are not evidence of units. The currency is
+# the one named INSIDE the declarations, by the same majority; a bare "$", "dollars", "¥" or "元"
+# is the dollar / yen-or-yuan a page names beside it ("$’000" under "(Expressed in Hong Kong
+# dollars)" is HKD), else the US dollar / renminbi as before; only where no declaration names one
+# does the old first-currency-seen rule apply. The front matter is read only when no face page
+# declares a scale — the cover is not the statement header.
+#
+# A CURRENCY TOKEN COUNTS ONLY INSIDE A DECLARATION. The vocabulary below knows sixty currencies,
+# and several of their tokens are words or names ("CLP" is Hong Kong's power company, "RM", "TL",
+# "Rp", "won", "rand"): they are read beside a scale word or in a declaration's own phrase, never
+# anywhere on a page. ISO codes beyond the eight the old table knew are read in capitals only, as
+# filings print them ("TRY", "PEN", "RON" are words in lower case).
+
+_NO_LETTER_BEFORE = r"(?<![A-Za-z])"
+_NO_LETTER_AFTER = r"(?![A-Za-z])"
+# The ambiguous tokens: which currency they mean is the page's (or the document's) question.
+_AMBIG_DOLLAR, _AMBIG_YUAN = "$", "元"
+_DOLLARS = frozenset({"USD", "HKD", "TWD", "SGD", "AUD", "NZD", "CAD"})
+_HAN_DOLLAR_OR_YUAN = frozenset({"CNY", "HKD", "TWD", "JPY", "USD"})
+_UPPER_CODES = (
+    "USD EUR GBP JPY CNY RMB HKD TWD SGD AUD NZD CAD CHF SEK NOK DKK ISK PLN CZK HUF RON BGN TRY RUB "
+    "KZT UAH ILS AED SAR QAR KWD BHD OMR EGP MAD NGN KES ZAR GHS INR PKR LKR BDT NPR MUR SCR IDR MYR "
+    "THB VND PHP KRW BRL MXN ARS CLP COP PEN UYU").split()
+# (pattern, code, case-insensitive). Longest and most specific first; a code of "$" / "元" /
+# _RUPEE is resolved later. Matched on the line AS PRINTED.
+_CCY_VOCAB_SRC: list[tuple[str, str, bool]] = [
+    # named dollars and the X$ forms, before the bare dollar
+    (r"hong\s+kong\s+dollars?|" + _NO_LETTER_BEFORE + r"hk\$", "HKD", True),
+    (r"new\s+taiwan\s+dollars?|" + _NO_LETTER_BEFORE + r"nt\$", "TWD", True),
+    (r"singapore\s+dollars?|" + _NO_LETTER_BEFORE + r"sg?\$", "SGD", True),
+    (r"australian\s+dollars?|" + _NO_LETTER_BEFORE + r"au?\$", "AUD", True),
+    (r"canadian\s+dollars?|" + _NO_LETTER_BEFORE + r"ca?\$", "CAD", True),
+    (r"new\s+zealand\s+dollars?|" + _NO_LETTER_BEFORE + r"nz\$", "NZD", True),
+    (r"(?:u\.\s?s\.|united\s+states|us|american)\s*dollars?|" + _NO_LETTER_BEFORE
+     + r"u\.?s\.?\s?\$", "USD", True),
+    (_NO_LETTER_BEFORE + r"r\$|brazilian\s+rea(?:l|is)|" + _NO_LETTER_BEFORE + r"reais"
+     + _NO_LETTER_AFTER, "BRL", True),
+    (r"mexican\s+pesos?", "MXN", True), (r"chilean\s+pesos?", "CLP", True),
+    (r"colombian\s+pesos?|pesos\s+colombianos", "COP", True), (r"argentine\s+pesos?", "ARS", True),
+    (r"philippine\s+pesos?|₱", "PHP", True),
+    (r"swiss\s+francs?", "CHF", True), (r"swedish\s+kron(?:a|or)", "SEK", True),
+    (r"norwegian\s+kron(?:e|er)", "NOK", True), (r"danish\s+kron(?:e|er)", "DKK", True),
+    (r"(?:polish\s+)?zlot(?:y|ys|ych)|" + _NO_LETTER_BEFORE + r"zł", "PLN", True),
+    (r"czech\s+korun(?:a|y)|" + _NO_LETTER_BEFORE + r"kč", "CZK", True),
+    (r"(?:hungarian\s+)?forints?", "HUF", True), (r"romanian\s+le(?:u|i)", "RON", True),
+    (r"turkish\s+lir(?:a|as)|₺", "TRY", True),
+    (r"(?:russian\s+)?(?:roubles?|rubles?)|₽", "RUB", True), (r"tenge|₸", "KZT", True),
+    (r"(?:israeli\s+)?(?:new\s+)?shekels?|₪", "ILS", True),
+    (r"(?:uae\s+|emirati\s+)?dirhams?", "AED", True),
+    (r"qatari\s+riyals?", "QAR", True), (r"(?:saudi\s+)?riyals?", "SAR", True),
+    (r"egyptian\s+pounds?", "EGP", True), (r"naira|₦", "NGN", True),
+    (r"(?:south\s+african\s+)?" + _NO_LETTER_BEFORE + r"rand" + _NO_LETTER_AFTER, "ZAR", True),
+    (r"pakistani\s+rupees?", "PKR", True), (r"sri\s+lankan\s+rupees?", "LKR", True),
+    (r"indian\s+rupees?|₹", "INR", True), (r"mauritian\s+rupees?", "MUR", True),
+    (r"rupiah", "IDR", True), (r"ringgit", "MYR", True), (r"(?:thai\s+)?baht|฿", "THB", True),
+    (r"taka", "BDT", True), (r"(?:vietnamese\s+)?" + _NO_LETTER_BEFORE + r"dong" + _NO_LETTER_AFTER
+                             + r"|₫", "VND", True),
+    (r"korean\s+won|₩", "KRW", True), (r"(?:nuevos\s+)?soles", "PEN", True),
+    (r"(?:japanese\s+)?" + _NO_LETTER_BEFORE + r"yen" + _NO_LETTER_AFTER + r"|日圓|日元|円", "JPY", True),
+    (r"renminbi|rmb\s+yuan|" + _NO_LETTER_BEFORE + r"yuan" + _NO_LETTER_AFTER
+     + r"|人民幣|人民币", "CNY", True),
+    (r"港幣|港币|港元", "HKD", True), (r"新台幣|新台币", "TWD", True), (r"美元", "USD", True),
+    (r"歐元|欧元|" + _NO_LETTER_BEFORE + r"euros?" + _NO_LETTER_AFTER + r"|€", "EUR", True),
+    (r"pounds?\s+sterling|" + _NO_LETTER_BEFORE + r"sterling|£|英鎊|英镑", "GBP", True),
+    # capitals the filing prints (and the eight the old table read in any case)
+    (_NO_LETTER_BEFORE + r"(?:usd|eur|gbp|hkd|rmb|cny|inr)" + _NO_LETTER_AFTER, "", True),
+    (_NO_LETTER_BEFORE + "(?:" + "|".join(_UPPER_CODES) + ")" + _NO_LETTER_AFTER, "", False),
+    (_NO_LETTER_BEFORE + r"RM" + _NO_LETTER_AFTER, "MYR", False),
+    (_NO_LETTER_BEFORE + r"Rp" + _NO_LETTER_AFTER, "IDR", False),
+    (_NO_LETTER_BEFORE + r"TL" + _NO_LETTER_AFTER, "TRY", False),
+    (_NO_LETTER_BEFORE + r"Tk\.?" + _NO_LETTER_AFTER, "BDT", False),
+    # a rupee: which one is the document's question (`_resolve_rupee`)
+    (_NO_LETTER_BEFORE + r"(?:rupees?|rs\.?)" + _NO_LETTER_AFTER, _RUPEE, True),
+    # LAST: the ambiguous dollar, yen-or-yuan
+    (_NO_LETTER_BEFORE + r"dollars?" + _NO_LETTER_AFTER, _AMBIG_DOLLAR, True),
+    (_NO_LETTER_BEFORE + r"\$", _AMBIG_DOLLAR, True),
+    (r"¥|元", _AMBIG_YUAN, True),
+]
+_CCY_VOCAB: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(p, re.IGNORECASE if ci else 0), code) for p, code, ci in _CCY_VOCAB_SRC]
+_CCY_ANY = re.compile("|".join(f"(?:{p})" if ci else f"(?-i:{p})" for p, _c, ci in _CCY_VOCAB_SRC),
+                      re.IGNORECASE)
+
+
+def _ccy_code(token: str) -> str:
+    """The code a matched currency token names ("" codes are the ISO code as printed)."""
+    for rx, code in _CCY_VOCAB:
+        m = rx.fullmatch(token)
+        if m:
+            if code:
+                return code
+            up = token.upper()
+            return "CNY" if up == "RMB" else up
+    return ""
+
+
+def _currencies(line: str) -> list[tuple[int, int, str]]:
+    """Every currency token on a line: (start, end, code), leftmost-longest."""
+    return [(m.start(), m.end(), _ccy_code(m.group(0))) for m in _CCY_ANY.finditer(line)
+            if m.group(0).strip()]
+
+
+# THE SCALE, AS A DECLARATION PRINTS IT. Each pattern yields its scale label and, for the compact
+# forms that carry it, the currency glued to it ("€M", "EURm", "ThUS$", "MSEK", "Rm").
+_CCY_PREFIX = (r"(?:US\$|HK\$|NT\$|S\$|A\$|C\$|R\$|\$|€|£|¥|USD|EUR|GBP|CHF|SEK|NOK|DKK|PLN|CZK|"
+               r"HUF|RON|TRY|ZAR|RMB|HKD|SGD|AUD|CAD|NZD|INR)")
+_DECL_SCALES: list[tuple[re.Pattern[str], str | None, bool]] = [
+    # (pattern, label or None for "from group 'w'", currency is in group 'c')
+    (re.compile(r"(?<![\d.])['’`]0{3}[,.]0{3}"), "million", False),
+    (re.compile(r"(?<![\d.,])['’`‘]\s?0{3}(?!\d)"), "thousand", False),
+    (re.compile(r"(?P<c>" + _CCY_PREFIX + r")\s?\(0{3}\)"), "thousand", True),
+    (re.compile(_NO_LETTER_BEFORE + r"(?P<c>" + _CCY_PREFIX + r")\s?(?P<w>m|M|mn|MN|Mn|mio|Mio|"
+                r"mil|Mil|MIL|bn|Bn|BN)" + _NO_LETTER_AFTER), None, True),
+    (re.compile(_NO_LETTER_BEFORE + r"(?P<w>M|Th|T)(?P<c>US\$|USD|EUR|SEK|NOK|DKK|CHF|€|R\$)"
+                + _NO_LETTER_AFTER), None, True),
+    (re.compile(_NO_LETTER_BEFORE + r"(?P<c>R)(?P<w>m|bn)" + _NO_LETTER_AFTER), None, True),
+    (re.compile(r"百萬|百万"), "million", False),
+    (re.compile(r"千元"), "thousand", False),
+    (re.compile(r"(?:億|亿)元|(?:金额|金額)?单位\s*[:：]\s*(?:億|亿)"), "hundred million", False),
+    (re.compile(r"(?:萬|万)元|(?:金额|金額)?单位\s*[:：]\s*(?:萬|万)"), "ten thousand", False),
+    (re.compile(r"(?i:miles\s+de\s+millones)"), "billion", False),
+    (re.compile(r"(?i:" + _NO_LETTER_BEFORE + r"(?P<w>thousands?|lakhs?|lacs?|millions?|mn|crores?|"
+                r"cr|billions?|bn|millones|milhões|miles|milhares|miliaran|jutaan|ribuan))"
+                r"(?=[A-Z]{3}(?![A-Za-z])|(?![A-Za-z]))"), None, False),
+]
+# Tokens that name a currency only glued to a scale ("Rm", "Rbn": rand millions / billions).
+_COMPACT_ONLY = {"R": "ZAR"}
+_DECL_WORD = {"thousand": "thousand", "thousands": "thousand", "th": "thousand", "t": "thousand",
+              "miles": "thousand", "milhares": "thousand", "ribuan": "thousand",
+              "lakh": "lakh", "lakhs": "lakh", "lac": "lac", "lacs": "lac",
+              "million": "million", "millions": "million", "mn": "million", "m": "million",
+              "mio": "million", "mil": "million", "millones": "million", "milhões": "million",
+              "jutaan": "million", "crore": "crore", "crores": "crore", "cr": "crore",
+              "billion": "billion", "billions": "billion", "bn": "billion", "miliaran": "billion"}
+# (Each label is a key of `_UNIT_SCALE`; the abbreviations are written out, so the export says
+# "Amounts in RON million", not "… mn".)
+# A figure in front of the scale ("€ 449 million", "CHF 0.3 billion") or straight after the whole
+# phrase ("MSEK 202 454") makes it a measurement. A year is not a figure: header lines print
+# "2025 €m".
+_FIGURE_END = re.compile(r"(?<![\d'’`‘])(\d[\d,.   ]*)\s*[(\[]?\s*$")
+_FIGURE_START = re.compile(r"^\s*[)\]]?\s*[-–(]?\s*(\d[\d,.  ]*)")
+_YEAR = re.compile(r"^(?:19|20)\d\d$")
+# A scale counting something that is not money ("Weighted average number of shares (million)",
+# "Number of employees (in thousand FTEs)"); "except per share data" is a declaration's own rider.
+_NOT_MONEY = re.compile(r"(?i)\b(?:shares|employees|headcount|ftes?|tonnes|tons|barrels|boe|"
+                        r"subscribers|customers|passengers|stores|kwh|mwh|gwh|litres|liters)\b")
+_EXCEPT = re.compile(r"(?i)\bexcept\b")
+# Currency-only declarations: a scale of one, stated.
+_UNITS_ONLY = re.compile(
+    r"(?i)(?:\bunits?\s*[:：]|\bamounts?\s+in\b|\bexpressed\s+in\b(?:\s+terms\s+of\s+(?:the\s+)?"
+    r"purchasing\s+power\s+of)?|\bmonetary\s+unit\s*[:：]|\bcurrency\s*[:：]|单位\s*[:：]|"
+    r"單位\s*[:：]|币种\s*[:：]|幣種\s*[:：]|以)\s*\(?\s*$")
+_PER_SHARE = re.compile(r"(?i)per\s+share|每股")
+
+
+def _is_figure(m: re.Match | None) -> bool:
+    """A number that is not a run of years ("2025 2024" heads the columns, it measures nothing)."""
+    if m is None:
+        return False
+    tokens = [t for t in re.split(r"[\s\u00a0\u202f]+", m.group(1).strip()) if t]
+    return bool(tokens) and not all(_YEAR.match(t) for t in tokens)
+
+
+def _of_not_money(line: str, end: int) -> bool:
+    """"millions of consumers": a scale followed by "of" and no currency counts something."""
+    m = re.match(r"\s+of\s+(?:the\s+)?", line[end:], re.IGNORECASE)
+    if not m:
+        return False
+    rest = line[end + m.end():]
+    first = _CCY_ANY.match(rest) or _CCY_ANY.match(re.sub(r"^[A-Za-z]+\s+", "", rest, count=1))
+    return first is None
+
+
+def _line_scale(line: str) -> tuple[int, str, str | None] | None:
+    """The first scale DECLARED on a line: (position, label, currency code or None)."""
+    found: list[tuple[int, int, str, str | None]] = []     # (start, -length, label, currency)
+    for rx, label, has_ccy in _DECL_SCALES:
+        for m in rx.finditer(line):
+            word = label or _DECL_WORD.get((m.group("w") or "").lower(), "")
+            if not word:
+                continue
+            start, end = m.start(), m.end()
+            if _is_figure(_FIGURE_END.search(line[:start])) or _is_figure(
+                    _FIGURE_START.match(line[end:])):
+                continue
+            if word in _FIGURE_SENSITIVE and _NO_FIGURE_BEFORE.search(line[:start]):
+                continue
+            if label is None and not has_ccy and _of_not_money(line, end):
+                continue
+            ccy = (_ccy_code(m.group("c")) or _COMPACT_ONLY.get(m.group("c"), "")) \
+                if has_ccy else None
+            if ccy is None and _NOT_MONEY.search(line) and not _currencies(line) \
+                    and not _EXCEPT.search(line[:(_NOT_MONEY.search(line).start())]):
+                continue
+            if ccy is None and label is None:
+                glued = re.match(r"[A-Z]{3}(?![A-Za-z])", line[end:])     # "ThousandTHB"
+                ccy = glued.group(0) if glued and glued.group(0) in _UPPER_CODES else None
+            if ccy is None:
+                near = [(abs((s if s >= end else e) - (end if s >= end else start)), c)
+                        for s, e, c in _currencies(line)]
+                near = [n for n in near if n[0] <= 40]
+                ccy = min(near)[1] if near else None
+            found.append((start, -(end - start), word, ccy))
+            break
+    if not found:
+        return None
+    start, _neg, word, ccy = min(found, key=lambda f: (f[0], f[1]))
+    return start, word, ccy
+
+
+def _line_units_only(line: str) -> str | None:
+    """The currency of a currency-only declaration on a line ("(Unit: Baht)", "Amount in Taka",
+    a column head that is only "EGP"), or None. A bare symbol is never one: "$" alone on a line is
+    the sign a US statement prints in its first row."""
+    if _PER_SHARE.search(line):
+        return None
+    for s, e, code in _currencies(line):
+        if _UNITS_ONLY.search(line[:s]):
+            return code
+    stripped = line.strip().strip("()（）")
+    ccys = _currencies(stripped)
+    if len(ccys) == 1 and ccys[0][0] == 0 and ccys[0][1] == len(stripped) \
+            and ccys[0][2] not in (_AMBIG_DOLLAR, _AMBIG_YUAN) and len(stripped) >= 2 \
+            and not re.fullmatch(r"[$€£¥₹₦₩₱₫฿₪₺₸₽]", stripped):
+        return ccys[0][2]
+    return None
+
+
+def _named_on_page(text: str, ambiguous: str) -> str | None:
+    """The named currency a page prints beside a bare "$" / "元": the commonest of its family."""
+    family = _DOLLARS if ambiguous == _AMBIG_DOLLAR else _HAN_DOLLAR_OR_YUAN
+    counts: dict[str, int] = {}
+    for _s, _e, code in _currencies(text):
+        if code in family:
+            counts[code] = counts.get(code, 0) + 1
+    return max(counts, key=lambda c: counts[c]) if counts else None
+
+
+def _page_units(text: str) -> tuple[str | None, str | None]:
+    """One face page's vote: (scale label, or "units" for a stated scale of one; currency)."""
+    scale: str | None = None
+    ccy: str | None = None
+    units_ccy: str | None = None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        got = _line_scale(line)
+        only = _line_units_only(line)
+        if only and units_ccy is None:
+            units_ccy = only
+        if got is not None:
+            if scale is None:
+                scale = got[1]
+            if ccy is None and got[2]:
+                ccy = got[2]
+            if scale is not None and ccy is not None:
+                break
+    if scale is None and units_ccy is not None:
+        scale = "units"
+    ccy = ccy or units_ccy
+    if ccy in (_AMBIG_DOLLAR, _AMBIG_YUAN):
+        ccy = _named_on_page(text, ccy) or ccy
+    return scale, ccy
+
+
+def _majority(votes: list[tuple[int, str]]) -> str | None:
+    """The value carried by the most votes, ties to the one voted first."""
+    count: dict[str, int] = {}
+    first: dict[str, int] = {}
+    for order, value in votes:
+        count[value] = count.get(value, 0) + 1
+        first.setdefault(value, order)
+    return min(count, key=lambda v: (-count[v], first[v])) if count else None
+
+
+# How many resolved faces vote: every statement of a group annual report and its company-only
+# twin, bounded so a document mis-classified as faces end to end cannot become a full-text scan.
+_MAX_FACE_VOTES = 40
+
+#: THE SWITCH FOR USER DECISION U9 — the label a stated scale of one is recorded with. Set it to
+#: None to record a stated scale of one as no declaration at all (the behaviour before U9).
+from app.services.units import UNITS_WORD as STATED_SCALE_OF_ONE_LABEL  # noqa: E402
+
+
 def _detect_units(ctx: PipelineContext, fmt: str, doc: DocumentModel | None = None
                   ) -> UnitContext | None:
-    """Detect a source scale + currency from a units declaration (e.g. "Amounts in ₹ crore").
-    Returns None when nothing is declared — the caller then treats values as reported rather
-    than guessing a scale.
+    """The currency and scale the STATEMENTS declare, by majority over the resolved face pages.
 
-    In an annual report the declaration lives on the *statement* pages (p.100+), not the cover,
-    so the front matter is scanned first (a cover banner still wins when present) and then each
-    statement face. A chunk only ends the search once it yields a scale: a stray currency
-    mention in the front matter must not pre-empt the real "RMB'000" column head further in.
+    See the block comment above for the rule and what it replaced. Returns None when nothing is
+    declared anywhere — the caller then treats values as reported rather than guessing a scale.
 
-    A FACE PAGE WHOSE STATEMENT NEVER RESOLVED IS NOT A STATEMENT PAGE, and this scan used to
-    treat it as one. `DocumentModel.face_pages` returns every page the classifier called FACE
-    whatever became of its statement, and this reads the first twelve of them — so a page that
-    merely LOOKED like a statement face could declare the scale for the whole filing.
+    A FACE PAGE WHOSE STATEMENT NEVER RESOLVED DOES NOT VOTE: `services.pdf_extract` refuses those
+    pages when it chooses what to reconstruct, and a page not trusted to yield a ROW is not trusted
+    to declare the units every row is read in. Where no face resolved a statement, the unresolved
+    faces vote instead — absence of a signal means "unconstrained", never "nothing is allowed"
+    (the convention `pdf_extract` applies to its own target set).
 
-    MEASURED, ON BOTH REFERENCE FILINGS. 000709: 50 FACE pages, and 4 of the 12 the scan saw had
-    no resolved statement — three of them at indices 6-8, AHEAD of the first real statement page
-    at 81. 688008: 22 FACE pages, 5 of the 12 unresolved (indices 144-148). Neither filing's
-    unresolved pages happen to declare a scale, so both currently detect correctly — by luck
-    rather than by design. A bond-section table, a five-year summary or a segment schedule that
-    does declare one would set the scale for every figure in the document.
-
-    SO THE SCAN NOW ASKS THE SAME QUESTION THE EXTRACTOR ALREADY ASKS. `services.pdf_extract`
-    refuses exactly these pages when it chooses what to reconstruct (`p.statement in
-    ACTIVE_STATEMENTS`), and a page not trusted to yield a ROW should not be trusted to declare
-    the units every row is read in. It also buys coverage rather than costing it: all twelve
-    slots now hold real statement pages instead of four or five being spent on pages that are
-    not statements at all.
-
-    AND IT FALLS BACK RATHER THAN STARVING. Where no face page resolved a statement — one filing
-    in the corpus resolves none — the filter would leave only the front matter, so the unfiltered
-    faces are used instead. That is the same convention `pdf_extract` applies to its own target
-    set: absence of a signal means "unconstrained", never "nothing is allowed"."""
+    THE FRONT MATTER IS THE FALLBACK, read only when no face page declares a scale, and there only
+    in a declaration's form (`_scan_scale(front_matter=True)`, `_DECLARED_BEFORE`): a cover is
+    written to be read ("unlocking a billion aspirations"), not to declare a unit.
+    """
     from app.services.derived import document_text
     from app.services.statements import ACTIVE_STATEMENTS
 
@@ -335,15 +629,9 @@ def _detect_units(ctx: PipelineContext, fmt: str, doc: DocumentModel | None = No
     except Exception:  # noqa: BLE001
         return None
     by_index = dict(pages)
-    # (page index for provenance, text) chunks in scan order; front matter is one chunk so a
-    # scale and currency split across the first two pages still combine, as they always have.
-    chunks: list[tuple[int | None, str]] = [(None, " ".join(t for _, t in pages[:2]))]
     faces = doc.face_pages() if doc is not None else []
     resolved = [p for p in faces if str(getattr(p, "statement", "") or "") in ACTIVE_STATEMENTS]
-    for page in (resolved or faces)[:_MAX_FACE_SCAN]:
-        chunks.append((page.index, by_index.get(page.index, "")))
-
-    currency: str | None = None
+    voters = [(p.index, by_index.get(p.index, "")) for p in (resolved or faces)[:_MAX_FACE_VOTES]]
     whole: list[str] = []          # the document's text, read only if a rupee is named
 
     def _document() -> str:
@@ -351,25 +639,81 @@ def _detect_units(ctx: PipelineContext, fmt: str, doc: DocumentModel | None = No
             whole.append(" ".join(t for _, t in pages).lower())
         return whole[0]
 
-    for index, raw in chunks:
-        text = raw.lower()
+    def _final(code: str | None) -> str:
+        if code == _RUPEE:
+            return _resolve_rupee(_document())
+        if code == _AMBIG_DOLLAR:
+            return "USD"
+        if code == _AMBIG_YUAN:
+            return "CNY"
+        return code or ""
+
+    scale_votes: list[tuple[int, str]] = []
+    ccy_votes: dict[str, list[tuple[int, str]]] = {}
+    first_page: dict[str, int] = {}
+    for order, (index, text) in enumerate(voters):
+        scale, ccy = _page_units(text)
+        if scale is not None:
+            scale_votes.append((order, scale))
+            first_page.setdefault(scale, index)
+        if ccy is not None:
+            ccy_votes.setdefault(scale or "", []).append((order, ccy))
+    scale = _majority(scale_votes)
+
+    # The currency: named inside the winning declarations, else inside any page's.
+    named = (_majority(ccy_votes.get(scale or "", []))
+             or _majority([v for vs in ccy_votes.values() for v in vs]))
+    if named in (_AMBIG_DOLLAR, _AMBIG_YUAN):
+        family = _DOLLARS if named == _AMBIG_DOLLAR else _HAN_DOLLAR_OR_YUAN
+        resolved_named = _majority([v for vs in ccy_votes.values() for v in vs if v[1] in family])
+        named = resolved_named or named
+    currency = _final(named) if named else None
+
+    if scale is None:
+        # No face page declares a scale: the front matter, in a declaration's form.
+        front = " ".join(t for _, t in pages[:2]).lower()
+        word = _scan_scale(front, front_matter=True) if front else None
+        if word is not None:
+            ccy = currency or _legacy_currency([front] + [t.lower() for _, t in voters],
+                                               _document)
+            return UnitContext(currency=ccy or "", units_label=word,
+                               scale_factor=_UNIT_SCALE.get(word, Decimal(1)),
+                               source_bbox_page=None)
+    if currency is None:
+        front = " ".join(t for _, t in pages[:2]).lower()
+        currency = _legacy_currency([front] + [t.lower() for _, t in voters], _document)
+    if scale == "units" and STATED_SCALE_OF_ONE_LABEL:
+        # A STATED SCALE OF ONE IS A DETECTED UNIT (user decision U9): "单位：元", "(Expressed in
+        # RMB Yuan)", "(Unit: Baht)", "Amount in Taka" say the figures are in units, which is not
+        # the same as a filing that says nothing. It is recorded as the label "units" (the word
+        # `row_reconstruct` already stamps on a 单位：元 row, `units.UNITS_WORD`), so the downloads
+        # can say "Amounts in CNY" and convert to a unit the reader picks, where a filing with no
+        # declaration stays unconverted. The currency may be unknown: the scale is still read.
+        return UnitContext(currency=currency or "", scale_factor=Decimal(1),
+                           units_label=STATED_SCALE_OF_ONE_LABEL,
+                           source_bbox_page=first_page.get(scale))
+    if scale is None or scale == "units":
+        if not currency:
+            return None
+        # A currency with no declared scale: figures are as reported, scale 1, no label — the
+        # scale was not READ, so nothing downstream may treat it as one (`units.scale_declared`).
+        return UnitContext(currency=currency, scale_factor=Decimal(1), units_label=None)
+    return UnitContext(currency=currency or "", units_label=scale,
+                       scale_factor=_UNIT_SCALE.get(scale, Decimal(1)),
+                       source_bbox_page=first_page.get(scale))
+
+
+def _legacy_currency(chunks: list[str], document) -> str | None:
+    """The first currency of the old table seen in scan order — where no declaration names one."""
+    for text in chunks:
         if not text:
             continue
-        # Remember the first currency seen: the face page declaring the scale may print only
-        # "'000" with the currency stated once, elsewhere.
-        if currency is None and _currency_in(text) == "INR" and not _names_indian_rupee(text):
-            currency = _currency_in(text, _document())
-        currency = currency or _currency_in(text)
-        scale_word = _scan_scale(text, front_matter=index is None)
-        if scale_word is None:
-            continue
-        return UnitContext(currency=currency or "", units_label=scale_word,
-                           scale_factor=_UNIT_SCALE.get(scale_word, Decimal(1)),
-                           source_bbox_page=index)
-    if currency is None:
-        return None
-    # Currency without a scale: record it, but keep scale 1 — figures are as reported.
-    return UnitContext(currency=currency, scale_factor=Decimal(1), units_label=None)
+        code = _currency_in(text)
+        if code == "INR" and not _names_indian_rupee(text):
+            code = _currency_in(text, document())
+        if code:
+            return code
+    return None
 
 
 _SIGN_EXPECTED = ("positive_expected", "negative_expected")

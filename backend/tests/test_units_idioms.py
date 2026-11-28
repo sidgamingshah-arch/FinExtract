@@ -76,9 +76,21 @@ def test_page_102_column_head_on_a_late_face_page(monkeypatch):
     assert got.source_bbox_page == 101   # provenance points at the declaring face page
 
 
-def test_front_matter_banner_still_wins_over_face_pages(monkeypatch):
+def test_the_statements_declaration_outranks_the_cover(monkeypatch):
+    """THE RULEBOOK'S OWN SENTENCE: "Resolve currency and scale from the statement header, not the
+    cover page" (`scope_selection.units_and_currency.rule`). The cover banner used to win; measured
+    at 7e6b46b on the 31 corpus filings and 50 country filings, no filing's printed unit depends on
+    the cover outranking its statements, and on every one whose cover and statements disagree the
+    statements are right."""
     doc = _doc(2)
     got = _detect(monkeypatch, {0: "(All amounts in ₹ crore)", 1: "", 2: "HK$'000"}, doc)
+    assert got is not None and got.units_label == "thousand" and got.currency == "HKD"
+
+
+def test_the_cover_declares_when_no_statement_does(monkeypatch):
+    doc = _doc(2)
+    got = _detect(monkeypatch, {0: "(All amounts in ₹ crore)", 1: "",
+                                2: "Total assets 17,414 Total equity 9,000"}, doc)
     assert got is not None and got.units_label == "crore" and got.currency == "INR"
 
 
@@ -160,9 +172,11 @@ def test_a_scale_on_an_unresolved_face_page_is_ignored(monkeypatch):
                                 6: "公司债券 单位：万元",
                                 81: "合并资产负债表 单位：元 人民币"}, doc)
     assert got is not None
-    assert got.units_label is None, f"took the scale off an unresolved page: {got.units_label}"
+    # The resolved page's 单位：元 wins: a STATED scale of one, recorded as "units" (decision U9),
+    # read on page 81 — never the unresolved page's 万元.
+    assert got.units_label == "units", f"took the scale off an unresolved page: {got.units_label}"
     assert got.scale_factor == Decimal(1)
-    assert got.source_bbox_page is None
+    assert got.source_bbox_page == 81
 
 
 def test_the_window_is_not_spent_on_unresolved_pages(monkeypatch):

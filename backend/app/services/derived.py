@@ -618,10 +618,17 @@ def compute_ratios(rows: list[dict], *, basis: str = "consolidated", period: str
 _DISCLOSURES = [
     {"key": "auditor_qualification", "label": "Auditor qualification / opinion",
      "label_i18n": {"zh": "审计意见/保留意见", "ar": "تحفّظ المدقق", "fr": "Réserve de l'auditeur"},
-     "patterns": [r"qualified opinion", r"adverse opinion", r"disclaimer of opinion",
-                  r"emphasis of matter", r"basis for qualified",
-                  r"保留意见", r"保留意見", r"否定意见", r"否定意見",
-                  r"无法表示意见", r"無法表示意見", r"强调事项段", r"強調事項段"]},
+     # A MODIFIED OPINION, NOT THE WORD FOR ONE. "qualified opinion" is inside "unqualified
+     # opinion" and 保留意见 inside 无保留意见 / 標準無保留意見 — the clean opinion's own name. Measured
+     # at 7e6b46b over the 50 country filings and the 31 corpus filings: 21 runs said "Qualified"
+     # and one opinion was (JSW Steel 2024-25, "Basis for Qualified Opinion"); the other 20 —
+     # every mainland filing, China SCE, PetroChina, OMV, UCB, Petrobras, Siemens, Equinor and
+     # MediaTek — print only the unqualified name. An emphasis of matter does not modify the
+     # opinion (ISA 706) and is not a qualification either: 长江医药 prints 带强调事项段 … 的无保留
+     # 意见, an unqualified opinion with such a paragraph.
+     "patterns": [r"(?<!un)(?<!un-)qualified opinion", r"adverse opinion",
+                  r"disclaimer of opinion", r"basis for qualified",
+                  r"(?<![无無非])保留意[见見]", r"否定意[见見]", r"无法表示意见", r"無法表示意見"]},
     {"key": "going_concern", "label": "Going concern",
      "label_i18n": {"zh": "持续经营", "ar": "الاستمرارية", "fr": "Continuité d'exploitation"},
      "patterns": [r"going concern", r"持续经营", r"持續經營"]},
@@ -978,18 +985,19 @@ def _entity_from_segment(seg: str) -> str | None:
             return name
     if _STATEMENTish.search(line):
         return None                               # a statement/section/running-header phrase
-    if _ENTITY_SUFFIX.search(line) and re.search(r"[A-Za-z]", line) \
-            and sum(c.isdigit() for c in line) <= 4:
-        return line
-    return None
+    return _english_name(seg)
 
 
 def detect_entity_name(pages: list[tuple[int, str]]) -> str | None:
-    """Best-effort entity name from the document's opening pages: the first prominent line (or
-    slash/pipe-separated segment of one) that carries a company-name suffix (Ltd / PLC / Inc / …)
-    and isn't itself a statement title or running-header phrase. Real HK/PRC filings print a
-    running header like 'ACME Holdings Limited / Annual Report 2024' — the entity is the segment
-    before the slash. Deterministic and honest: returns None when nothing convincing is found."""
+    """Best-effort entity name: the first line (or slash/pipe-separated segment of one) of the
+    opening five pages that has the SHAPE of a company's name, else the name the auditor's report
+    is addressed to. Real HK/PRC filings print a running header like 'ACME Holdings Limited /
+    Annual Report 2024' — the entity is the segment before the slash. Deterministic and honest:
+    returns None when nothing convincing is found.
+
+    THE CJK TEST STAYS FIRST ON EACH LINE, NOT FIRST OVER THE PAGES. China SCE (1966) prints its
+    English name in the running header on sheet 2 before any Chinese name line; reading every
+    Chinese line of the five pages first gave 中駿集團控股有限公司 instead."""
     for _idx, text in pages[:5]:
         for raw in text.splitlines():
             # Try the whole line first, then each '/'- or '|'-separated segment (running headers
@@ -999,7 +1007,155 @@ def detect_entity_name(pages: list[tuple[int, str]]) -> str | None:
                 got = _entity_from_segment(cand)
                 if got:
                     return got
-    return None
+    return _addressee_name(pages)
+
+
+# THE AUDITOR'S ADDRESSEE. Every audit report opens "To the shareholders of X" (members, board of
+# directors, general meeting): the registered name, printed once, often far past page five — CNQ
+# (ca) names itself first on PDF index 12, Nokia (fi) on index 27, Petrobras (br) on 139. The name
+# may sit on the next line ("To the shareholders of" / "Eni SpA").
+# "the General Meeting of Shareholders" (Ahold Delhaize 2025, p322: "To: the General Meeting of
+# Shareholders and the Supervisory Board of Koninklijke Ahold Delhaize N.V.") is read whole, before
+# "general meeting" alone, or its "of Shareholders and the Supervisory Board of …" was taken as the name.
+_AUDIENCE = (r"general\s+meeting\s+of\s+(?:the\s+)?(?:shareholders|members|stockholders)|"
+             r"(?:general\s+)?(?:shareholders|members|stockholders|unitholders)['’]?"
+             r"(?:\s+(?:general\s+)?meeting)?|general\s+(?:shareholders['’]?\s+)?meeting|"
+             r"boards?\s+of\s+(?:directors|management|commissioners)|supervisory\s+board")
+# At the head of a line, or after the report's own name ("Statutory auditor's report to the
+# general shareholders' meeting of UCB SA/NV …"): "attributable to owners of the parent" and
+# "accountable to the General Meeting of Shareholders" are not addressees.
+_ADDRESSEE = re.compile(
+    r"^\s*(?:(?:independent\s+|statutory\s+)*auditor['’]?s?['’]?\s+report\s+)?"
+    rf"to:?\s+(?:the\s+)?(?:{_AUDIENCE})(?:\s*(?:,|and)\s+(?:the\s+)?(?:{_AUDIENCE}))*"
+    r"\s+of\s*(.*?)\s*$", re.IGNORECASE)
+# Where the name in an addressee line stops: "… of UCB SA/NV on the consolidated accounts".
+_ADDRESSEE_END = re.compile(r"\s+(?:on|for|in\s+respect\s+of|as\s+at)\s+the\b.*$", re.IGNORECASE)
+
+
+def _addressee_name(pages: list[tuple[int, str]]) -> str | None:
+    for _idx, text in pages:
+        lines = text.splitlines()
+        for i, raw in enumerate(lines):
+            m = _ADDRESSEE.match(raw)
+            if not m:
+                continue
+            tail = _ADDRESSEE_END.sub("", m.group(1))
+            got = _english_name(tail) if tail.strip() else None
+            if got is None and i + 1 < len(lines):
+                got = _english_name(_ADDRESSEE_END.sub("", (tail + " " + lines[i + 1]).strip()))
+            if got:
+                return got
+    return _most_printed_name(pages)
+
+
+def _most_printed_name(pages: list[tuple[int, str]]) -> str | None:
+    """The name-shaped line the document prints most often (at least twice): a statement heading,
+    a signature block, a running footer. Astra (id) prints "PT Astra International Tbk" on a line
+    of its own on many pages, and nowhere in its first five or in an addressee line."""
+    counts: dict[str, int] = {}
+    shown: dict[str, str] = {}
+    for _idx, text in pages:
+        for raw in text.splitlines():
+            if not raw.strip() or len(raw) > 100:
+                continue
+            got = _english_name(raw)
+            if got and not _AUDIT_FIRM.search(got):
+                key = got.casefold()
+                counts[key] = counts.get(key, 0) + 1
+                shown.setdefault(key, got)
+    ranked = sorted(counts, key=lambda k: -counts[k])
+    if not ranked or counts[ranked[0]] < 2:
+        return None
+    # A CLEAR WINNER ONLY: a group report prints its subsidiaries' names too (ČEZ's ŠKODA JS a.s 81
+    # times against MARTIA a.s 78), and a plausible wrong name is worse than none.
+    if len(ranked) > 1 and counts[ranked[0]] < 2 * counts[ranked[1]]:
+        return None
+    return shown[ranked[0]]
+
+
+# The auditor's own name is printed beside the company's, in its report and its signature.
+_AUDIT_FIRM = re.compile(r"(?i)\b(?:accountants|auditors?|audit|kpmg|deloitte|pricewaterhouse|"
+                         r"ernst\s*&\s*young|grant\s+thornton|bdo|mazars|forvis)\b")
+
+
+# A NAME, NOT A LINE THAT MENTIONS A COMPANY. The English test used to accept any line with one of
+# its suffix words ANYWHERE in it and returned the whole line, and "group", "company", "holdings"
+# and "co" were suffixes: measured on the 50-country corpus, 35 of 50 names were a cover slogan
+# ("In Atlas Copco Group, we enable our customers"), a contents line ("Corporate governance
+# structure of the company"), a column head ("Parent Company"), a form label ("Name of Company:")
+# or the URL "astra.co.id". A name ENDS in its legal form, and every word in front of it is
+# capitalised except the connectors names are written with.
+_LEGAL_FORM = (
+    r"public\s+company\s+limited|public\s+joint[\s-]+stock\s+company|joint[\s-]+stock\s+company|"
+    r"aktiengesellschaft|anonim\s+[sş]irketi|a\.\s?[sş]\.?|s\.a\.b\.\s+de\s+c\.v\.?|"
+    r"co\.?,?\s*ltd\.?|limited|ltd\.?|public\s+limited\s+company|plc|p\.l\.c\.?|incorporated|"
+    r"inc\.?|corporation|corp\.?|company|l\.?l\.?c\.?|l\.?l\.?p\.?|berhad|bhd\.?|n\.v\.?|"
+    r"s\.a\.a\.?|s\.?a\.?e\.?|s\.?a\.?|s\.?p\.?a\.?|sgps,?\s+s\.?a\.?|gmbh|a\.?g\.?|se|"
+    r"pte\.?\s+ltd\.?|sdn\.?\s+bhd\.?|ab|asa|a/s|oyj|tbk|jsc|pjsc|a\.\s?s\.?|s\.e\.?|kgaa|nv|sa|spa")
+_ENDS_IN_LEGAL_FORM = re.compile(rf"(?:^|[\s,/])(?:{_LEGAL_FORM})$", re.IGNORECASE)
+# A legal form some jurisdictions print IN FRONT of the name: "PJSC MMC Norilsk Nickel".
+_LEGAL_PREFIX = re.compile(r"^(?:pjsc|jsc|pao|oao|ojsc)\s+(?=[A-Z])", re.IGNORECASE)
+_NAME_TAIL = re.compile(
+    r"\s*(?:\((?:publ|abn[^)]*|incorporated[^)]*|a\s[^)]*company[^)]*|stock\s+code[^)]*)\)"
+    r"|,?\s+(?:and|&)\s+(?:its\s+)?(?:subsidiaries|investees|controlled\s+entities)"
+    r"|\s+consolidated.*|\s+[-–]\s+[A-Z][\w ]*$)$", re.IGNORECASE)
+_NAME_LEAD = re.compile(
+    r"^(?:\d+(?:\.\d+)*\.?\s+|(?:the\s+)?board\s+of\s+directors\s+of\s+|of\s+(?:the\s+)?|"
+    r"report\s+on\s+|title\s*:\s*|©\s*|for\s+(?:and\s+on\s+behalf\s+of\s+)?)+", re.IGNORECASE)
+_CONNECTORS = {"of", "de", "and", "&", "the", "for", "y", "e", "du", "des", "la", "del", "da", "do",
+               "von", "und", "et", "di", "van", "der"}
+# A basis caption or a pronoun phrase is not a name: "Parent Company", "The Company", "Our group".
+_NOT_A_NAME = {"parent", "the", "holding", "group", "our", "this", "a", "an", "public", "joint",
+               "stock", "listed", "reporting", "operating", "subsidiary", "associated", "other",
+               "name", "each", "any", "such", "that", "investee", "related"}
+
+
+# A STOCK EXCHANGE IS THE ADDRESSEE OF A LISTED COMPANY'S COVER LETTER, never the company: InterGlobe
+# Aviation's 2024-25 report opens (PDF index 0) with a letter to "National Stock Exchange of India
+# Limited" and "BSE Limited", and that was the run's entity name.
+_AN_EXCHANGE = re.compile(r"\bstock\s+exchange\b|^(?:BSE|NSE)\s+(?:Limited|Ltd)\b", re.IGNORECASE)
+
+
+def _english_name(seg: str) -> str | None:
+    """`seg` as a company's name if it has the shape of one, else None."""
+    raw = re.sub(r"\s+", " ", seg).strip()
+    if raw.endswith((":", "：")):
+        return None                                   # a form label: "Name of Company:"
+    line = raw.strip(" .-—·|;,")
+    inner = re.fullmatch(r"(.*?)\s*\(([^()]+)\)", line)
+    if inner and _ENDS_IN_LEGAL_FORM.search(inner.group(2).strip(" .")) \
+            and not _ENDS_IN_LEGAL_FORM.search(inner.group(1).strip(" .")):
+        line = inner.group(2)                          # "Title (OMV Aktiengesellschaft)"
+    line = _NAME_LEAD.sub("", line).strip(" .,")
+    for _ in range(2):
+        line = _NAME_TAIL.sub("", line).strip(" .,")
+    if not (3 <= len(line) <= 90) or _STATEMENTish.search(line) or _AN_EXCHANGE.search(line) \
+            or sum(c.isdigit() for c in line) > 4 or not re.search(r"[A-Za-z]", line) \
+            or re.search(r"https?:|www\.|\.(?:com|co|id|net|org)\b|@", line, re.IGNORECASE):
+        return None
+    m = _ENDS_IN_LEGAL_FORM.search(line)
+    if not m:
+        prefix = _LEGAL_PREFIX.match(line)
+        words = re.findall(r"[^\s,()]+", line[prefix.end():]) if prefix else []
+        if words and len(words) <= 6 and all(
+                w[0].isupper() or w.lower() in _CONNECTORS for w in words):
+            return line
+        return None
+    words = re.findall(r"[^\s,()]+", line[:m.start()])
+    if not words or all(w.lower().strip(".") in _NOT_A_NAME for w in words):
+        return None
+    # "In 2025, the Company": a name does not end "the <form>", and a year is not one of its words.
+    if words[-1].lower() in _CONNECTORS or any(re.fullmatch(r"(?:19|20)\d\d", w) for w in words):
+        return None
+    for w in words:
+        if w.lower() in _CONNECTORS:
+            continue
+        if not (w[0].isupper() or w[0].isdigit() or not w[0].isalpha()):
+            return None                                # a lower-case word: prose, not a name
+    if m.group(0).strip(" ,").lower() in {"company", "corporation", "limited"} \
+            and len(words) == 1 and words[0].isupper() and len(words[0]) <= 4:
+        return None                                    # "API Company": a caption, not a name
+    return line
 
 
 def document_text(data: bytes, fmt: str) -> list[tuple[int, str]]:

@@ -31,10 +31,17 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
+# A BARE "crore" OR "lakh" IS NOT INDIAN. They are the South Asian scale words, and a Bangladeshi
+# report quotes "BDT 68.99 crore" and "Tk. 1,661 crore" (Square Pharmaceuticals 2024-25, pages 144
+# and 154, in two subsidiaries' directors' reports) — the bare word put that filing on the Indian
+# reading rules. The scale counts beside the rupee ("Rs. in lakhs", "INR in crores", "Rupees in
+# lakhs", "crore rupees"); the Indian filings in the corpus all print the rupee sign, Ind AS, the Companies Act
+# 2013 or a CIN as well (measured: the seven Indian corpus filings and HCLTech keep the regime).
 _INDIAN = re.compile(
     r"₹"
-    r"|\b(?:lakhs?|lacs|crores?)\b"
-    r"|\bRs\.?\s*(?:in\s+)?(?:lakhs?|lacs|crores?|millions?|thousands?)\b"
+    r"|\b(?:Rs\.?|INR)\s*(?:in\s+)?(?:lakhs?|lacs|crores?|millions?|thousands?)\b"
+    r"|\brupees\s+in\s+(?:lakhs?|lacs|crores?)\b"
+    r"|\b(?:lakhs?|lacs|crores?)\s+(?:of\s+)?(?:Indian\s+)?rupees\b"
     r"|\bInd\s?AS\b"
     r"|\bCompanies\s+Act,?\s+2013\b"
     r"|\bCIN\b[:\s-]*[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}\b",

@@ -4897,7 +4897,13 @@ def export_document(
     src_units = run.result.get("units")
     scale, unit_label = units_scale(src_units, units)
     ccy = (src_units or {}).get("currency")
-    caption = (f"Amounts in {ccy + ' ' if ccy else ''}{unit_label}" if unit_label else None)
+    # A CURRENCY WITH NO SCALE IS STILL A UNITS LINE: "(Expressed in RMB Yuan)", "(Unit: Baht)" and
+    # "Amount in Taka" declare figures in units, and the caption was dropped for them (Moutai, Delta,
+    # Square: no units line at all). Nothing detected, nothing said.
+    # A stated scale of one (label "units", decision U9) is said as the currency alone.
+    shown_label = unit_label if unit_label != "units" else None
+    caption = (f"Amounts in {ccy + ' ' if ccy else ''}{shown_label}" if shown_label
+               else (f"Amounts in {ccy}" if ccy else None))
     # The stored LLM narrative, while the figures it was written from are the ones exported.
     narrative = _narrative_in_force(run, rows, template_def=_template_for_run(session, run))[0]
     if fmt == "workbook":
