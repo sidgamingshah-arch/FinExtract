@@ -750,6 +750,13 @@ def normalize_label(text: str, patterns: CaptionPatterns | None = None) -> str:
     the second one silently re-fold the first one's aliases.
     """
     p = patterns or _CAPTION_PATTERNS
+    # A FOOTNOTE MARKER SET IN SUPERSCRIPT ("Operating profit⁽¹⁾", Nokia 2025 p.120) is a pointer,
+    # not part of the name. Removed before NFKD below, which would otherwise turn it into "(1)" and
+    # leave a "1" on the caption that no alias carries.
+    text = _SUPERSCRIPT_MARK.sub(" ", text)
+    # A CITATION OF SEVERAL NOTES — "(Notes 1, 5 and 24)", "(note 10, 11.1, 11.2)" — is a pointer
+    # too; the single-note form is already stripped by `note_citation`.
+    text = _NOTE_LIST.sub(" ", text)
     text = p.abbrev_gloss.sub(" ", text)
     text = p.note_citation.sub(" ", text)
     text = p.trailing_numeric_note.sub(" ", text)
@@ -775,7 +782,20 @@ def normalize_label(text: str, patterns: CaptionPatterns | None = None) -> str:
     text = text.lower()
     text = re.sub(r"[^\w\s]", " ", text)
     text = re.sub(r"\s+", " ", text).strip()
+    # "NONCURRENT" IS "NON-CURRENT". US and Philippine filings print the one word; every alias says
+    # "Non-current", which folds to "non current" above, so "Total noncurrent assets" (ICTSI 2025,
+    # p.4) equalled no alias. Folded the same way on both sides of the index.
+    text = _NONCURRENT.sub("non current", text)
     return text
+
+
+_SUPERSCRIPT_MARK = re.compile(r"[\u2070-\u209f\u00b9\u00b2\u00b3]+")
+_NOTE_LIST = re.compile(
+    r"[(\uff08]\s*(?:refer(?:\s+to)?\s+)?notes?\s*\.?\s*\d{1,3}(?:\.\d{1,2})*[a-z]?"
+    r"(?:\s*(?:,|and|&|to|-)\s*(?:and\s+)?\d{1,3}(?:\.\d{1,2})*[a-z]?)+"
+    r"\s*(?:[)\uff09]|,?\s*(?:and|&)?\s*$)",
+    re.IGNORECASE)
+_NONCURRENT = re.compile(r"\bnoncurrent\b")
 
 
 # THE PERIOD A MOVEMENT IS CAPTIONED BY, at the head of its caption. A statement of changes in
@@ -836,10 +856,27 @@ def label_segments(text: str, patterns: CaptionPatterns | None = None) -> list[s
         bare = _TRAILING_SUB_ITEM.sub("", part).strip()
         if bare and bare != part:
             out.append(bare)
+    # …AND WITHOUT A STATEMENT'S OWN LINE NUMBERING OR ITS ENGLISH MARKERS, as one more spelling:
+    # "IV. Profit before tax (or less: total loss)", "Less: Income tax expenses", "Add: Opening
+    # balance of cash and cash equivalents" (an English CAS face), "B. NON-CURRENT ASSETS",
+    # "15. Accounting profit before tax" (a VAS face). The Chinese markers are already folded by
+    # `normalize_label`; their English forms were not. An Arabic number is taken off a Latin-only
+    # caption only: on a CAS face "1." numbers the lines under a heading and is left as it is.
+    for part in list(out):
+        bare = _ENGLISH_LINE_MARKERS.sub("", part).strip()
+        bare = _ENGLISH_SIGN_NOTE.sub("", bare).strip()
+        if not has_han(part):
+            bare = _ARABIC_LINE_NUMBER.sub("", bare).strip()
+        if bare and bare != part:
+            out.append(bare)
     return list(dict.fromkeys(out))
 
 
 _TRAILING_SUB_ITEM = re.compile(r"\s+\((?:[a-z]|[ivx]{2,4})\)\s*$")
+_ENGLISH_LINE_MARKERS = re.compile(
+    r"^\s*(?:(?:[IVX]{1,5}|[A-H])\.\s+)?(?:(?i:less|add|including|of\s+which)\s*:\s*)?")
+_ENGLISH_SIGN_NOTE = re.compile(r"\(\s*or\s+less\s*:[^)]*\)\s*$", re.IGNORECASE)
+_ARABIC_LINE_NUMBER = re.compile(r"^\s*\d{1,2}\.\s+(?=[A-Za-z])")
 
 
 @dataclass
@@ -984,7 +1021,10 @@ SECTION_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # activities: "Interest received" and "Dividends received" appear under both operating and
     # investing, "Acquisition of subsidiaries" under investing and financing.
     ("cash_flow_from_operating_activities", ("operating activities", "经营活动", "营运活动")),
-    ("cash_flow_from_investing_activities", ("investing activities", "投资活动")),
+    # …"investment activities" too: Jeronimo Martins 2025 heads its investing section "Investment
+    # activities" and totals it "Cash flow from investment activities".
+    ("cash_flow_from_investing_activities", ("investing activities", "investment activities",
+                                             "投资活动")),
     ("cash_flow_from_financing_activities", ("financing activities", "融资活动", "筹资活动")),
     # The income statement ends with the SAME two captions twice — "Owners of the parent" and
     # "Non-controlling interests" — once splitting profit for the year and once splitting total
@@ -1003,7 +1043,12 @@ SECTION_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # in "Other comprehensive income" too. Tested second, it would claim the OCI banner and scope it
     # to the attribution captions. Tested first, this entry is narrow enough not to take the banner
     # it is not for: "Total comprehensive income attributable to" does not contain "other".
-    ("other_comprehensive_income", ("other comprehensive income", "其他综合收益", "其他綜合收益",
+    # …AND ITS LOSS-FIRST SPELLINGS: "Other comprehensive (loss) / income:" and "Other comprehensive
+    # loss:" (Lucky Cement 2026, p.289), "Other comprehensive expense". Without them the banner fell
+    # through to the next entry's bare "comprehensive", the OCI rows were read in the comprehensive
+    # income ATTRIBUTION section, and were swept into the profit and loss.
+    ("other_comprehensive_income", ("other comprehensive income", "other comprehensive loss",
+                                    "other comprehensive expense", "其他综合收益", "其他綜合收益",
                                     "其他全面收益", "其他全面收入")),
     ("income_and_expenses", ("income_and_expenses", "income and expenses", "income expenses")),
     ("adjustments_to_retained_profits", ("adjustments to retained profits",
@@ -1252,7 +1297,8 @@ _CASH_FLOW_LEAD_IN = re.compile(
     r"^cash ?flows? (?:(?:from|used|in|generated|arising|provided|by|applied|utilised|utilized"
     # …and LATAM 2025's "Cash flows inflow (out flow) from financing activities" (p10): the same
     # lead-in words row_reconstruct's content-heading shape accepts (`_CONTENT_CASH_FLOW_HEADING`).
-    r"|for|net|inflows?|outflows?|out|flows?)\s+)+(?=(?:operating|investing|financing) activities\b)")
+    r"|for|net|inflows?|outflows?|out|flows?)\s+)+(?=(?:operating|investing|investment|financing) "
+    r"activities\b)")
 
 
 def section_of_banner_only(text: str | None) -> str | None:
@@ -1642,6 +1688,51 @@ def family_leaf_named_by(canonical_key: str, banner: str | None,
     if not _is_variant_of(canonical_key, named[0]):
         return None
     return named[0]
+
+
+# A KEYWORD HINT NAMES ITS LINE ONLY WHERE THE CAPTION DOES NOT NAME SOMETHING ELSE AROUND IT.
+# The hint is a phrase that must occur in the caption, and 380 of the 459 shipped hints are the line's
+# own label ("Other Operating Income", "Total Current Assets", "Goodwill"). Matched as a bare
+# substring, the phrase also fired inside captions that name a DIFFERENT figure built from it:
+#   * a total that takes it in:      "Total revenues and other operating income" (CEZ 2025, p.226:
+#                                    333,388 bound to Other Operating Income beside the 2,946 row),
+#   * a subtotal struck before it:   "Profit before Other Operating Income" (Square Pharma, p.136),
+#   * an exclusion of it:            "Intangible assets other than goodwill", "Total current assets
+#                                    other than ... held for sale" (LATAM 2025, p.4).
+# So the phrase must begin at a word (it may be a stem: 'inventor'), and the hit is refused when the caption EXCLUDES it
+# ("other than", "excluding"), strikes a subtotal BEFORE or AFTER it, or is a TOTAL ("Total ...")
+# of a line that is not itself one. A caption that is the phrase plus detail ("Depreciation on
+# property, plant and equipment") still matches: the detail names no other figure.
+_KW_EXCLUSION_WORDS = r"(?:other\s+than|excluding|except\s+for)"
+_KW_TOTAL_HEAD = re.compile(r"^\W*(?:sub\s*)?total\b")
+
+
+def _keywords_name_the_line(keywords, text: str, label: str | None) -> bool:
+    """Whether every keyword stands in ``text`` from the start of a word (a plural, a stem or a glued
+    footnote digit allowed) and the caption does not name another figure around it — see above."""
+    found = []
+    for kw in keywords:
+        k = kw.lower().strip()
+        if not k:
+            continue
+        # From the start of a word, ending anywhere: a hint may be a stem ('inventor').
+        m = re.search(rf"(?<![a-z0-9]){re.escape(k)}", text)
+        if m is None:
+            return False
+        found.append((k, m))
+    if not found:
+        return False
+    label_l = (label or "").lower()
+    if _KW_TOTAL_HEAD.search(text) and not _KW_TOTAL_HEAD.search(label_l) \
+            and not any(_KW_TOTAL_HEAD.search(k) for k, _ in found):
+        return False
+    for k, m in found:
+        before, after = text[:m.start()], text[m.end():]
+        if re.search(rf"\b(?:before|after|less|{_KW_EXCLUSION_WORDS})\s+(?:the\s+)?$", before):
+            return False
+        if re.match(rf"\W*{_KW_EXCLUSION_WORDS}\b", after):
+            return False
+    return True
 
 
 class OntologyMatcher:
@@ -2089,7 +2180,7 @@ class OntologyMatcher:
             hit = False
             if any(re.search(rx, t, re.IGNORECASE) for rx in m.regex_hints for t in candidates):
                 hit = True
-            elif m.keyword_hints and any(all(kw.lower() in t for kw in m.keyword_hints)
+            elif m.keyword_hints and any(_keywords_name_the_line(m.keyword_hints, t, m.label)
                                          for t in candidates):
                 hit = True
             if hit:

@@ -72,6 +72,9 @@ _REVENUE_BLOCK_MAX = 6
 REVENUE_BLOCK_FLAG = "revenue_block_part"
 # THE INCOME STATEMENT'S CLOSING TOTAL — see `MapOntologyStage._closing_total_once`.
 _CLOSING_TOTAL = "is_pl__profit_loss_bef_extraord_items"
+# A revenue caption that says it is the total or the net of the rows above it.
+_PRINTED_REVENUE_TOTAL = re.compile(
+    r"^(?:total|net)\s+(?:operating\s+)?(?:revenues?|sales|turnover)\b|^(?:revenues?|sales),?\s+net$")
 
 # A 10-K COMPREHENSIVE-INCOME ROW READ WITH ITS BLOCK'S HEADING — see `_block_caption`.
 _OCI_SECTION = "other_comprehensive_income"
@@ -244,6 +247,369 @@ def _balance_sheet_past_total(doc) -> dict[int, str | None]:
     hints = {id(r): r.section_hint for r in (getattr(doc, "line_items", None) or ())}
     return {rid: next(iter(got)) for rid, got in answers.items()
             if len(got) == 1 and next(iter(got)) != hints.get(rid)}
+
+
+# ── A BALANCE-SHEET SECTION IS CLOSED BY ITS PRINTED TOTAL ─────────────────────────────────
+#
+# Many IFRS balance sheets print no banner over a section, only its total under it: "ASSETS" /
+# "EQUITY AND LIABILITIES" umbrellas and then 'Total non-current liabilities' (CEZ 2025 p.228,
+# Ahold Delhaize 2025, Equinor 2025 p.80), or a total captioned by nothing but the section's name
+# printed BELOW its rows ('Non-current assets 24,486', OMV 2025; LVMH 2025; Petrobras 2025; OMV
+# Petrom 2025; Sasol 2026). With no banner in force, a caption that two sections share ('Trade
+# payables', 'Provisions', 'Lease liabilities') was decided by declaration order — usually the
+# non-current line — and a section-name caption read as a heading put every row after it in the
+# section above.
+#
+# The rule: a printed section total closes the rows printed since the previous boundary. Each of
+# those rows that has no banner of its own — or only a banner whose section already closed above
+# it (stale) — is read in the closed section. A row whose caption is exactly a section's name is
+# that section's total when its figures are the sum of those rows, in every column both print and
+# at least one; it is then asked for by the total's own name ("Total" + the caption).
+_BS_SECTION_TOTALS = {
+    "bs_nca__total_non_current_assets": "non_current_assets",
+    "bs_ca__total_current_assets": "current_assets",
+    "bs_equity__total_equity_and_reserves": "equity",
+    "bs_ncl__total_non_current_liabilities": "non_current_liabilities",
+    "bs_cl__total_current_liabilities": "current_liabilities",
+}
+_BS_SECTION_LABEL = {
+    "non_current_assets": "Non-current assets", "current_assets": "Current assets",
+    "equity": "Equity", "non_current_liabilities": "Non-current liabilities",
+    "current_liabilities": "Current liabilities",
+}
+POSITION_SECTION_FLAG = "section_from_its_printed_total"
+AFTER_THE_STATEMENT_FLAG = "activity_total_printed_after_the_statement"
+SUM_OF_TOTALS_FLAG = "prints_the_sum_of_two_section_totals"
+NAMED_SECTION_TOTAL_FLAG = "section_name_caption_is_its_total"
+
+
+def _bs_slot_figures(li) -> dict[tuple[str, str], Decimal]:
+    out: dict[tuple[str, str], Decimal] = {}
+    for ev in (li.values or {}).values():
+        if ev.value is None or getattr(ev, "column_index", None) is not None:
+            continue
+        out[(str(getattr(ev.basis, "value", ev.basis)), str(ev.period_label or ""))] = \
+            Decimal(str(ev.value))
+    return out
+
+
+def _bs_sums_to(total, rows) -> bool:
+    want = _bs_slot_figures(total)
+    got: dict = {}
+    for li in rows:
+        for slot, fig in _bs_slot_figures(li).items():
+            got[slot] = got.get(slot, Decimal(0)) + fig
+    common = set(want) & set(got)
+    if not common:
+        return False
+    return all(abs(want[s] - got[s]) <= max(Decimal("1.5"), abs(want[s]) * Decimal("0.0005"))
+               for s in common)
+
+
+# …AND THE SAME FOR A CASH FLOW STATEMENT, whose sections are its three activities. A statement
+# that prints no activity headings (Equinor 2025 p.82, OMV Petrom 2025 p.217, Eni 2025) is closed
+# by its activity totals, and a total captioned by nothing but the activity's heading ('Cash flow
+# from operating activities', OMV 2025, Jeronimo Martins 2025, OMV Petrom 2025, CNQ 2025) is that
+# activity's total when it is printed after the activity's rows and the block prints no other
+# total of the activity (China SCE 2024 p.108 captions a pre-working-capital subtotal with the
+# operating heading, and prints the real total below it: that one closes the block).
+_CF_SECTION_TOTALS = {
+    "cf_oper_indirect__cash_flows_oper_activ_indirect": "cash_flow_from_operating_activities",
+    "cf_oper_direct__cash_flows_oper_activ_direct": "cash_flow_from_operating_activities",
+    "cf_investing__cash_flows_from_invest_activities": "cash_flow_from_investing_activities",
+    "cf_financing__cash_flows_from_finance_activities": "cash_flow_from_financing_activities",
+}
+_CF_SECTION_LABEL = {
+    "cash_flow_from_operating_activities": "Cash flows from operating activities",
+    "cash_flow_from_investing_activities": "Cash flows from investing activities",
+    "cash_flow_from_financing_activities": "Cash flows from financing activities",
+}
+_CF_TOTAL_OF = {
+    "cash_flow_from_operating_activities": "cf_oper_indirect__cash_flows_oper_activ_indirect",
+    "cash_flow_from_investing_activities": "cf_investing__cash_flows_from_invest_activities",
+    "cash_flow_from_financing_activities": "cf_financing__cash_flows_from_finance_activities",
+}
+_CF_HEADING_CAPTION = re.compile(
+    r"(?i)^\W*cash\s+flows?\s+(?:from|used\s+in|from\s*/\s*\(?used\s+in\)?)\s+(?:the\s+)?"
+    r"(operating|investing|investment|financing)\s+activities\W*$")
+_CF_WORD = {"operating": "cash_flow_from_operating_activities",
+            "investing": "cash_flow_from_investing_activities",
+            "investment": "cash_flow_from_investing_activities",
+            "financing": "cash_flow_from_financing_activities"}
+
+
+def _ends_the_cash_flow(caption: str, statement_total) -> bool:
+    """Whether ``caption`` is one of the cash flow's bottom lines (net change, opening or closing
+    cash, the exchange effect on cash). An ADJUSTMENT for exchange inside the operating section is
+    not: Asian Paints 2025-26 (p.234) prints 'Effect of exchange rates on translation of operating
+    cashflows' 56.93 among its operating adjustments, and read as the exchange effect on cash it
+    ended the statement there, so its three activity totals were taken for a later table's."""
+    return bool(statement_total["cash_flow"].search(caption)) \
+        and not re.search(r"(?i)\boperating\b", caption)
+
+
+def _without_subtotals(rows: list) -> list:
+    """The rows less any that print the sum of a run of two or more rows directly above them — a
+    group's subtotal inside the section ('Long-term receivables' 141,830 over the eight rows of the
+    group, Petrobras 2025 p.3), which a sum of the section would otherwise count twice."""
+    out: list = []
+    for i, li in enumerate(rows):
+        figs = _bs_slot_figures(li)
+        is_sub = False
+        if figs and i >= 2:
+            run: dict = {}
+            for j in range(i - 1, -1, -1):
+                for slot, v in _bs_slot_figures(rows[j]).items():
+                    run[slot] = run.get(slot, Decimal(0)) + v
+                common = set(run) & set(figs)
+                if i - j >= 2 and common and all(abs(run[k] - figs[k]) <= Decimal("1.5") for k in common):
+                    is_sub = True
+                    break
+        if not is_sub:
+            out.append(li)
+    return out
+
+
+def _years_only(li) -> bool:
+    figs = _bs_slot_figures(li)
+    return bool(figs) and all(v == v.to_integral_value() and 1990 <= v <= 2100 for v in figs.values())
+
+
+def balance_sheet_sections_by_position(doc, matcher, statement_of) -> tuple[dict, dict]:
+    """``({id(row): section label}, {id(row): total key})`` — see the two comments above. The
+    first is the section each banner-less (or stale-bannered) balance-sheet or cash-flow row is read
+    in; the second the section-name-captioned rows proved to be their section's total."""
+    from app.services.face_context import _GRAND_TOTAL, _STATEMENT_TOTAL, _face_blocks
+    from app.services.mapping import section_of_banner, section_of_banner_only
+
+    where: dict[int, set] = {}
+    named: dict[int, str] = {}
+    for statement in ("balance_sheet", "cash_flow"):
+        blocks, _ = _face_blocks(doc, want={statement})
+        totals = _BS_SECTION_TOTALS if statement == "balance_sheet" else _CF_SECTION_TOTALS
+        labels = _BS_SECTION_LABEL if statement == "balance_sheet" else _CF_SECTION_LABEL
+        for (_st, _entity, part, _set), members in blocks.items():
+            if part:
+                continue                      # a cash-flow supplement is no part of the face
+            ordered = [row for _p, row, _f, _u in sorted(members, key=lambda m: m[0])]
+            exact: dict[int, str] = {}
+            for row in ordered:
+                if row.values:
+                    res = matcher.match(row.source_label or "", statement=statement, section=None)
+                    if res is not None and res.canonical_key in totals:
+                        exact[id(row)] = totals[res.canonical_key]
+            printed = set(exact.values())
+            # A FACE THAT PRINTS EACH SECTION'S TOTAL ABOVE ITS ROWS is not closed by its totals: the
+            # total opens its block. MEASURED on Turk Telekom 2025 (p.2): 'Total current assets'
+            # 115,153,435 is the first figured row of the balance sheet and 'Total non-current
+            # assets' 311,505,169 is printed above the non-current rows, so reading the totals as
+            # closing put cash, receivables and inventories (the current block) in the non-current
+            # assets. Where the first figured row of a block is one of its section totals the block
+            # is left to its banners, as before this rule.
+            first_figured = next((r for r in ordered if _bs_slot_figures(r) and not _years_only(r)),
+                                 None)
+            if first_figured is not None and id(first_figured) in exact:
+                continue
+            closed: set[str] = set()
+            open_rows: list = []
+            last_totals: list = []
+            ended = False
+            for row in ordered:
+                caption = (row.source_label or "").strip()
+                # A CASH FLOW'S SECTIONS END AT ITS BOTTOM LINES (the net change, the opening and
+                # closing cash, the exchange effect): rows after them — a free-cash-flow table that
+                # repeats 'Net cash from operating activities' (LVMH 2025 p.342) — are in no activity.
+                if statement == "cash_flow" and (ended or _ends_the_cash_flow(caption,
+                                                                         _STATEMENT_TOTAL)):
+                    if ended and id(row) in exact:
+                        # …and an activity total printed again there is the table's, not the
+                        # statement's: it binds no line (`AFTER_THE_STATEMENT_FLAG`).
+                        named[id(row)] = AFTER_THE_STATEMENT_FLAG
+                    ended = True
+                    continue
+                # A COLUMN-HEADING LINE READ AS FIGURES ("(EUR millions) Notes 2025 2024") is no row
+                # of any section; given one, the residual would sweep the years.
+                if _years_only(row):
+                    continue
+                total_of = exact.get(id(row))
+                figured = [li for li in open_rows if _bs_slot_figures(li)]
+                if total_of is None and row.values and len(figured) >= 2:
+                    if statement == "balance_sheet":
+                        tok = section_of_banner_only(caption.rstrip(":："))
+                        if tok in labels and tok not in printed and _bs_sums_to(
+                                row, _without_subtotals(
+                                    [li for li in figured if getattr(li, "parent_id", None) is None])):
+                            total_of = tok
+                            named[id(row)] = next(k for k, v in totals.items() if v == tok)
+                    else:
+                        m = _CF_HEADING_CAPTION.match(caption)
+                        tok = _CF_WORD[m.group(1).lower()] if m else None
+                        if tok is not None and tok not in printed and tok not in closed:
+                            total_of = tok
+                            named[id(row)] = _CF_TOTAL_OF[tok]
+                if total_of is None:
+                    # A GRAND TOTAL ("Total assets", "Net current assets") ENDS THE BLOCK and closes
+                    # no section: the rows above it are not the next section total's. So does a row
+                    # that prints the sum of the two section totals before it, whatever it is
+                    # captioned ('Current and non-current liabilities' 805,802 = 198,368 +
+                    # 607,434, Petrobras 2025 p.3).
+                    if statement == "balance_sheet" and _GRAND_TOTAL.search(caption):
+                        open_rows = []
+                    elif (statement == "balance_sheet" and len(last_totals) >= 2 and not open_rows
+                            and _bs_sums_to(row, last_totals[-2:])):
+                        # …and the residual is told so: it is no row of either section.
+                        named[id(row)] = SUM_OF_TOTALS_FLAG
+                        open_rows = []
+                    elif row.values:
+                        open_rows.append(row)
+                    continue
+                for li in open_rows:
+                    li_own = section_of_banner(li.section_hint or "")
+                    # A banner that already names this section stands: nothing to record.
+                    if li_own is None or (li_own in closed and li_own != total_of):
+                        where.setdefault(id(li), set()).add(labels[total_of])
+                closed.add(total_of)
+                last_totals.append(row)
+                open_rows = []
+    return ({rid: next(iter(s)) for rid, s in where.items() if len(s) == 1}, named)
+
+
+# ── A SEPARATE STATEMENT OF COMPREHENSIVE INCOME IS THE OCI SECTION ─────────────────────────
+#
+# IFRS lets a filer print the statement of comprehensive income on its own: it opens by restating
+# the profit for the year and then prints only other comprehensive income down to the total
+# comprehensive income. Many print no "Other comprehensive income" banner over its items (Equinor
+# 2025 p.79, Nestle 2025 p.7, LATAM 2025 p.7, OMV Petrom 2025 p.215, Petrobras 2025 p.5, Lucky
+# Cement 2026 p.290 "Other comprehensive (loss) / income:"), and the page title "...statement of
+# comprehensive income" was read as the comprehensive-income ATTRIBUTION banner ('comprehensive').
+# The items were matched as profit-and-loss rows and swept into Other Operating Expenses.
+#
+# The rule: on a page whose title is a statement OF comprehensive income (not of profit or loss and
+# comprehensive income), and on the part of a page below such a title (Siemens 2025 p.43), the rows
+# after the restated profit and before the total comprehensive income are read in the OCI section,
+# unless their own banner already names a section other than the income statement's.
+_SEPARATE_OCI_TITLE = re.compile(r"(?i)\bcomprehensive\s+(?:income|loss)")
+_COMBINED_TITLE = re.compile(
+    r"(?i)profit\s+(?:or|and)\s+loss|\boperations\b|\bearnings\b|\bincome\s+and\s+(?:other\s+)?"
+    r"comprehensive|statements?\s+of\s+(?:consolidated\s+)?income\b(?!\s+and)|损益|利润|利潤")
+_TCI_CAPTION = re.compile(r"(?i)^\W*(?:total\s+)?comprehensive\s+(?:income|loss|\(loss\))")
+OCI_STATEMENT_FLAG = "read_in_the_oci_statement"
+
+
+def _row_y(li) -> float | None:
+    for ev in (li.values or {}).values():
+        box = getattr(getattr(ev, "provenance", None), "bbox", None)
+        if box is not None:
+            return float(getattr(box, "y0", 0.0))
+    return None
+
+
+def separate_oci_statement_rows(doc, matcher) -> set[int]:
+    """``{id(row)}`` read in the OCI section — see the comment above."""
+    from app.services.mapping import section_of_banner
+
+    out: set[int] = set()
+    by_page: dict[int, list] = {}
+    for li in doc.line_items:
+        if li.printed_in is PrintedIn.FACE and li.values:
+            pg = _page_of(li)
+            if pg is not None:
+                by_page.setdefault(pg, []).append(li)
+    for page in doc.pages or ():
+        if str(getattr(page, "statement", "") or "") not in ("profit_and_loss", "comprehensive_income"):
+            continue
+        ev = getattr(page, "evidence", None) or {}
+        title = str(ev.get("matched_title") or "")
+        closing = str(ev.get("closing_title") or "")
+        below = None
+        if title and _SEPARATE_OCI_TITLE.search(title) and not _COMBINED_TITLE.search(title):
+            below = -1.0
+        elif closing and _SEPARATE_OCI_TITLE.search(closing) and not _COMBINED_TITLE.search(closing) \
+                and ev.get("closing_title_y") is not None:
+            below = float(ev["closing_title_y"])
+        if below is None:
+            continue
+        rows = sorted(by_page.get(page.index, []), key=lambda r: getattr(r, "ordinal", 0))
+        rows = [r for r in rows if (_row_y(r) or 0.0) > below]
+        opened = False
+        for li in rows:
+            caption = li.source_label or ""
+            if _TCI_CAPTION.search(caption):
+                break
+            if not opened:
+                res = matcher.match(caption, statement="profit_and_loss", section=None)
+                if res is not None and res.canonical_key in (_CLOSING_TOTAL, "is_pl__profit_for_the_year"):
+                    opened = True
+                continue
+            own = section_of_banner(li.section_hint or "")
+            if own in (None, "income_and_expenses", "total_comprehensive_income_attributable_to",
+                       "income", "expenses"):
+                out.add(id(li))
+    return out
+
+
+def bind_section_total(li, res, matcher, *, block_totals, named, reader_flag, statement,
+                       section):
+    """``(res, outcome)``: the match a row keeps once the two proofs that a caption naming only its
+    SECTION is that section's printed TOTAL have been tried. ``outcome`` is "block", "reader",
+    "position", "refused" or None (nothing changed).
+
+    One function for both proofs, in this order:
+
+    1. A BLOCK OF THE SECTION IS NOT ITS TOTAL (`sub_block_subtotals`, Mauritius), whatever its
+       borrowed caption matches. The caption is the section's banner, and a banner that is itself
+       an alias of the section's total ("OTHER COMPREHENSIVE INCOME") bound the block to that total
+       directly. MEASURED on Far East Horizon 2024 (p173): the cash-flow-hedge block 674,974 /
+       216,597 sat on Total Other Comprehensive Income beside the printed total 641,328 / 136,036,
+       and the two added up. This refusal comes first and nothing below overrides it.
+    2. THE READER'S PROOF (`row_reconstruct.FACE_SECTION_TOTAL_FLAG`): a bare line the reader proved
+       is the sum of the rows under the banner in force carries the banner as its caption.
+    3. A ROW PRINTED AFTER THE CASH FLOW'S BOTTOM LINES, or one that prints the SUM OF THE TWO
+       SECTION TOTALS before it (`balance_sheet_sections_by_position`), is no section's total: the
+       first binds nothing, the second keeps only what it matched so far.
+    4. THE PROOF BY POSITION (`balance_sheet_sections_by_position`, lane C1): a caption that is only
+       the section's name, printed after its rows, whose figures are their sum (a balance sheet), or
+       that is the activity's heading with no other total of the activity in the block (a cash flow).
+
+    Either proof asks for the row by the total's OWN name ("Total" and the banner, or the banner and
+    合计), under the same statement and section gates, so it binds only the subtotal the rulebook
+    declares for that section. No alias is added: the caption stays a banner wherever neither proof
+    holds. Only a row its own caption matched nothing for is asked.
+    """
+    if li.id in block_totals:
+        if named.get(id(li)) in (AFTER_THE_STATEMENT_FLAG, SUM_OF_TOTALS_FLAG):
+            li.confidence.flags.append(named[id(li)])
+        return None, "block"
+    outcome = None
+    if ((res is None or not res.canonical_key)
+            and reader_flag in li.confidence.flags and li.source_label):
+        banner_text = li.source_label.strip().rstrip(":：")
+        asked = (f"{banner_text}合计" if re.search(r"[㐀-鿿]", banner_text)
+                 else f"Total {banner_text}")
+        alt = matcher.match(asked, statement=statement, section=section)
+        if alt is not None and alt.canonical_key:
+            li.confidence.flags.append(f"bound_as_section_total:{alt.canonical_key}")
+            res, outcome = alt, "reader"
+    if named.get(id(li)) in (AFTER_THE_STATEMENT_FLAG, SUM_OF_TOTALS_FLAG):
+        li.confidence.flags.append(named[id(li)])
+        if named[id(li)] == AFTER_THE_STATEMENT_FLAG or res is None or not res.canonical_key:
+            return None, "refused"
+        return res, outcome
+    if res is not None and res.canonical_key:
+        return res, outcome
+    total_key = named.get(id(li))
+    if total_key is not None:
+        if total_key in _BS_SECTION_TOTALS:
+            label = _BS_SECTION_LABEL[_BS_SECTION_TOTALS[total_key]]
+            alt = matcher.match(f"Total {label}", statement="balance_sheet", section=label)
+        else:
+            label = _CF_SECTION_LABEL[_CF_SECTION_TOTALS[total_key]]
+            alt = matcher.match(label.replace("Cash flows from", "Net cash flows from"),
+                                statement="cash_flow", section=label)
+        if alt is not None and alt.canonical_key == total_key:
+            li.confidence.flags.append(f"{NAMED_SECTION_TOTAL_FLAG}:{total_key}")
+            return alt, "position"
+    return res, None
 
 
 def _columns_of(li) -> set[tuple[str, str]]:
@@ -1231,14 +1597,26 @@ class MapOntologyStage:
             # one reads it in (`mapping.section_of_row`) rather than in the banner the reader
             # carried past its total. "" is "in no section", which is not the same as None ("the
             # banner stands").
+            # …AND WHERE NO BANNER SAYS, BY THE PRINTED TOTAL THAT CLOSES THE ROW'S BLOCK — see
+            # `balance_sheet_sections_by_position`. It outranks the reading above for the rows it
+            # reaches: a printed total is the face's own statement of where its block ends.
+            _bs_pos, _bs_named = balance_sheet_sections_by_position(doc, matcher, _statement_of)
+            # A SEPARATE STATEMENT OF COMPREHENSIVE INCOME IS READ AS THE OCI SECTION — see
+            # `separate_oci_statement_rows`.
+            for _rid in separate_oci_statement_rows(doc, matcher):
+                _bs_pos[_rid] = "Other comprehensive income"
             for li in doc.line_items:
                 li.section_in_force = None
                 if id(li) in _bs_section:
                     li.section_in_force = _bs_section[id(li)] or ""
+                if id(li) in _bs_pos:
+                    li.section_in_force = _bs_pos[id(li)]
+                    li.confidence.flags.append(f"{POSITION_SECTION_FLAG}:{_bs_pos[id(li)]}")
         except Exception as exc:  # noqa: BLE001 — a section the request text cannot place is no
             # reason to stop mapping; every row then keeps the banner it was read under.
             ctx.log(f"map_line_items:section_in_force_unavailable({type(exc).__name__})")
             _in_force, _bs_section = {}, {}
+            _bs_pos, _bs_named = {}, {}
         _carried = [0]
         _past = [0]
 
@@ -1251,6 +1629,8 @@ class MapOntologyStage:
                 if section_of_banner(banner) is None and id(li) in _in_force:
                     _carried[0] += 1
                     return _in_force[id(li)]
+                if id(li) in _bs_pos:
+                    return _bs_pos[id(li)]
                 if id(li) in _bs_section:
                     _past[0] += 1
                     return _bs_section[id(li)]
@@ -1293,31 +1673,15 @@ class MapOntologyStage:
                 continue
             res = matcher.match(li.source_label, statement=_statement_of(li),
                                 section=_section_for(li))
-            # A BARE LINE THE READER PROVED IS ITS SECTION'S TOTAL carries the section's banner as
-            # its caption (`row_reconstruct.FACE_SECTION_TOTAL_FLAG`), and the banner names the
-            # section, not its total. It is asked for by the total's own name — "Total" and the
-            # banner, or the banner and 合计 — under the same statement and section gates, so it
-            # binds only the subtotal the rulebook declares for that section. No alias is added:
-            # a printed caption "Current assets" stays a banner everywhere else.
-            if li.id in block_totals:
-                # A BLOCK OF THE SECTION, NOT ITS TOTAL — see `sub_block_subtotals` — whatever its
-                # borrowed caption matches. The caption is the section's banner, and a banner that
-                # is itself an alias of the section's total ("OTHER COMPREHENSIVE INCOME") bound
-                # the block to that total directly. MEASURED on Far East Horizon 2024 (p173): the
-                # cash-flow-hedge block 674,974 / 216,597 sat on Total Other Comprehensive Income
-                # beside the printed total 641,328 / 136,036, and the two added up.
-                res = None
+            # A SECTION'S PRINTED TOTAL, PROVED ONE WAY OR THE OTHER — see `bind_section_total`.
+            res, outcome = bind_section_total(
+                li, res, matcher, block_totals=block_totals, named=_bs_named,
+                reader_flag=FACE_SECTION_TOTAL_FLAG, statement=_statement_of(li),
+                section=_section_for(li))
+            if outcome == "block":
                 block_totals_kept += 1
-            elif ((res is None or not res.canonical_key)
-                    and FACE_SECTION_TOTAL_FLAG in li.confidence.flags and li.source_label):
-                banner_text = li.source_label.strip().rstrip(":：")
-                asked = (f"{banner_text}合计" if re.search(r"[㐀-鿿]", banner_text)
-                         else f"Total {banner_text}")
-                alt = matcher.match(asked, statement=_statement_of(li), section=_section_for(li))
-                if alt is not None and alt.canonical_key:
-                    res = alt
-                    section_totals_bound += 1
-                    li.confidence.flags.append(f"bound_as_section_total:{alt.canonical_key}")
+            elif outcome == "reader":
+                section_totals_bound += 1
             # THE OPENING AND CLOSING CASH OF A ROLL-FORWARD BLOCK, captioned by a bare date —
             # see `cash_roll_forward_rows`. Asked for by the line's own name, on the cash flow.
             if (res is None or not res.canonical_key) and li.id in roll_forward:
@@ -1666,6 +2030,34 @@ class MapOntologyStage:
                             f"{(li.source_label or '')[:40]!r}")
                 block = []
             refused = False
+            # A PRINTED TOTAL IS NOT A ROW OF THE BLOCK IT TOTALS. Where the anchor's caption says
+            # it is the revenue's total or its net figure — "Total Revenue" (AstraZeneca 2025,
+            # p.127) over Product Sales, Alliance Revenue and Collaboration Revenue; "Net revenue"
+            # (Lucky Cement 2026, p.288) under Gross revenue less sales tax and rebates — the rows
+            # printed above it are its components. Bound to the same part, they were published
+            # one at a time (55,573 against the 58,739 printed) or added to the total they make up.
+            # They are recorded as its breakdown (`parent_id`), which the residual refuses as an
+            # "of which" breakdown, and the anchor alone is the face's revenue.
+            if _PRINTED_REVENUE_TOTAL.match(normalize_label(anchor.source_label or "")):
+                above = []
+                for li in reversed(face[:i]):
+                    if _page_of(li) != page or ends_walk(li) or len(above) >= _REVENUE_BLOCK_MAX:
+                        break
+                    if li.canonical_key in _NOT_REVENUE:
+                        above = []
+                        break
+                    above.append(li)
+                for li in above:
+                    if getattr(li, "parent_id", None) is None and li.canonical_key in (None, _REVENUE_PART):
+                        if li.canonical_key == _REVENUE_PART:
+                            li.canonical_key = None
+                        li.parent_id = anchor.id
+                        li.confidence.flags.append(f"component_of:{_REVENUE_PART}")
+                if above:
+                    ctx.log(f"map_line_items:components_of_printed_revenue_total "
+                            f"{(anchor.source_label or '')[:40]!r} rows={len(above)}")
+                taken += [li for li in block if li.canonical_key != _REVENUE_PART]
+                continue
             for li in reversed(face[:i]):
                 if _page_of(li) != page or ends_walk(li) or len(block) >= _REVENUE_BLOCK_MAX:
                     break

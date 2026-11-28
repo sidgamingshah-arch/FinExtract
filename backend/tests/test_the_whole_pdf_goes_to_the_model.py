@@ -372,14 +372,18 @@ def test_the_model_reads_the_file_and_the_extraction_is_skipped(run):
     assert sent.page_count == 3
     # The rows are the model's, one per line and basis, on the template's keys — and a line the
     # model left out is the rules' reading of it, on a row of its own
-    # (`services.whole_pdf_rules.fill_from_rules`): here the "other current assets" row.
+    # (`services.whole_pdf_rules.fill_from_rules`; tests/test_whole_pdf_lines_the_model_skips_are_
+    # the_rules.py). This page prints no such line: the one rules row it used to give was the
+    # column-heading line '(in millions of U.S. dollars) 2024 2023' swept into other current assets
+    # as 2,024 / 2,023, which the residual now refuses (`residual._years_as_figures`).
     from app.services.whole_pdf_rules import RULES_FLAG, is_model_row
 
     by_key = {li.canonical_key: li for li in doc.line_items if is_model_row(li)}
     assert set(by_key) == set(_Scripted.TABLE)
     others = [li for li in doc.line_items if not is_model_row(li)]
-    assert others and all(RULES_FLAG in li.confidence.flags
-                          and li.canonical_key not in _Scripted.TABLE for li in others)
+    assert all(RULES_FLAG in li.confidence.flags
+               and li.canonical_key not in _Scripted.TABLE for li in others)
+    assert not any(str(v.value) in ("2024", "2023") for li in others for v in li.values.values())
     cash = by_key["bs_ca__cash_and_cash_equivalents"]
     assert {v.period_label: str(v.value_raw) for v in cash.values.values()} == {
         "current": "1200", "prior": "1000"}

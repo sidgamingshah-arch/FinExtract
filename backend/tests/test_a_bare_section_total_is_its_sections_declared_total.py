@@ -41,8 +41,19 @@ def test_the_bare_current_assets_total_binds_total_current_assets():
 
 
 def test_a_banner_caption_the_reader_did_not_prove_is_not_bound_as_a_total():
-    doc, _ = run(_vivo_current_assets(flagged=False), [face("balance_sheet")], residual=False)
+    # Neither proof holds: the reader set no flag, and the rows above do not add up to the
+    # caption's figures (`map_ontology.balance_sheet_sections_by_position`, lane C1).
+    rows = _vivo_current_assets(flagged=False)
+    rows[-1] = row("Current assets", "2600000", "3000000", section="Current assets")
+    doc, _ = run(rows, [face("balance_sheet")], residual=False)
     assert doc.line_items[-1].canonical_key != "bs_ca__total_current_assets"
+
+
+def test_a_section_name_caption_proved_by_its_rows_binds_the_total_without_the_reader_flag():
+    # Vivo Energy 2025 figures: 758,382 + 1,257,948 + 722,376 = 2,738,706 (and the prior year):
+    # the position pass proves the caption is the section's total by arithmetic.
+    doc, _ = run(_vivo_current_assets(flagged=False), [face("balance_sheet")], residual=False)
+    assert doc.line_items[-1].canonical_key == "bs_ca__total_current_assets"
 
 
 def test_each_balance_sheet_section_binds_its_own_total():

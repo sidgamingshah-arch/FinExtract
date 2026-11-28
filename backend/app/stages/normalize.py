@@ -61,6 +61,7 @@ import re
 from decimal import Decimal
 
 from app.core.models import DocumentModel
+from app.core.models.enums import PrintedIn
 from app.core.models.line_item import UnitContext
 from app.core.stage import PipelineContext
 from app.services.buckets import statement_resolver
@@ -987,6 +988,7 @@ class NormalizeStage:
         # is that it no longer does.
         if _negate_on_load_declared(ontology):
             self._negate_unsigned_expenses(doc, ctx, expected_sign)
+        self._orient_tax_by_bottom_line(doc, ctx)
         self._check_expectations(doc, ctx, ontology, expected_sign, temporality, unit_of_account)
         # A PER-SHARE AMOUNT OR A SHARE COUNT IS NOT IN THE STATEMENT'S MONEY SCALE, whatever the
         # page's header gave the row (`services.units.stamp_measures`). Here for the rows the
@@ -1055,6 +1057,64 @@ class NormalizeStage:
         if negated:
             ctx.log(f"normalize:cas_outflows negated={negated} value(s) in {len(blocks)} block(s)")
         return negated
+
+    @staticmethod
+    def _orient_tax_by_bottom_line(doc: DocumentModel, ctx: PipelineContext) -> int:
+        """Store an unsigned income-tax charge as the negative the formula needs, where the face's
+        own bottom lines prove it is deducted.
+
+        The template builds the profit for the year as profit before tax PLUS the tax line, so the
+        line has to hold a charge as a negative figure. A face that prints the charge unsigned and
+        deducts it by layout (Toyota 2026 20-F: "Income before income taxes 4,795,460 / Provision
+        for income taxes 1,252,079 / Net income 3,543,381"; Samsung 2025) kept the plus sign: the
+        sign rule flips only the CAS caption 所得税费用, and the statement-wide unsigned-cost rule
+        needs three mapped expense lines. The three printed figures decide it, per column: where
+        profit before tax LESS the tax equals the printed profit, and profit before tax PLUS it
+        does not, the charge is stored negative. A credit (PBT + tax = profit) and a charge already
+        printed negative are left as printed; so is a figure another rule has already oriented.
+        """
+        keys_pbt = {"is_pl__profit_loss_before_tax"}
+        keys_tax = {"is_pl__total_income_tax", "is_pl__current_income_taxes"}
+        keys_net = {"is_pl__profit_loss_bef_extraord_items"}
+
+        def face_slots(keys):
+            out: dict = {}
+            for li in doc.line_items:
+                if li.canonical_key not in keys or li.printed_in is not PrintedIn.FACE:
+                    continue
+                for ev in li.values.values():
+                    if ev.value is None:
+                        continue
+                    slot = (getattr(ev.basis, "value", ev.basis), ev.period_label or "")
+                    out.setdefault(slot, []).append((li, ev))
+            return out
+
+        pbt, tax, net = face_slots(keys_pbt), face_slots(keys_tax), face_slots(keys_net)
+        flipped = 0
+        for slot, taxes in tax.items():
+            if len(taxes) != 1 or slot not in pbt or slot not in net:
+                continue
+            li, ev = taxes[0]
+            t = Decimal(str(ev.value))
+            if t <= 0 or ev.sign_normalised:
+                continue
+            p_vals = {Decimal(str(e.value)) for _l, e in pbt[slot]}
+            n_vals = {Decimal(str(e.value)) for _l, e in net[slot]}
+            if len(p_vals) != 1 or len(n_vals) != 1:
+                continue
+            p, n = next(iter(p_vals)), next(iter(n_vals))
+            tol = max(Decimal("1.5"), abs(n) * Decimal("0.0005"))
+            if abs(p - t - n) <= tol and abs(p + t - n) > tol:
+                ev.value = -t
+                ev.sign_normalised = True
+                ev.confidence.flags.append("tax_oriented_by_bottom_line")
+                if "tax_oriented_by_bottom_line" not in li.confidence.flags:
+                    li.confidence.flags.append("tax_oriented_by_bottom_line")
+                flipped += 1
+        if flipped:
+            ctx.log(f"normalize:tax_oriented_by_bottom_line={flipped} (profit before tax less the "
+                    f"unsigned tax equals the printed profit)")
+        return flipped
 
     @staticmethod
     def _negate_unsigned_expenses(doc: DocumentModel, ctx: PipelineContext,

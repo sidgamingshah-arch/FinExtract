@@ -72,8 +72,6 @@ def _oci(rows, period: str) -> Decimal:
 
 @pytest.mark.parametrize("caption", [
     "年內其他全面收益，扣除稅項 for the year, net of tax",
-    "OTHER COMPREHENSIVE INCOME/(EXPENSE) FOR THE YEAR",
-    "OTHER COMPREHENSIVE INCOME, NET OF TAX",
     "TOTAL COMPREHENSIVE EXPENSE FOR THE YEAR",
 ])
 def test_a_printed_total_is_refused_by_the_residual(shipped, caption):
@@ -198,3 +196,21 @@ def test_petrochinas_oci_lines_add_to_the_printed_total(shipped):
     _run(rows, [_face("profit_and_loss")], shipped)
     assert _oci(rows, "current") == Decimal("-12164")
     assert _oci(rows, "prior") == Decimal("2014")
+
+
+@pytest.mark.parametrize("caption", [
+    # BYD Electronic p84, Far East Horizon p173, Lai Sun, PetroChina: the OCI total's own wording,
+    # now bound by the total's shape (`regex_hints`), so it is the check, not a swept row.
+    "OTHER COMPREHENSIVE INCOME FOR THE YEAR, NET OF TAX 本年度其他綜合收益，扣除稅項",
+    "OTHER COMPREHENSIVE INCOME FOR THE YEAR, NET OF TAX",
+    "OTHER COMPREHENSIVE INCOME/(EXPENSE) FOR THE YEAR",
+    "OTHER COMPREHENSIVE INCOME, NET OF TAX",
+])
+def test_the_totals_own_wording_binds_the_total_and_is_not_swept(shipped, caption):
+    sec = "OTHER COMPREHENSIVE INCOME"
+    rows = [_row("Exchange realignments", "243212", "-229062", 0, sec),
+            _row(caption, "243212", "-229062", 0, sec)]
+    _run(rows, [_face("profit_and_loss")], shipped)
+    assert rows[0].canonical_key == RESIDUAL, (rows[0].canonical_key, rows[0].confidence.flags)
+    assert rows[1].canonical_key == TOTAL, (rows[1].canonical_key, rows[1].confidence.flags)
+    assert _oci(rows, "current") == Decimal("243212")

@@ -1505,7 +1505,7 @@
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity|commitments\\s+and\\s+contingencies(?:\\s+(?:see\\s+)?notes?\\s+\\d{1,2})?)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:total\\s+non\\s+current\\s+assets|total\\s+noncurrent\\s+assets|total\\s+long\\s+term\\s+assets)$"
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity|commitments\\s+and\\s+contingencies(?:\\s+(?:see\\s+)?notes?\\s+\\d{1,2})?)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:total\\s+non\\s+current\\s+assets|total\\s+long\\s+term\\s+assets)$"
    ]
   },
   {
@@ -2141,7 +2141,7 @@
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity|commitments\\s+and\\s+contingencies(?:\\s+(?:see\\s+)?notes?\\s+\\d{1,2})?)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:operating\\s+lease\\s+liabilities\\s+net\\s+of\\s+current\\s+portion|operating\\s+lease\\s+liabilities\\s+less\\s+current\\s+portion|non\\s+current\\s+operating\\s+lease\\s+liabilities|operating\\s+lease\\s+liabilities\\s+non\\s+current|noncurrent\\s+operating\\s+lease\\s+liabilities|operating\\s+lease\\s+liabilities\\s+noncurrent|long\\s+term\\s+operating\\s+lease\\s+liabilities|long\\s+term\\s+operating\\s+lease\\s+obligations|operating\\s+lease\\s+liabilities|lease\\s+liabilities)$",
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity|commitments\\s+and\\s+contingencies(?:\\s+(?:see\\s+)?notes?\\s+\\d{1,2})?)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:operating\\s+lease\\s+liabilities\\s+net\\s+of\\s+current\\s+portion|operating\\s+lease\\s+liabilities\\s+less\\s+current\\s+portion|non\\s+current\\s+operating\\s+lease\\s+liabilities|operating\\s+lease\\s+liabilities\\s+non\\s+current|long\\s+term\\s+operating\\s+lease\\s+liabilities|long\\s+term\\s+operating\\s+lease\\s+obligations|operating\\s+lease\\s+liabilities|lease\\s+liabilities)$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:long\\s+term|non\\s*current)\\s+operating\\s+lease\\s+(?:liabilities|liability|obligations?)$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}operating\\s+lease\\s+(?:liabilities|liability|obligations?)\\s+(?:non\\s*current|long\\s+term|(?:less|net\\s+of)\\s+current\\s+portion)$"
    ],
@@ -2242,7 +2242,7 @@
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity|commitments\\s+and\\s+contingencies(?:\\s+(?:see\\s+)?notes?\\s+\\d{1,2})?)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:deferred\\s+revenue\\s+net\\s+of\\s+current\\s+portion|contract\\s+liabilities\\s+non\\s+current|long\\s+term\\s+contract\\s+liabilities|deferred\\s+revenue\\s+non\\s+current|non\\s+current\\s+deferred\\s+revenue|deferred\\s+revenue\\s+noncurrent|long\\s+term\\s+deferred\\s+revenue|long\\s+term\\s+unearned\\s+revenue)$",
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity|commitments\\s+and\\s+contingencies(?:\\s+(?:see\\s+)?notes?\\s+\\d{1,2})?)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:deferred\\s+revenue\\s+net\\s+of\\s+current\\s+portion|contract\\s+liabilities\\s+non\\s+current|long\\s+term\\s+contract\\s+liabilities|deferred\\s+revenue\\s+non\\s+current|non\\s+current\\s+deferred\\s+revenue|long\\s+term\\s+deferred\\s+revenue|long\\s+term\\s+unearned\\s+revenue)$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:long\\s+term|non\\s*current)\\s+(?:deferred|unearned)\\s+revenues?\\b.*$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:deferred|unearned)\\s+revenues?\\s+(?:non\\s*current|long\\s+term|net\\s+of\\s+current\\s+portion|less\\s+current\\s+portion)\\b.*$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:long\\s+term\\s+|non\\s*current\\s+)?contract\\s+liabilities\\s*(?:non\\s*current|long\\s+term)?$"
@@ -2416,7 +2416,7 @@
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity|commitments\\s+and\\s+contingencies(?:\\s+(?:see\\s+)?notes?\\s+\\d{1,2})?)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:total\\s+non\\s+current\\s+liabilities|total\\s+noncurrent\\s+liabilities|total\\s+long\\s+term\\s+liabilities)$"
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity|commitments\\s+and\\s+contingencies(?:\\s+(?:see\\s+)?notes?\\s+\\d{1,2})?)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:total\\s+non\\s+current\\s+liabilities|total\\s+long\\s+term\\s+liabilities)$"
    ]
   },
   {

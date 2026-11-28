@@ -150,6 +150,13 @@ def _has_value(li) -> bool:
     return any(ev.value is not None or ev.value_raw is not None for ev in li.values.values())
 
 
+def _bases_of(li) -> frozenset:
+    """The bases (consolidated, standalone) a row's figures are printed in."""
+    return frozenset(str(getattr(ev.basis, "value", ev.basis))
+                     for ev in (getattr(li, "values", None) or {}).values()
+                     if getattr(ev, "basis", None) is not None)
+
+
 def _page_of_row(li) -> int | None:
     """The page a face row was read from, off its first provenanced figure."""
     for ev in (getattr(li, "values", None) or {}).values():
@@ -1071,6 +1078,24 @@ def _opens_its_statement(idx: int, ordered: list, li, stmt: str | None, statemen
     return True
 
 
+def _years_as_figures(li) -> bool:
+    """Every figure of the row is a whole year, and they are consecutive years: a column heading."""
+    figs = []
+    for ev in (li.values or {}).values():
+        v = ev.value if ev.value is not None else ev.value_raw
+        if v is None:
+            continue
+        try:
+            d = Decimal(str(v))
+        except Exception:  # noqa: BLE001
+            return False
+        if d != d.to_integral_value() or not 1990 <= d <= 2100:
+            return False
+        figs.append(int(d))
+    years = sorted(set(figs))
+    return bool(years) and len(years) <= 4 and years[-1] - years[0] == len(years) - 1
+
+
 def _vetoed_by_never_sweep(res: _Residual, label: str) -> str | None:
     """The ``never_sweep`` entry that rules this caption out, if any.
 
@@ -1586,7 +1611,35 @@ class ResidualStage:
             stmt: _page_of_row(next((li for li in doc.line_items if li.ordinal == end), None))
             for stmt, end in closing.items()}
 
+        # …AND, FOR A CASH FLOW, BELOW ITS OWN PRINTING'S CLOSING CASH. `closing` keeps one position
+        # per statement — the LAST closing total anywhere — so where a later page prints a second
+        # cash flow (the company's own, or a second statement set), the rows printed under the
+        # group's closing cash on ITS page were not below anything. MEASURED on Ryanair 2026
+        # (p.277): 'Interest income received' 81.0 / 135.9, 'Interest expense paid' (51.0) / (69.7)
+        # — a memo under "Included in the cash flows from operating activities…" — and the page
+        # footer 'RYANAIR' 277 were swept into Other financing cash flows, and net cash from
+        # financing activities and the closing cash came out wrong. A row is below the closing cash
+        # printed above it on its own page in its own basis.
+        _cf_closers: dict[int, list[tuple[int, set]]] = {}
+        for _row in doc.line_items:
+            if (_row.canonical_key == "cf_financing__end_of_period_cash_and_cash_equiv"
+                    and (statement_of(_row) or "") == "cash_flow"):
+                _pg = _page_of_row(_row)
+                if _pg is not None:
+                    _cf_closers.setdefault(_pg, []).append(
+                        (_row.ordinal, {str(getattr(ev.basis, "value", ev.basis))
+                                        for ev in (_row.values or {}).values()}))
+
+        def _below_own_closing_cash(li) -> bool:
+            pg = _page_of_row(li)
+            if pg is None or pg not in _cf_closers:
+                return False
+            bases = {str(getattr(ev.basis, "value", ev.basis)) for ev in (li.values or {}).values()}
+            return any(o < li.ordinal and (bases & b) for o, b in _cf_closers[pg])
+
         def _below_closing_total(li, stmt: str | None) -> bool:
+            if (stmt or "") == "cash_flow" and _below_own_closing_cash(li):
+                return True
             end = closing.get(stmt or "")
             if end is None or li.ordinal <= end:
                 return False
@@ -1618,10 +1671,18 @@ class ResidualStage:
         closes_of = {mem.subtotals[-1]: section for section, mem in members.items()
                      if mem.subtotals}
         closed_at: dict[str, int] = {}
+        # …AND IT CLOSES FOR THE BASIS IT IS PRINTED IN. A filing that prints its separate and its
+        # consolidated statements (Lucky Cement 2026: the company's balance sheet, then the
+        # group's) closes 'Current assets' in the first; that spent the group's CURRENT ASSETS
+        # banner too, and its stores, stock-in-trade and short-term investments (338,298,606) were
+        # swept into the group's non-current assets. Every closing position is kept with its bases.
+        closed_bases: dict[str, list[tuple[int, frozenset]]] = {}
         for position, row in enumerate(ordered):
             section = closes_of.get(row.canonical_key or "")
             if section is not None and section not in closed_at:
                 closed_at[section] = position
+            if section is not None:
+                closed_bases.setdefault(section, []).append((position, _bases_of(row)))
         # The balance-sheet rows past their own section's total, before any grand total — see
         # `_section_of_row`.
         past_total = _rows_past_their_total(doc)
@@ -1647,6 +1708,36 @@ class ResidualStage:
             if _is_matrix_row(li):
                 ineligible += 1
                 li.confidence.flags.append("residual_ineligible:matrix column row")
+                continue
+            if ("prints_the_sum_of_two_section_totals" in li.confidence.flags
+                    and _reads_as_total(li.source_label or "") is None):
+                # `map_ontology.balance_sheet_sections_by_position`: total liabilities by another
+                # caption ('Current and non-current liabilities', Petrobras 2025 p.3) — no row of a
+                # section, and swept it put 805,802 into equity. A caption that reads as a total
+                # is refused below, under the reason that names it.
+                ineligible += 1
+                li.confidence.flags.append("residual_ineligible:sum of two section totals")
+                continue
+            if ("section_from_its_printed_total:Other comprehensive income" in li.confidence.flags
+                    and _reads_as_total(li.source_label or "") is not None):
+                # A SUBTOTAL INSIDE A SEPARATE STATEMENT OF COMPREHENSIVE INCOME
+                # (`map_ontology.separate_oci_statement_rows`). The caption-total refusal below is
+                # for the balance sheet and the cash flow only, so once these rows are read in the
+                # OCI section their block totals were swept beside the items they total. MEASURED on
+                # OMV 2025 (p.374): 'Total of items that may be reclassified' (1,187) / 511, 'Total
+                # of items that will not be reclassified' 83 / (7) and 'Total income taxes relating
+                # to components of other comprehensive income' were added to the items, and Total
+                # Other Comprehensive Income came out at (3,402) against (1,099) printed.
+                ineligible += 1
+                li.confidence.flags.append("residual_ineligible:total caption in the OCI statement")
+                continue
+            if _years_as_figures(li):
+                # A COLUMN-HEADING LINE READ AS FIGURES ("(EUR millions) Notes 2025 2024", LVMH 2025
+                # p.342) carries the column years, not money. Once the statement's activity totals
+                # bind, the sweep's next-subtotal signal placed it in the operating section and
+                # added 2,025 / 2,024 to net cash from operating activities.
+                ineligible += 1
+                li.confidence.flags.append("residual_ineligible:column years read as figures")
                 continue
             stmt = statement_of(li)
             # Membership of a per-share BLOCK is tested at the per-share position in the ordering,
@@ -1678,10 +1769,11 @@ class ResidualStage:
             if _ATTRIBUTION_LINE.search(li.source_label or ""):
                 attribution_section = self._section_of_row(
                     idx, ordered, li, placeable_all, section_by_key,
-                    subtotal_of, stmt, statement_of, closed_at, past_total)
+                    subtotal_of, stmt, statement_of, closed_at, past_total, closed_bases)
 
             section = self._section_of_row(idx, ordered, li, placeable, section_by_key,
-                                           subtotal_of, stmt, statement_of, closed_at, past_total)
+                                           subtotal_of, stmt, statement_of, closed_at, past_total,
+                                           closed_bases)
             target = by_section.get(section or "")
             if target is not None and target.statement and stmt and target.statement != stmt:
                 target = None
@@ -1818,7 +1910,9 @@ class ResidualStage:
     def _section_of_row(idx: int, ordered: list, li, placeable: dict, section_by_key: dict,
                         subtotal_of: dict, statement: str | None, statement_of,
                         closed_at: dict[str, int],
-                        past_total: frozenset[int] = frozenset()) -> str | None:
+                        past_total: frozenset[int] = frozenset(),
+                        closed_bases: dict[str, list[tuple[int, frozenset]]] | None = None,
+                        ) -> str | None:
         """The rulebook section a row was printed inside, by the three signals in the docstring.
 
         ``placeable`` is every section a row can be printed inside — including the ones with no
@@ -1865,12 +1959,45 @@ class ResidualStage:
                 if sec_token != token or (statement and sec_stmt != statement):
                     continue
                 if closed_at.get(section, len(ordered)) < idx:
-                    break                   # spent: fall through to the structure below
+                    own = _bases_of(li)
+                    # Per basis on the balance sheet and the cash flow only. On an income statement
+                    # the banner a company statement carries is too often its own title's second
+                    # line: Astra International 2025 (p.564) heads the company's statement
+                    # 'STATEMENTS OF PROFIT OR LOSS AND / OTHER COMPREHENSIVE INCOME', every row of
+                    # it was read under the OCI banner, and kept standing per basis it swept the
+                    # company's revenue and costs into other comprehensive income (19,925 against
+                    # the 39 printed).
+                    if (closed_bases is None or not own
+                            or sec_stmt not in ("balance_sheet", "cash_flow") or any(
+                                pos < idx and (not bases or bases & own)
+                                for pos, bases in closed_bases.get(section, ()))):
+                        break               # spent: fall through to the structure below
                 return section
         stops_at_a_banner = token is not None and id(li) in past_total
+        # A ROW IN ANOTHER BASIS IS ANOTHER STATEMENT. The company's balance sheet printed after
+        # the group's (or a value-added table read as a balance sheet before them, Lucky Cement
+        # 2026) is not the structure this row was printed in: once the company's 'NON-CURRENT
+        # ASSETS' 174,367,302 bound, the group's wealth-distribution rows walked down to it and
+        # were swept into the group's non-current assets.
+        # …BUT ONLY ON ANOTHER PAGE. A face that prints the group's and the company's columns side
+        # by side has rows with figures in one of them only: Lux Island Resorts 2025 (p.62) prints
+        # 'Fair value gain on investment property' and '(Impairment)/reversal of impairment of
+        # investment in subsidiaries' (338,228) for the company alone, between rows printed for
+        # the group alone. Stopped at those, the company's rows reached no section and fell out of
+        # its operating profit. Two statements of different bases are printed on different pages.
+        own_bases = _bases_of(li)
+        own_page = _page_of_row(li)
+
+        def _other_basis(row) -> bool:
+            theirs = _bases_of(row)
+            return (bool(own_bases) and bool(theirs) and not (own_bases & theirs)
+                    and _page_of_row(row) != own_page)
+
         above = li
         for nxt in ordered[idx + 1:]:
             if statement and statement_of(nxt) not in (None, statement):
+                break
+            if _other_basis(nxt):
                 break
             if (stops_at_a_banner and nxt.section_hint
                     and nxt.section_hint != above.section_hint
@@ -1887,6 +2014,8 @@ class ResidualStage:
             break
         for prev in reversed(ordered[:idx]):
             if statement and statement_of(prev) not in (None, statement):
+                break
+            if _other_basis(prev):
                 break
             section = section_by_key.get(prev.canonical_key or "")
             if section and section in placeable:

@@ -9872,7 +9872,9 @@
     "Cost of goods sold",
     "Direct cost",
     "Direct labour cost",
-    "Cost of operations"
+    "Cost of operations",
+    "Cost of revenue",
+    "Cost of revenues"
    ],
    "keyword_hints": [
     "Cost of Sales"
@@ -9900,7 +9902,9 @@
      "Cost of goods sold",
      "Direct cost",
      "Direct labour cost",
-     "Cost of operations"
+     "Cost of operations",
+     "Cost of revenue",
+     "Cost of revenues"
     ],
     "zh": [
      "主营业务成本",
@@ -10165,7 +10169,8 @@
    "label": "Gross Profit",
    "definition": "Calculated target using the exact formula retained in the supplied template: =SUM({is_pl__sales_revenues}:{is_pl__expenses_own_work_capitalized})-{is_pl__total_cost_of_sales}",
    "aliases": [
-    "Gross Profit"
+    "Gross Profit",
+    "Gross margin"
    ],
    "keyword_hints": [
     "Gross Profit"
@@ -10196,7 +10201,8 @@
    "unit_of_account": "subtotal",
    "aliases_i18n": {
     "en": [
-     "Gross Profit"
+     "Gross Profit",
+     "Gross margin"
     ],
     "zh": [
      "毛利",
@@ -10924,7 +10930,12 @@
     "^\\s*(?:\\(?(?:profit|loss)\\)?(?:\\s*/\\s*\\(?(?:profit|loss)\\)?)?)\\s+(?:before|from|for|after)\\b",
     "^\\s*(?:gross|operating|net)\\s+(?:profit|loss)\\b",
     "^\\s*(?:合计|合計|总计|總計|小计|小計)",
-    "营业利润"
+    "营业利润",
+    "^\\W*(?:consolidated\\s+)?(?:net\\s+)?(?:income|earnings|result)s?(?:\\s*/?\\s*\\(?(?:loss|profit)\\)?)?\\s+(?:before|for|after|of\\s+the|from\\s+continuing)\\b",
+    "^\\W*(?:consolidated\\s+)?net\\s+(?:income|earnings|profit|result)s?(?:\\s*/?\\s*\\(?loss\\)?)?\\W*(?:for\\s+the\\s+(?:year|period)\\W*)?$",
+    "^\\W*(?:less:?\\s+)?(?:total\\s+)?(?:zakat\\s+and\\s+)?(?:income\\s+)?tax(?:es|ation)?(?:\\s+on\\s+income(?:\\s+and\\s+profits?)?)?(?:\\s+(?:expenses?|charges?))?\\W*$",
+    "^\\W*operating\\s+(?:result|income)s?\\W*$",
+    "^\\W*(?:earnings|profit)\\s*(?:/\\s*\\(?loss\\)?)?\\s+before\\s+interest\\s+and\\s+tax"
    ]
   },
   {
@@ -11566,7 +11577,10 @@
     "Net Operating Profit"
    ],
    "regex_hints": [
-    "^Net\\s+Operating\\s+Profit$"
+    "^Net\\s+Operating\\s+Profit$",
+    "^(?:net )?operating (?:profit|income|result|earnings)s?(?: (?:loss|profit))?$",
+    "^(?:profit|income|earnings|results?)(?: (?:loss|profit))? (?:from|on) (?:the )?operat(?:ing|ions|ional)(?: activities)?$",
+    "^(?:earnings|profit)(?: (?:loss|profit))? before interest and tax(?:es|ation)?(?: ebit(?: lbit)?)?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Net Operating Profit in Income Statement / is_pl."
@@ -13316,7 +13330,8 @@
     "Profit(Loss) Before Tax"
    ],
    "regex_hints": [
-    "^Profit\\(Loss\\)\\s+Before\\s+Tax$"
+    "^Profit\\(Loss\\)\\s+Before\\s+Tax$",
+    "^(?:consolidated )?(?:net )?(?:(?:profit|income|earnings|loss|result)s? ){1,3}(?:from continuing operations )?before (?:zakat and )?(?:income )?tax(?:es|ation)?(?: on income)?(?: and zakat)?(?: expenses?)?(?: for the (?:year|period))?(?: associates and joint ventures)?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Profit(Loss) Before Tax in Income Statement / is_pl."
@@ -13497,7 +13512,9 @@
     "Total Income Tax"
    ],
    "regex_hints": [
-    "^Total\\s+Income\\s+Tax$"
+    "^Total\\s+Income\\s+Tax$",
+    "^(?:less )?(?:total )?(?:zakat and )?(?:(?:income|corporate) )?tax(?:es|ation)?(?: on (?:income|profits?)(?: and (?:income|profits?))?)?(?: (?:expenses?|charges?|credits?|benefits?|income|reversal))*(?: net)?(?: for the (?:year|period))?$",
+    "^provision for (?:benefit from )?income tax(?:es)?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Total Income Tax in Income Statement / is_pl."
@@ -13565,7 +13582,11 @@
     "Profit(Loss) Bef Extraord Items"
    ],
    "regex_hints": [
-    "^Profit\\(Loss\\)\\s+Bef\\s+Extraord\\s+Items$"
+    "^Profit\\(Loss\\)\\s+Bef\\s+Extraord\\s+Items$",
+    "^(?:consolidated )?net (?:profit|income|earnings|result)s?(?: loss)?(?: (?:for|of) the (?:financial )?(?:year|period))?(?: before (?:minority|non controlling) interests?)?$",
+    "^(?:consolidated )?(?:profit|income|earnings|loss)(?: (?:loss|profit))? (?:for|of) the (?:financial )?(?:year|period)$",
+    "^(?:net )?(?:profit|income|earnings)(?: loss)? after (?:income )?tax(?:es|ation)?(?: for the (?:year|period))?$",
+    "^profit$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Profit(Loss) Bef Extraord Items in Income Statement / is_pl."
@@ -14195,7 +14216,8 @@
     "Total Other Comprehensive Income"
    ],
    "regex_hints": [
-    "^Total\\s+Other\\s+Comprehensive\\s+Income$"
+    "^Total\\s+Other\\s+Comprehensive\\s+Income$",
+    "^(?:total )?other comprehensive (?:income|loss|expense)(?: (?:income|loss|expense))*(?: (?:for|of) the (?:year|period))?(?: net of (?:income )?tax(?:es)?| after (?:income )?tax(?:es)?)?(?: (?:for|of) the (?:year|period))?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Total Other Comprehensive Income in Income Statement / is_oci."
@@ -14808,7 +14830,10 @@
     "Depreciation and Impairment",
     "Depreciation and amortisation",
     "Depreciation and amortization",
-    "Depreciation, depletion and amortisation"
+    "Depreciation, depletion and amortisation",
+    "Depreciation, depletion and amortization",
+    "Depreciation and amortisation expense",
+    "Depreciation and amortization expense"
    ],
    "keyword_hints": [
     "Depreciation"
@@ -14838,7 +14863,10 @@
      "Depreciation and Impairment",
      "Depreciation and amortisation",
      "Depreciation and amortization",
-     "Depreciation, depletion and amortisation"
+     "Depreciation, depletion and amortisation",
+     "Depreciation, depletion and amortization",
+     "Depreciation and amortisation expense",
+     "Depreciation and amortization expense"
     ],
     "zh": [
      "使用权资产的折旧",
@@ -14847,7 +14875,12 @@
      "折旧及摊销费用",
      "摊销",
      "无形资产摊销",
-     "物业及设备折旧"
+     "物业及设备折旧",
+     "折旧和摊销",
+     "折舊和攤銷",
+     "折旧与摊销",
+     "折舊與攤銷",
+     "折舊及攤銷"
     ]
    }
   },
@@ -14864,7 +14897,8 @@
     "Impairment of property,plant and equipment",
     "Expected credit loss",
     "Write down to net realisable value of completed properties held for sale and properties under development",
-    "Amortisation of intangible assets"
+    "Amortisation of intangible assets",
+    "Amortisation"
    ],
    "keyword_hints": [
     "Amortization & Asset Impairment"
@@ -14896,7 +14930,8 @@
      "Impairment of property,plant and equipment",
      "Expected credit loss",
      "Write down to net realisable value of completed properties held for sale and properties under development",
-     "Amortisation of intangible assets"
+     "Amortisation of intangible assets",
+     "Amortisation"
     ]
    }
   },
@@ -15054,7 +15089,8 @@
    "definition": "The finance costs added back to profit among the adjustments of the indirect-method operating section: 'Finance costs', 'Interest expense', 'Interest expense on lease liabilities' (財務費用, 融資成本, 財務成本, 利息開支). On a CAS filing it is the 财务费用 row of the reconciliation of net profit to operating cash flow that a CAS cash flow statement prints as its supplement (现金流量表补充资料, 将净利润调节为经营活动现金流量) (收益以“－”号填列). Where the statement prints finance costs in more than one adjustment row this line is their total. It is the charge recognised in profit, not cash paid: interest paid in cash is 'Interest Paid(Oper)' when printed in the operating section and 'Interest Paid(Fin)' when printed in financing. Not this line: interest income deducted among the adjustments, which falls to 'Other Non-Cash Adjs(Oper)'; exchange differences printed on a row of their own. It is one of the lines this template's rollup adds into Cash Flows Oper Activ(Indirect).",
    "aliases": [
     "Interest Expense",
-    "Finance costs"
+    "Finance costs",
+    "Interest expenses"
    ],
    "keyword_hints": [
     "Interest Expense"
@@ -15079,7 +15115,8 @@
    "aliases_i18n": {
     "en": [
      "Interest Expense",
-     "Finance costs"
+     "Finance costs",
+     "Interest expenses"
     ],
     "zh": [
      "利息开支",
@@ -15979,7 +16016,11 @@
     "Cash Flows Oper Activ(Indirect)"
    ],
    "regex_hints": [
-    "^Cash\\s+Flows\\s+Oper\\s+Activ\\(Indirect\\)$"
+    "^Cash\\s+Flows\\s+Oper\\s+Activ\\(Indirect\\)$",
+    "^net cash(?: flows?)?(?: (?:from|provided|by|used|in|generated|inflow|outflow|retained|applied|utilised|utilized|arising|out of|of|for))+ (?:the )?operating activities(?: continuing and discontinued operations)?$",
+    "^cash(?: flows?)? (?:provided|used|retained|applied|utilised|utilized|inflow|outflow)(?: (?:from|provided|by|used|in|generated|inflow|outflow|retained|applied|utilised|utilized|arising|out of|of|for))* (?:the )?operating activities$",
+    "^cash flows? from (?:the )?operating activities continuing and discontinued operations$",
+    "^(?:net )?operating cash flows?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Cash Flows Oper Activ(Indirect) in Cash Flow / cf_oper_indirect."
@@ -16197,8 +16238,7 @@
    "label": "Borrowing Costs Paid",
    "definition": "Interest and other borrowing costs paid in cash, where a direct-method operating section prints them as a row of its own ('Interest paid', 'Borrowing costs paid', 'Interest expenses' printed among the direct-method receipts and payments). Interest paid printed in an indirect-method operating section is 'Interest Paid(Oper)', and interest paid printed under financing activities is 'Interest Paid(Fin)'. A CAS statement pays interest within its financing section, in the combined row 分配股利、利润或偿付利息支付的现金, which is 'Dividends Paid(Fin)'; nothing of it is this line. It is cash paid, not the finance costs charged to profit ('Interest Expense'). Where the operating section prints no such row, answer with an empty sources list. It is one of the lines this template's rollup adds into Cash Flows Oper Activ(Direct).",
    "aliases": [
-    "Borrowing Costs Paid",
-    "Interest expenses"
+    "Borrowing Costs Paid"
    ],
    "keyword_hints": [
     "Borrowing Costs Paid"
@@ -16222,8 +16262,7 @@
    "section_disambiguation": "Bind only to Cash Flow / cf_oper_direct.",
    "aliases_i18n": {
     "en": [
-     "Borrowing Costs Paid",
-     "Interest expenses"
+     "Borrowing Costs Paid"
     ]
    }
   },
@@ -17216,7 +17255,11 @@
     "Cash Flows from Invest Activities"
    ],
    "regex_hints": [
-    "^Cash\\s+Flows\\s+from\\s+Invest\\s+Activities$"
+    "^Cash\\s+Flows\\s+from\\s+Invest\\s+Activities$",
+    "^net cash(?: flows?)?(?: (?:from|provided|by|used|in|generated|inflow|outflow|retained|applied|utilised|utilized|arising|out of|of|for))+ (?:the )?(?:investing|investment) activities(?: continuing and discontinued operations)?$",
+    "^cash(?: flows?)? (?:provided|used|retained|applied|utilised|utilized|inflow|outflow)(?: (?:from|provided|by|used|in|generated|inflow|outflow|retained|applied|utilised|utilized|arising|out of|of|for))* (?:the )?(?:investing|investment) activities$",
+    "^cash flows? from (?:the )?(?:investing|investment) activities continuing and discontinued operations$",
+    "^(?:net )?investing cash flows?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Cash Flows from Invest Activities in Cash Flow / cf_investing."
@@ -17869,7 +17912,11 @@
     "Cash Flows from Finance Activities"
    ],
    "regex_hints": [
-    "^Cash\\s+Flows\\s+from\\s+Finance\\s+Activities$"
+    "^Cash\\s+Flows\\s+from\\s+Finance\\s+Activities$",
+    "^net cash(?: flows?)?(?: (?:from|provided|by|used|in|generated|inflow|outflow|retained|applied|utilised|utilized|arising|out of|of|for))+ (?:the )?financing activities(?: continuing and discontinued operations)?$",
+    "^cash(?: flows?)? (?:provided|used|retained|applied|utilised|utilized|inflow|outflow)(?: (?:from|provided|by|used|in|generated|inflow|outflow|retained|applied|utilised|utilized|arising|out of|of|for))* (?:the )?financing activities$",
+    "^cash flows? from (?:the )?financing activities continuing and discontinued operations$",
+    "^(?:net )?financing cash flows?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Cash Flows from Finance Activities in Cash Flow / cf_financing."
@@ -17977,13 +18024,17 @@
     "Cash and cash equivalents at beginning of year",
     "Cash and cash equivalents at beginning of period",
     "Cash and cash equivalents at the beginning of the year",
-    "Cash and cash equivalents at beginning of the reporting period"
+    "Cash and cash equivalents at beginning of the reporting period",
+    "Opening balance of cash and cash equivalents"
    ],
    "keyword_hints": [
     "Beg of Period-Cash & Cash Equiv"
    ],
    "regex_hints": [
-    "^Beg\\s+of\\s+Period[\\-–—]?Cash\\s+\\&\\s+Cash\\s+Equiv$"
+    "^Beg\\s+of\\s+Period[\\-–—]?Cash\\s+\\&\\s+Cash\\s+Equiv$",
+    "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: net of (?:bank )?overdrafts?)?(?: (?:at|as of|as at|on))? (?:the )?(?:beginning|start|commencement) of (?:the )?(?:financial )?(?:year|period)(?: net of (?:bank )?overdrafts?)?(?: excluding restricted cash)?$",
+    "^(?:at |balance at )?(?:the )?(?:beginning|start) of (?:the )?(?:financial )?(?:year|period)$",
+    "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: (?:at|as of|as at|on))? (?:0?1 (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w* 0?1)(?: (?:19|20)\\d\\d)?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Beg of Period-Cash & Cash Equiv in Cash Flow / cf_financing."
@@ -18006,7 +18057,8 @@
      "Cash and cash equivalents at beginning of year",
      "Cash and cash equivalents at beginning of period",
      "Cash and cash equivalents at the beginning of the year",
-     "Cash and cash equivalents at beginning of the reporting period"
+     "Cash and cash equivalents at beginning of the reporting period",
+     "Opening balance of cash and cash equivalents"
     ],
     "zh": [
      "年初",
@@ -18027,13 +18079,18 @@
     "Cash and cash equivalents at end of year",
     "Cash and cash equivalents at end of period",
     "Cash and cash equivalents at the end of the year",
-    "Cash and cash equivalents at end of the reporting period"
+    "Cash and cash equivalents at end of the reporting period",
+    "Closing balance of cash and cash equivalents"
    ],
    "keyword_hints": [
     "End of Period-Cash & Cash Equiv"
    ],
    "regex_hints": [
-    "^End\\s+of\\s+Period[\\-–—]?Cash\\s+\\&\\s+Cash\\s+Equiv$"
+    "^End\\s+of\\s+Period[\\-–—]?Cash\\s+\\&\\s+Cash\\s+Equiv$",
+    "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: net of (?:bank )?overdrafts?)?(?: (?:at|as of|as at|on))? (?:the )?end of (?:the )?(?:financial )?(?:year|period|january|february|march|april|may|june|july|august|september|october|november|december)(?: net of (?:bank )?overdrafts?)?(?: excluding restricted cash)?$",
+    "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: at)? (?:the )?year end$",
+    "^(?:at |balance at )?(?:the )?end of (?:the )?(?:financial )?(?:year|period)$",
+    "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: (?:at|as of|as at|on))? (?:(?:2[89]|3[01]) (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w* (?:2[89]|3[01]))(?: (?:19|20)\\d\\d)?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for End of Period-Cash & Cash Equiv in Cash Flow / cf_financing."
@@ -18065,7 +18122,8 @@
      "Cash and cash equivalents at end of year",
      "Cash and cash equivalents at end of period",
      "Cash and cash equivalents at the end of the year",
-     "Cash and cash equivalents at end of the reporting period"
+     "Cash and cash equivalents at end of the reporting period",
+     "Closing balance of cash and cash equivalents"
     ],
     "zh": [
      "年末",
