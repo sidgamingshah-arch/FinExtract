@@ -534,6 +534,13 @@ class ResidualSweep(BaseModel):
     derivation: str = "forbidden"
     plug_behaviour: str = ""
     literal_others_caption: str = ""
+    # WHERE A SECTION'S ROWS STOP BEING ITS RESIDUAL'S, by printed position: each entry names a
+    # section, the bound line(s) printed above the rows it governs (``after``), and the line those
+    # unclaimed rows are swept to instead (``residual``) — or none, and they go to review
+    # (``reason``). Read by `stages.residual._read_cuts`; an income statement's rows printed below
+    # its bound operating profit are not operating expenses. Kept as plain objects: the stage reads
+    # four keys and an unknown key is ignored, so a set without cuts behaves exactly as before.
+    position_cuts: list[dict] = Field(default_factory=list)
 
 
 class ResidualItemisation(BaseModel):

@@ -2860,7 +2860,11 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
                     and not _translates(_scan_row(pending, fmt)[0], label_words)
                     # …UNLESS THIS ROW'S CAPTION OPENS ON A CONNECTIVE, which no caption does: it is
                     # the pending caption's second line — see `_continues_on_a_connective`.
-                    and not _continues_on_a_connective(pending, label_words, fmt)):
+                    and not _continues_on_a_connective(pending, label_words, fmt)
+                    # …OR ON "at"/"on" AND COMPLETES A LONGER KNOWN CAPTION (integration B2 x C2:
+                    # ICTSI p100, once "Effect of exchange rate changes" became an alias).
+                    and not _joins_on_at_into_a_known_caption(_scan_row(pending, fmt)[0],
+                                                              label_words, steps, known)):
                 out.append(pending)
                 pending = []
             # A BRACKETED NOTE REFERENCE PRINTED AS THE LAST LINE of a caption that is already
@@ -3043,6 +3047,12 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
         # …and the same on a label-only line: a pending caption that is complete does not take the
         # next caption's first line as its continuation.
         if (pending and label_words
+                # INTEGRATION (B2 x C2): a pending line that is a caption alone is still the head of
+                # the longer known caption this line completes on "at"/"on" (ICTSI p100 "EFFECT OF
+                # EXCHANGE RATE CHANGES" / "ON CASH AND CASH EQUIVALENTS", once the shorter wording
+                # became an alias of the exchange-rate line).
+                and not _joins_on_at_into_a_known_caption(_scan_row(pending, fmt)[0], label_words,
+                                                          steps, known)
                 and (_is_known_caption(_scan_row(pending, fmt)[0], steps, known)
                      or (on_face and _is_enumerated_other(_scan_row(pending, fmt)[0]))
                      or _complete_by_its_sign_note(pending, fmt))):

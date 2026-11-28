@@ -723,7 +723,37 @@
    "notes_as_source": false,
    "derivation": "forbidden",
    "plug_behaviour": "forbidden — the residual is never computed as (reported subtotal − mapped children)",
-   "literal_others_caption": "A row captioned 'Others' / '其他' is simply one unmapped face row and sweeps in as a single component. It gets no privileged treatment and no dedicated concept."
+   "literal_others_caption": "A row captioned 'Others' / '其他' is simply one unmapped face row and sweeps in as a single component. It gets no privileged treatment and no dedicated concept.",
+   "position_cuts": [
+    {
+     "section": "is_pl",
+     "after": [
+      "is_pl__net_operating_profit"
+     ],
+     "residual": "is_pl__other_non_operating_inc_exp",
+     "reason": "printed below the operating profit",
+     "note": "An income-statement row printed after the BOUND operating profit (same printed statement) that no line claims is a non-operating item by the filing's own layout: it is swept to Other Non-Operating Inc(Exp), inside Other Income(Expense) and so inside profit before tax, never into Other Operating Expenses inside operating profit. Measured on ADNOC Gas 2025 p96, Unilever Bangladesh 2025 p82, CLP 2025 p182, Ryanair 2026 p273."
+    },
+    {
+     "section": "is_pl",
+     "after": [
+      "is_pl__profit_loss_before_tax"
+     ],
+     "residual": "",
+     "reason": "printed in the tax charge, below the profit before tax",
+     "note": "Below the bound profit before tax and above the profit for the year the statement prints its tax charge. An unclaimed row there is a tax line the set does not know and goes to review; it is never a cost inside operating profit."
+    },
+    {
+     "section": "is_pl",
+     "after": [
+      "is_pl__profit_loss_bef_extraord_items",
+      "is_pl__profit_for_the_year"
+     ],
+     "residual": "",
+     "reason": "printed below the profit for the year",
+     "note": "Below the bound profit for the year the statement prints its attribution, per-share figures and, on a combined statement, the other comprehensive income: none of them is an operating expense."
+    }
+   ]
   },
   "itemisation": {
    "required": true,
@@ -1090,11 +1120,19 @@
    "label": "Accum Deprec & Impairment(-)",
    "definition": "The accumulated depreciation and accumulated impairment losses on the fixed assets this template counts in Gross Fixed Assets, where the balance sheet itself prints them as a deduction row beneath fixed assets carried at cost ('Less: accumulated depreciation', 'Accumulated depreciation and impairment'). Net Fixed Assets is Gross Fixed Assets plus this line, so the template carries it as a negative figure, a deduction. Where the balance sheet prints its fixed assets net — every CAS balance sheet, and nearly every HKFRS one — the fixed asset lines already carry net amounts: answer with an empty sources list, and do not take the accumulated depreciation from the breakdown of a net row, which would deduct it a second time. Not this line: accumulated amortisation of intangible assets ('Accum Intgbl Assets Amort(-)') or of goodwill ('Accum Goodwill Amortized(-)'); the depreciation charge for the year.",
    "aliases": [
-    "Accum Deprec & Impairment(-)"
+    "Accum Deprec & Impairment(-)",
+    "Less accumulated depreciation and impairment",
+    "Less accumulated depreciation",
+    "Less - Accumulated depreciation and impairment losses",
+    "Accumulated depreciation and impairment"
    ],
    "aliases_i18n": {
     "en": [
-     "Accum Deprec & Impairment(-)"
+     "Accum Deprec & Impairment(-)",
+     "Less accumulated depreciation and impairment",
+     "Less accumulated depreciation",
+     "Less - Accumulated depreciation and impairment losses",
+     "Accumulated depreciation and impairment"
     ]
    },
    "keyword_hints": [
@@ -1105,7 +1143,11 @@
    "face_only": false,
    "match_priority": 80,
    "namespace": "template",
-   "route": "face"
+   "route": "face",
+   "regex_hints": [
+    "^Accum\\s+Deprec\\s+\\&\\s+Impairment\\([\\-–—]?\\)$",
+    "^(?:less )?accumulated (?:depreciation|amortisation|amortization)(?: (?:and|&) (?:impairment|amortisation|amortization|depletion)(?: losses?)?)?$"
+   ]
   },
   {
    "key": "bs_nca__net_fixed_assets",
@@ -12467,13 +12509,23 @@
    "aliases": [
     "Current Income Taxes",
     "Taxation",
-    "Income taxation"
+    "Income taxation",
+    "Current tax",
+    "Current income tax",
+    "Current tax expense",
+    "Current income tax expense",
+    "Current taxation"
    ],
    "aliases_i18n": {
     "en": [
      "Current Income Taxes",
      "Taxation",
-     "Income taxation"
+     "Income taxation",
+     "Current tax",
+     "Current income tax",
+     "Current tax expense",
+     "Current income tax expense",
+     "Current taxation"
     ],
     "zh": [
      "年内税项开支",
@@ -12494,18 +12546,28 @@
    "face_only": false,
    "match_priority": 10,
    "namespace": "template",
-   "route": "face"
+   "route": "face",
+   "regex_hints": [
+    "^Current\\s+Income\\s+Taxes$",
+    "^(?:less )?current (?:(?:period|year)'?s? )?(?:income |corporate )?(?:tax|taxes|taxation)(?: (?:expense|expenses|charge|charges|credit|income))*(?: for the (?:year|period))?$"
+   ]
   },
   {
    "key": "is_pl__deferred_income_taxes_nc",
    "label": "Deferred Income Taxes(NC)",
    "definition": "The deferred income tax charge or credit for the year — the movement in deferred tax assets and liabilities recognised in profit or loss, a non-cash item — where the statement of profit or loss prints it as a row of its own beside current tax ('Deferred tax', 'Deferred income tax', 递延所得税). It is one of the lines this template's rollup adds into Total Income Tax. It is not deferred tax recognised in other comprehensive income ('Income tax effect' in that section), not the deferred tax balances on the balance sheet, and not the change in deferred taxes in the cash flow statement. Where the statement prints a single undivided income tax row, answer with an empty sources list.",
    "aliases": [
-    "Deferred Income Taxes(NC)"
+    "Deferred Income Taxes(NC)",
+    "Deferred tax credit",
+    "Deferred tax expense",
+    "Deferred income tax"
    ],
    "aliases_i18n": {
     "en": [
-     "Deferred Income Taxes(NC)"
+     "Deferred Income Taxes(NC)",
+     "Deferred tax credit",
+     "Deferred tax expense",
+     "Deferred income tax"
     ]
    },
    "keyword_hints": [
@@ -12516,7 +12578,11 @@
    "face_only": false,
    "match_priority": 10,
    "namespace": "template",
-   "route": "face"
+   "route": "face",
+   "regex_hints": [
+    "^Deferred\\s+Income\\s+Taxes\\(NC\\)$",
+    "^(?:less )?deferred (?:income )?(?:tax|taxes|taxation)(?: (?:expense|expenses|charge|charges|credit|credits|income|benefit))+(?: for the (?:year|period))?$"
+   ]
   },
   {
    "key": "is_pl__prior_year_tax_adj",
@@ -16326,7 +16392,17 @@
     "Effect of foreign exchange rates changes, net",
     "Effect of exchange rate changes on cash and cash equivalents",
     "Effect of foreign exchange rate change on cash and cash equivalents",
-    "Effects of exchange rate changes on cash and cash equivalents"
+    "Effects of exchange rate changes on cash and cash equivalents",
+    "Effect of exchange rate changes",
+    "Effects of exchange rate changes",
+    "Effect of movements in exchange rates on cash held",
+    "Effect of exchange rate fluctuations on cash and cash equivalents",
+    "Effect of foreign currency translation on cash and cash equivalents",
+    "Exchange gains/(losses) on cash and cash equivalents",
+    "Exchange rate effects",
+    "Currency retranslations",
+    "Net effect of currency translation and allowances in cash",
+    "Foreign currency translation effects"
    ],
    "aliases_i18n": {
     "en": [
@@ -16341,7 +16417,17 @@
      "Effect of foreign exchange rates changes, net",
      "Effect of exchange rate changes on cash and cash equivalents",
      "Effect of foreign exchange rate change on cash and cash equivalents",
-     "Effects of exchange rate changes on cash and cash equivalents"
+     "Effects of exchange rate changes on cash and cash equivalents",
+     "Effect of exchange rate changes",
+     "Effects of exchange rate changes",
+     "Effect of movements in exchange rates on cash held",
+     "Effect of exchange rate fluctuations on cash and cash equivalents",
+     "Effect of foreign currency translation on cash and cash equivalents",
+     "Exchange gains/(losses) on cash and cash equivalents",
+     "Exchange rate effects",
+     "Currency retranslations",
+     "Net effect of currency translation and allowances in cash",
+     "Foreign currency translation effects"
     ],
     "zh": [
      "汇兑调整",
@@ -16358,7 +16444,12 @@
    "inherits": "cf_financing",
    "face_only": false,
    "namespace": "template",
-   "route": "face"
+   "route": "face",
+   "regex_hints": [
+    "^Net\\s+Foreign\\s+Exchange\\s+Difference$",
+    "^(?:[ivx]+ )?(?:net )?effects? (?:of|from)(?: the)?(?: (?:changes?|movements?|fluctuations?|variations?) (?:in|of))?(?: foreign)?(?: (?:currency|exchange))+(?: rates?)?(?: (?:changes?|movements?|fluctuations?|differences?|translation|variations?))?(?: (?:on|of)(?: the)?(?: balances? of)? cash(?: and(?: cash)? equivalents)?(?: held)?)?$",
+    "^(?:net )?(?:foreign )?(?:currency|exchange)(?: rate)? (?:effects?|retranslations?)(?: (?:on|of) cash(?: and cash equivalents)?)?$|^(?:net )?(?:foreign )?exchange (?:gains?|losses?)(?: ?/ ?\\(?(?:gains?|losses?)\\)?)? on cash(?: and cash equivalents)?$"
+   ]
   },
   {
    "key": "cf_financing__beg_of_period_cash_and_cash_equiv",

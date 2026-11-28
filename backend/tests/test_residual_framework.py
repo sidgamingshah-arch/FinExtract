@@ -387,16 +387,19 @@ def test_a_per_share_row_is_ineligible_until_the_eligibility_list_stops_saying_s
     """Earnings per share is a ratio in cents. Added into a section subtotal it is nonsense, and
     it is far too small for any rollup to notice."""
     def statement() -> DocumentModel:
+        # The row is printed ABOVE the subtotal it would be swept into, as on a real face: a row
+        # printed after its section's own closing total is not in that section at all
+        # (`stages.residual._closed_above`), whatever the eligibility list says.
         return _doc("profit_and_loss", [
-            _li(0, "Total operating cost", "pl_expenses__total_operating_cost", -100,
+            _li(0, "Basic earnings per share (HK cents)", None, 12),
+            _li(1, "Total operating cost", "pl_expenses__total_operating_cost", -100,
                 LineRole.SUBTOTAL),
-            _li(1, "Basic earnings per share (HK cents)", None, 12),
         ])
 
     doc = statement()
     _run(doc, _ontology(raw_ontology))
-    assert doc.line_items[1].canonical_key is None
-    assert "residual_ineligible:per-share figure" in doc.line_items[1].confidence.flags
+    assert doc.line_items[0].canonical_key is None
+    assert "residual_ineligible:per-share figure" in doc.line_items[0].confidence.flags
 
     raw = copy.deepcopy(raw_ontology)
     elig = raw["residual_framework"]["sweep"]["eligibility"]
@@ -407,7 +410,7 @@ def test_a_per_share_row_is_ineligible_until_the_eligibility_list_stops_saying_s
     del elig[4]
     doc = statement()
     _run(doc, _ontology(raw))
-    assert doc.line_items[1].canonical_key == "pl_expenses__others"
+    assert doc.line_items[0].canonical_key == "pl_expenses__others"
 
 
 def test_a_truncated_caption_is_ineligible_while_the_eligibility_list_says_so(raw_ontology):
@@ -424,16 +427,16 @@ def test_a_truncated_caption_is_ineligible_while_the_eligibility_list_says_so(ra
     """
     def statement() -> DocumentModel:
         return _doc("profit_and_loss", [
-            _li(0, "Total operating cost", "pl_expenses__total_operating_cost", -100,
+            _li(0, "负债和所有者权益（或", None, -40),
+            _li(1, "Total operating cost", "pl_expenses__total_operating_cost", -100,
                 LineRole.SUBTOTAL),
-            _li(1, "负债和所有者权益（或", None, -40),
         ])
 
     # The shipped HKFRS list does not name it, so there the row is still swept — which is what
     # makes this a term of the framework and not a rule of the code.
     doc = statement()
     _run(doc, _ontology(raw_ontology))
-    assert doc.line_items[1].canonical_key == "pl_expenses__others"
+    assert doc.line_items[0].canonical_key == "pl_expenses__others"
 
     raw = copy.deepcopy(raw_ontology)
     elig = raw["residual_framework"]["sweep"]["eligibility"]
@@ -441,8 +444,8 @@ def test_a_truncated_caption_is_ineligible_while_the_eligibility_list_says_so(ra
                               "note-reference-only row or truncated caption.")
     doc = statement()
     _run(doc, _ontology(raw))
-    assert doc.line_items[1].canonical_key is None
-    assert "residual_ineligible:truncated caption" in doc.line_items[1].confidence.flags
+    assert doc.line_items[0].canonical_key is None
+    assert "residual_ineligible:truncated caption" in doc.line_items[0].confidence.flags
 
 
 def test_the_output_template_names_the_truncated_caption_term(raw_ontology):
@@ -532,7 +535,16 @@ def test_a_row_printed_inside_another_section_is_ineligible_while_the_list_says_
     del elig[4]
     doc = statement()
     _run(doc, _ontology(raw))
-    assert doc.line_items[2].canonical_key == "pl_expenses__others"
+    # The eligibility entry is what said "printed in another section": with it gone, that reason is
+    # gone. The row is still not swept into the operating expenses, because the expense section's
+    # own closing total is printed ABOVE it (`stages.residual._closed_above`): a row printed after
+    # a section's closing total is not in that section, whatever the list says. It stays for review.
+    row = doc.line_items[2]
+    assert not any(f.startswith("residual_ineligible:printed in another section")
+                   for f in row.confidence.flags)
+    assert row.canonical_key is None
+    assert ("residual_ineligible:attribution section(pl_s6_profit_attributable_to)"
+            in row.confidence.flags)
 
 
 def test_cross_section_true_on_one_residual_is_what_enables_the_rescue(raw_ontology):
@@ -930,14 +942,16 @@ def test_the_bare_sub_captions_of_a_per_share_block_are_per_share_figures(raw_on
 
     # …and the same captions with no per-share heading above them are NOT vetoed by this rule: the
     # block ends at the first row that is neither the heading nor one of its sub-captions.
+    # (Printed ABOVE the expense total, as a row of that section is: one printed after a section's
+    # closing total is not in it, `stages.residual._closed_above`.)
     plain = _doc("profit_and_loss", [
-        _li(0, "Total operating cost", "pl_expenses__total_operating_cost", -100,
+        _li(0, "Basic", None, -12),
+        _li(1, "Total operating cost", "pl_expenses__total_operating_cost", -100,
             LineRole.SUBTOTAL),
-        _li(1, "Basic", None, -12),
     ])
     _run(plain, _ontology(raw_ontology))
-    assert "residual_ineligible:per-share figure" not in plain.line_items[1].confidence.flags
-    assert plain.line_items[1].canonical_key == "pl_expenses__others"   # it really would be swept
+    assert "residual_ineligible:per-share figure" not in plain.line_items[0].confidence.flags
+    assert plain.line_items[0].canonical_key == "pl_expenses__others"   # it really would be swept
 
 
 def test_a_bilingual_per_share_sub_caption_is_recognised_in_either_language(raw_ontology):
@@ -964,13 +978,13 @@ def test_a_bilingual_per_share_sub_caption_is_recognised_in_either_language(raw_
     # A caption that merely CONTAINS one of those words is an ordinary row and is swept as one: the
     # pattern anchors on the whole caption, or "Basic salary" would go to review on every filing.
     ordinary = _doc("profit_and_loss", [
-        _li(0, "Total operating cost", "pl_expenses__total_operating_cost", -100,
+        _li(0, "LOSS PER SHARE 每股虧損", None, None, LineRole.HEADER),
+        _li(1, "Basic salary of directors", None, -12),
+        _li(2, "Total operating cost", "pl_expenses__total_operating_cost", -100,
             LineRole.SUBTOTAL),
-        _li(1, "LOSS PER SHARE 每股虧損", None, None, LineRole.HEADER),
-        _li(2, "Basic salary of directors", None, -12),
     ])
     _run(ordinary, _ontology(raw_ontology))
-    assert ordinary.line_items[2].canonical_key == "pl_expenses__others"
+    assert ordinary.line_items[1].canonical_key == "pl_expenses__others"
 
 
 def test_a_banner_the_statement_has_already_closed_does_not_place_a_row(raw_ontology):

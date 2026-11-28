@@ -989,6 +989,7 @@ class NormalizeStage:
         if _negate_on_load_declared(ontology):
             self._negate_unsigned_expenses(doc, ctx, expected_sign)
         self._orient_tax_by_bottom_line(doc, ctx)
+        _negate_swept_costs_below_the_cut(doc, ctx)
         self._check_expectations(doc, ctx, ontology, expected_sign, temporality, unit_of_account)
         # A PER-SHARE AMOUNT OR A SHARE COUNT IS NOT IN THE STATEMENT'S MONEY SCALE, whatever the
         # page's header gave the row (`services.units.stamp_measures`). Here for the rows the
@@ -1252,3 +1253,95 @@ class NormalizeStage:
                     f" ({';'.join(reasons)}) row={li.source_label!r}")
         if wrong_sign or confused:
             ctx.log(f"normalize:sign_unexpected={wrong_sign} balance_flow_confusion={confused}")
+
+
+#: lane C2 — the flag `stages.residual` puts on a row it swept by printed position into the
+#: below-the-cut residual (`residual_framework.sweep.position_cuts`), e.g. Other Non-Operating
+#: Inc(Exp) for a row printed after the bound operating profit.
+_SWEPT_BELOW_CUT = "residual_printed_below:"
+#: A caption that names a COST and nothing that could be income: "Financial expense", "Other
+#: non-operating expense", "Finance costs", "Impairment loss on ...". "(loss)/gain", "income and
+#: expense", "net" figures are either-way rows and keep their printed sign.
+_COST_WORDS = re.compile(r"\b(?:expenses?|costs?|charges?|losses?)\b", re.IGNORECASE)
+_EITHER_WORDS = re.compile(r"\b(?:income|gains?|profits?|revenues?|net|credits?|reversals?)\b|/|\(\s*loss",
+                           re.IGNORECASE)
+
+
+def _cost_magnitude_keys(ctx) -> frozenset:
+    """The template's cost lines that are spent as MAGNITUDES (``cost_magnitude_children``)."""
+    template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+    if hasattr(template, "model_dump"):
+        template = template.model_dump(mode="json")
+    out: set = set()
+
+    def walk(o):
+        if isinstance(o, dict):
+            out.update((o.get("rollup") or {}).get("cost_magnitude_children") or ())
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(template or {})
+    return frozenset(out)
+
+
+def _negate_swept_costs_below_the_cut(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """lane C2 — A COST PRINTED UNSIGNED IS A COST WHEREVER THE SWEEP PUTS IT.
+
+    The template spends the operating costs as magnitudes (``cost_magnitude_children``), so a face
+    that prints its costs unsigned is right above the operating profit. Below it the residual's
+    position cut (`residual_framework.sweep.position_cuts`) puts an unclaimed row into an
+    either-signed line (Other Non-Operating Inc(Exp)), which adds at the printed sign — and an
+    unsigned cost there adds. MEASURED on Samsung Electronics 2025 (sheet 8, every figure printed
+    unsigned): 'Other non-operating expense' 1,575,901 and 'Financial expense' 11,733,764 added into
+    profit before tax, 76,100,801 against the 49,481,471 printed.
+
+    The face's own convention decides, per statement printing and column: where the cost lines a
+    matcher bound there (cost of sales, selling, administrative ...) are ALL printed positive, a
+    swept row below the cut whose caption names only a cost is negated. A row
+    that could be income keeps its sign."""
+    from app.services.buckets import statement_resolver
+
+    costs = _cost_magnitude_keys(ctx)
+    swept = [li for li in doc.line_items
+             if any(str(f).startswith(_SWEPT_BELOW_CUT) for f in li.confidence.flags)]
+    if not costs or not swept:
+        return 0
+    statement_of = statement_resolver(doc)
+    signs: dict[tuple, list] = {}
+    for li in doc.line_items:
+        if li.canonical_key not in costs or (li.confidence.method or "") in ("residual", ""):
+            continue
+        for ev in li.values.values():
+            if ev.value is not None and ev.value != 0:
+                signs.setdefault((statement_of(li), _page_of(ev), _col_of(ev)), []).append(ev.value)
+    n = 0
+    for li in swept:
+        label = li.source_label or ""
+        if not _COST_WORDS.search(label) or _EITHER_WORDS.search(label):
+            continue
+        stmt = statement_of(li)
+        for ev in li.values.values():
+            if ev.value is None or ev.value <= 0 or ev.sign_normalised:
+                continue
+            seen = signs.get((stmt, _page_of(ev), _col_of(ev))) or []
+            if not seen or not all(v > 0 for v in seen):
+                continue
+            ev.value = -ev.value
+            ev.sign_normalised = True
+            ev.confidence.flags.append(f"{_NORMALISED_FLAG}:cost_swept_below_the_cut")
+            n += 1
+            if _NORMALISED_FLAG not in li.confidence.flags:
+                li.confidence.flags.append(_NORMALISED_FLAG)
+    if n:
+        ctx.log(f"normalize:unsigned_cost_below_the_cut negated={n} value(s)")
+    return n
+
+
+def _page_of(ev):
+    return getattr(getattr(ev, "provenance", None), "page_index", None)
+
+
+def _col_of(ev):
+    return (str(getattr(ev, "basis", "") or ""), str(getattr(ev, "period_label", "") or ""))

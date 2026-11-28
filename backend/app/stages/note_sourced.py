@@ -127,6 +127,9 @@ class NoteSourcedStage(Stage):
         children_of: dict[str, list] = {}
         filled = touched = 0
         prose_filled = 0
+        # lane C2 — what each WHOLE-NOTE part (a part that takes every row of its note) wrote, per
+        # slot: (amount, the rows it counted, its row). Checked by `_guard_whole_note_sums`.
+        whole_note: dict[str, dict] = {}
         for item in items:
             # A `prose` LINE SKIPS THE ROW SEARCH. Its figure is a sentence and nothing else, so
             # running the row selection first would let a coincidental caption match publish a
@@ -352,6 +355,14 @@ class NoteSourcedStage(Stage):
                 # another scale was converted to it above, so the stamp is true of the figure.
                 _write(row, basis, period, amount, by="note_source",
                        unit_ctx=face_unit(basis))
+                if _takes_every_row(item):
+                    whole_note.setdefault(item.key, {})[(basis, period)] = (
+                        amount, frozenset(
+                            (str(i.get("label")), str(i.get("value")),
+                             (i.get("provenance") or {}).get("page_index"))
+                            for i in inputs if i.get("counted")), row,
+                        len({id(h.table) for h in counted if getattr(h, "table", None) is not None}),
+                        any(_not_a_component(h) for h in counted))
                 row.derivation = note_sourced.derivation.record(
                     row.derivation, basis=basis, period_label=period,
                     derivation=note_sourced.trail(
@@ -419,6 +430,8 @@ class NoteSourcedStage(Stage):
                         ctx.log(f"note_sourced:{parent_key}: child {kid} was filled elsewhere "
                                 f"(model or earlier stage) and joins the cascade")
 
+        if whole_note:
+            _guard_whole_note_sums(doc, ctx, whole_note, {i.key: i for i in all_items})
         _enrol_children_filled_elsewhere()
 
         # THE PARENT IS FILLED IN A SECOND PASS, once all its children are known — because how they
@@ -949,6 +962,113 @@ def _prose_basis(doc, notes_cited=()) -> str:
         return "consolidated"
     return max(seen.items(), key=lambda kv: kv[1])[0]
 
+_ANY_ROW_PROBES = ("a", "Z", "收入", "1")
+
+
+def _only_swept(carriers, basis: str, period: str) -> bool:
+    """Whether every row carrying a figure in this column is one the residual sweep put there."""
+    figured = [li for li in carriers
+               if (ev := _slot(li, basis, period)) is not None and ev.value is not None]
+    return bool(figured) and all((li.confidence.method or "") == "residual" for li in figured)
+
+
+def _takes_every_row(item) -> bool:
+    """A part whose `row_caption_any` admits any caption at all (`\\S`): it adds up its note."""
+    src = getattr(item, "note_source", None)
+    pats = list(getattr(src, "row_caption_any", None) or ()) if src is not None else []
+    for pat in pats:
+        try:
+            if all(re.search(pat, probe) for probe in _ANY_ROW_PROBES):
+                return True
+        except re.error:
+            continue
+    return False
+
+
+#: The face total each balance-sheet section's note-sourced lines must fit inside.
+_SECTION_TOTALS = {"bs_ca": "bs_ca__total_current_assets", "bs_nca": "bs_nca__total_non_current_assets",
+                   "bs_cl": "bs_cl__total_current_liabilities",
+                   "bs_ncl": "bs_ncl__total_non_current_liabilities"}
+
+
+def _guard_whole_note_sums(doc: DocumentModel, ctx: PipelineContext, whole_note: dict,
+                           defs: dict) -> None:
+    """lane C2 — A SUM OF A WHOLE NOTE IS ONLY A FIGURE WHEN THE FACE CAN HOLD IT.
+
+    A part that takes every row of the note it finds by meaning adds roll-forwards, analyses and,
+    where the note found is the wrong one, unrelated tables. Two arithmetic facts say the sum is not
+    the line's, and either one clears the slot (the parent then falls to its next rung or to the
+    face, and the row is flagged for review):
+
+      * ONE SUM ON BOTH SIDES. The current part and the non-current part read the SAME rows to the
+        same amount: the note was not split by side, so neither side's figure is known. LATAM 2025
+        notes 11-12 gave 521,357 to both securities lines; Repsol-like layouts the same.
+      * A SUM LARGER THAN ITS SECTION. A current-asset part whose figure exceeds the face's printed
+        total current assets in the same column (LVMH 2025: 2,977,300 against 60,000-odd EUR m).
+    """
+    from app.core.models.enums import PrintedIn
+
+    keys = sorted(whole_note)
+    cleared: set[tuple[str, tuple]] = set()
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]:
+            pa = str(getattr(defs.get(a), "parent", "") or "")
+            pb = str(getattr(defs.get(b), "parent", "") or "")
+            if not pa or pa == pb:
+                continue
+            for slot, (amt_a, rows_a, _row, _t, _j) in whole_note[a].items():
+                got = whole_note[b].get(slot)
+                if got is None or len(rows_a) < 2:
+                    continue
+                if amt_a == got[0] and rows_a == got[1]:
+                    cleared.add((a, slot)); cleared.add((b, slot))
+                    ctx.log(f"note_sourced:whole_note_sum_on_both_sides({a},{b})[{slot[0]}:"
+                            f"{slot[1]}]: {amt_a} from the same {len(rows_a)} rows — neither written")
+    totals: dict[tuple, Decimal] = {}
+    for li in doc.line_items:
+        if li.canonical_key not in _SECTION_TOTALS.values() or li.printed_in is not PrintedIn.FACE:
+            continue
+        for ev in (li.values or {}).values():
+            if ev.value is not None:
+                totals.setdefault((li.canonical_key, _basis(ev), str(ev.period_label or "")),
+                                  abs(Decimal(str(ev.value))))
+    for key, slots in whole_note.items():
+        parent = defs.get(str(getattr(defs.get(key), "parent", "") or ""))
+        section = str(getattr(parent, "inherits", "") or "") if parent is not None else ""
+        total_key = _SECTION_TOTALS.get(section)
+        if not total_key:
+            continue
+        for slot, (amount, _rows, _row, _t, _j) in slots.items():
+            cap = totals.get((total_key, slot[0], slot[1]))
+            if cap is not None and abs(Decimal(str(amount))) > cap:
+                cleared.add((key, slot))
+                ctx.log(f"note_sourced:whole_note_sum_exceeds_section({key})[{slot[0]}:{slot[1]}]:"
+                        f" {amount} > printed {total_key} {cap} — not written")
+    # * ONE BREAKDOWN IS ONE TABLE. The rows of a note's other tables are other analyses of the
+    #   same money (by category, by investee, a roll-forward, a list of shares held): added to the
+    #   first they count it again. Samsung 2025 note 6 (p42-44): the category table, two
+    #   roll-forwards, the OCI-reserve movement and the listed-shares table summed to 54,697,157 for
+    #   a current FVOCI asset Samsung does not hold; OMV Petrom 2025 note 10 (p250-254): 27 rows of
+    #   the credit-risk, the financial-asset and the allowance tables gave 11,723.49 against the
+    #   2,361.85 the face prints.
+    for key, slots in whole_note.items():
+        for slot, (amount, rows, _row, tables, junk) in slots.items():
+            # Three tables or more, or two with a row that is no component at all (a balance
+            # brought or carried forward, a column heading's year): China SCE 1966 note 41
+            # prints its two guarantees in two tables of one note (p247, p249) and they add.
+            if tables >= 3 or (tables == 2 and junk):
+                cleared.add((key, slot))
+                ctx.log(f"note_sourced:whole_note_sum_across_tables({key})[{slot[0]}:{slot[1]}]:"
+                        f" {amount} from {len(rows)} rows of {tables} tables — not written")
+    for key, slot in sorted(cleared, key=str):
+        row = whole_note[key][slot][2]
+        ev = _slot(row, slot[0], slot[1])
+        if ev is None or ev.value is None:
+            continue
+        ev.value = None
+        row.confidence.flags.append(f"whole_note_sum_refused:{slot[0]}/{slot[1]}")
+
+
 def _in_dependency_order(children_of: dict[str, list], defs: dict) -> list[tuple[str, list]]:
     """The parents, each after any parent its own cascade depends on.
 
@@ -1151,7 +1271,9 @@ def _fill_parents(children_of: dict[str, list], by_key: dict, doc: DocumentModel
                     by_slot.setdefault((_basis(ev), str(getattr(ev, "period_label", "") or "")),
                                        []).append((item, ev))
 
+            orig_parent, beside_rows = parent, []
             for (basis, period), offers in sorted(by_slot.items()):
+                parent = orig_parent
                 # ONE PRINTED ROW IS ONE QUANTITY, on this path as on the cascade path. The
                 # same-row guard was added to `services.line_items._apply_terms`, which only a
                 # cascade or `terms` parent reaches; a plain `rollup: sum` parent still added every
@@ -1173,6 +1295,18 @@ def _fill_parents(children_of: dict[str, list], by_key: dict, doc: DocumentModel
                         kept.append((item, ev))
                     offers = kept
                 existing = _slot(parent, basis, period)
+                if (existing is not None and existing.value is not None
+                        and _only_swept([li for li in doc.line_items
+                                         if li.canonical_key == parent_key], basis, period)):
+                    # lane C2 — see `_only_swept`: the parts' sum is written beside the swept
+                    # rows, on a row of its own, and the line is both.
+                    if not beside_rows:
+                        beside_row = LineItem(source_label=parent_key, canonical_key=parent_key)
+                        beside_row.confidence.flags.append(ARRIVED_BESIDE_PRINTED)
+                        beside_row.is_computed = True
+                        doc.line_items.append(beside_row)
+                        beside_rows.append(beside_row)
+                    parent, existing = beside_rows[0], None
                 if existing is None or existing.value is None:
                     # THE MODEL'S FIGURE FOR THE LINE, on whichever of its rows it is — the
                     # whole-PDF route writes one row per basis (`whole_pdf_rules`). None elsewhere.
@@ -1386,6 +1520,8 @@ def _column_figures(doc: DocumentModel) -> tuple[dict, dict]:
     """
     slots: dict[tuple[str, str], dict] = {}
     sources: dict[tuple[str, str], dict] = {}
+    first: dict[tuple, LineItem] = {}
+    printed: dict[tuple, list] = {}
     for row in doc.line_items:
         key = row.canonical_key
         if not key:
@@ -1403,7 +1539,138 @@ def _column_figures(doc: DocumentModel) -> tuple[dict, dict]:
                 identity = _row_identity(ev)
                 if identity is not None:
                     sources.setdefault(slot, {})[key] = identity
+                first[(slot, key)] = row
+            printed.setdefault((slot, key), []).append((row, ev))
+    # lane C2 — SEVERAL ROWS OF ONE CONCEPT PRINTED TOGETHER ARE ITS PARTS, NOT RIVALS. Where the
+    # first writer is a FACE row and the same printed statement (its page, the same title band)
+    # prints other face rows of the same concept with other captions, the concept's figure in that
+    # column is what those rows ADD UP TO, read the way the face lays them out: Delta Electronics
+    # (Thailand) 2025 p281 prints 'Sales' 194,798,505,898 and 'Service income' 3,354,910,685 and no
+    # revenue total, both bound to the face revenue part, and the cascade took 'Sales' alone.
+    # A ROW EQUAL TO THE SUM OF THE ROWS PRINTED DIRECTLY ABOVE IT IS THEIR SUBTOTAL and replaces
+    # them (`_fold_printed_subtotals`): AstraZeneca 2025 p126 prints Product Sales 55,573 + Alliance
+    # Revenue 3,067 = Product Revenue 58,640, + Collaboration Revenue 99 = Total Revenue 58,739; a
+    # plain sum gave 176,118, the fold gives 58,739. A 其中 / 'of which' row (`parent_id`) is inside
+    # its parent, and a row whose figures are the column headings' years is a heading.
+    weight = _face_weight(doc) if printed else {}
+    for (slot, key), pairs in printed.items():
+        lead = first.get((slot, key))
+        if lead is None or getattr(lead, "printed_in", None) is None or \
+                str(getattr(lead.printed_in, "value", lead.printed_in)) != "face":
+            continue
+        # THE STATEMENT'S OWN PRINTING, when the concept's face rows sit on more than one page: the
+        # page where the statement is printed in full — the most face rows bound to its lines —
+        # not whichever page the document happens to list first. Delta Electronics (Thailand)
+        # 2025: a highlights page (p118) prints 'Total Revenue' 200,819,475.75 in millions and is
+        # listed before the income statement (p281); the cascade read the highlights figure.
+        lead = _main_printing_lead(lead, pairs, weight)
+        page = _row_page(lead)
+        band = [(r, ev) for r, ev in pairs
+                if str(getattr(r.printed_in, "value", r.printed_in)) == "face"
+                and _row_page(r) == page and page is not None
+                and _band_of(r) == _band_of(lead)
+                and (r.confidence.method or "") not in ("residual", "")
+                and not _heading_years(r)]
+        ids = {id(r) for r, _ev in band}
+        band = [(r, ev) for r, ev in band if not (getattr(r, "parent_id", None)
+                                                  and any(getattr(o, "id", None) == r.parent_id
+                                                          for o, _e in band))]
+        seen, distinct = set(), []
+        for r, ev in band:
+            ident = (str(r.source_label or "").strip().lower(), ev.value)
+            if ident not in seen:
+                seen.add(ident); distinct.append((r, ev))
+        heading_lead = _heading_years(first[(slot, key)])
+        moved = lead is not first[(slot, key)]
+        if not distinct or (not (heading_lead or moved) and (len(distinct) < 2 or len(ids) < 2)):
+            continue
+        slots[slot][key] = _fold_printed_subtotals([ev.value for _r, ev in distinct])
+        sources.get(slot, {}).pop(key, None)
     return slots, sources
+
+
+def _face_weight(doc: DocumentModel) -> dict[int, int]:
+    """``{page: face rows a matcher bound on it}`` — how fully each page prints its statement."""
+    out: dict[int, int] = {}
+    for li in doc.line_items:
+        if str(getattr(getattr(li, "printed_in", None), "value", getattr(li, "printed_in", ""))) != "face":
+            continue
+        if not li.canonical_key or (li.confidence.method or "") in ("residual", ""):
+            continue
+        page = _row_page(li)
+        if page is not None:
+            out[page] = out.get(page, 0) + 1
+    return out
+
+
+def _main_printing_lead(lead, pairs, weight: dict[int, int]):
+    """The first face row of the concept on the page that prints its statement most fully; the
+    document's first writer when that page is its own or no other page prints more."""
+    best_page, best_w = _row_page(lead), weight.get(_row_page(lead) or -1, 0)
+    best = lead
+    for r, _ev in pairs:
+        if str(getattr(getattr(r, "printed_in", None), "value", getattr(r, "printed_in", ""))) != "face":
+            continue
+        if (r.confidence.method or "") in ("residual", "") or _heading_years(r):
+            continue
+        p = _row_page(r)
+        if p is None or p == best_page:
+            continue
+        w = weight.get(p, 0)
+        if w > best_w:
+            best, best_page, best_w = r, p, w
+    return best
+
+
+def _not_a_component(hit) -> bool:
+    """A note row that no breakdown counts as a component: a balance brought or carried forward
+    (a roll-forward's opening or closing line) or a figure that is a column heading's year."""
+    from app.services.note_sourced import _BALANCE_CAPTION
+
+    cap = str(getattr(hit, "caption", "") or "")
+    amt = getattr(hit, "amount", None)
+    if _BALANCE_CAPTION.match(cap) or re.match(r"^\W*balance\b", cap, re.IGNORECASE):
+        return True
+    return amt is not None and amt == amt.to_integral_value() and 1990 <= amt <= 2099
+
+
+def _fold_printed_subtotals(values: list) -> Decimal:
+    """What rows printed one under the other ADD UP TO, where some of them are subtotals of the rows
+    directly above them: each row equal to the sum of a run of two or more of the figures still open
+    just above it replaces that run; what is left open is added. [55,573, 3,067, 58,640, 99, 58,739]
+    folds to [58,739]; [194,798,505,898, 3,354,910,685] has no subtotal and adds."""
+    open_: list = []
+    for v in values:
+        folded = False
+        for start in range(len(open_) - 2, -1, -1):
+            if sum(open_[start:], Decimal(0)) == v:
+                del open_[start:]
+                open_.append(v)
+                folded = True
+                break
+        if not folded:
+            open_.append(v)
+    return sum(open_, Decimal(0))
+
+
+def _heading_years(row) -> bool:
+    """Whether every figure the row carries is a year a column heading prints (1990-2099): the
+    heading line read as a row, not a figure of the concept."""
+    vals = [ev.value for ev in (row.values or {}).values() if ev.value is not None]
+    return bool(vals) and all(v == v.to_integral_value() and 1990 <= v <= 2099 for v in vals)
+
+
+def _row_page(row) -> int | None:
+    for ev in (row.values or {}).values():
+        page = getattr(getattr(ev, "provenance", None), "page_index", None)
+        if page is not None:
+            return int(page)
+    return None
+
+
+def _band_of(row) -> str:
+    return next((str(f) for f in row.confidence.flags if str(f).startswith("below_closing_title:")),
+                "")
 
 
 def _column_provenance(doc: DocumentModel) -> dict:
@@ -1557,6 +1824,13 @@ def _fill_by_cascade(parent_def, kids: list, by_key: dict, doc: DocumentModel,
         # applies to it. It is written on a carrier of its own, `_arrival_row`.
         rung_def = next((r for r in parent_def.cascade or () if r.id == got.rung_used), None)
         beside = rung_def is not None and getattr(rung_def, "adds_to_printed", False)
+        # lane C2 — A SWEPT ROW IS NOT THE LINE'S PRINTED FIGURE. Where every carrier of this
+        # column is a row the residual sweep put on the line (a leftover no concept claimed), the
+        # rung's figure is not contested by it: it arrives beside it, and the line is both. Pakistan
+        # (Lucky Cement 2026, p287): a swept 'Non-controlling interest' 45,387,171 displaced the
+        # bound 'Reserves' 425,587,675, total equity 48,317,171 against 473,904,846 printed.
+        if not beside and _only_swept(carriers, basis, period):
+            beside = True
         # A RUNG THAT TAKES A PART OUT OF THE LINE'S OWN PRINTED ROW (`CascadeRung.
         # deducts_from_printed`) is not a contest either, and not the model's to overrule: whatever
         # holds the printed row — the face's figure or the model's reading of it — is what the part

@@ -2294,6 +2294,70 @@ class MapOntologyStage:
         return None
 
     @staticmethod
+    def _sums_rows_above(li, rows) -> bool:
+        """Whether ``li`` equals, in every column it prints, the sum of a run of two or more face
+        rows printed directly above it on its page — the subtotal of the rows above it (LVMH SE
+        2025 p420: 'Reserves' 1,953.6 = legal 15.0 + regulated 331.3 + other 1,607.3), which is an
+        aggregate whatever is printed beside it."""
+        from app.core.models.enums import PrintedIn
+
+        def page(row):
+            for ev in (row.values or {}).values():
+                p = getattr(getattr(ev, "provenance", None), "page_index", None)
+                if p is not None:
+                    return p
+            return None
+
+        def cols(row):
+            return {k: ev.value for k, ev in (row.values or {}).items() if ev.value is not None}
+
+        own_page, own = page(li), cols(li)
+        if own_page is None or not own:
+            return False
+        above = [r for r in rows if r is not li and getattr(r, "printed_in", None) is PrintedIn.FACE
+                 and page(r) == own_page and (r.ordinal or 0) < (li.ordinal or 0)]
+        above.sort(key=lambda r: r.ordinal or 0)
+        run: list = []
+        for r in reversed(above):
+            theirs = cols(r)
+            if not theirs or set(theirs) != set(own):
+                break
+            run.append(theirs)
+            if len(run) >= 2 and all(sum(x[k] for x in run) == v for k, v in own.items()):
+                return True
+        return False
+
+    @staticmethod
+    def _larger_sibling(li, child_rows) -> str:
+        """The caption of a component printed on ``li``'s own page as a face row of its own (not a
+        breakdown of ``li``) whose figure is larger in magnitude than ``li``'s in every column both
+        print, or "" — see the sibling arm of `_enforce_containment`."""
+        from app.core.models.enums import PrintedIn
+
+        def page(row):
+            for ev in (row.values or {}).values():
+                p = getattr(getattr(ev, "provenance", None), "page_index", None)
+                if p is not None:
+                    return p
+            return None
+
+        def cols(row):
+            return {k: abs(ev.value) for k, ev in (row.values or {}).items() if ev.value is not None}
+
+        own_page, own = page(li), cols(li)
+        if own_page is None or not own:
+            return ""
+        for c in child_rows:
+            if (c is li or getattr(c, "printed_in", None) is not PrintedIn.FACE
+                    or page(c) != own_page or getattr(c, "parent_id", None) == li.id):
+                continue
+            theirs = cols(c)
+            shared = [k for k in own if k in theirs]
+            if shared and all(own[k] < theirs[k] for k in shared):
+                return str(c.source_label or "")[:40]
+        return ""
+
+    @staticmethod
     def _enforce_containment(doc: DocumentModel, ontology, ctx: PipelineContext) -> int:
         """A gross parent may not be FILED alongside the children it contains. Returns rows unfiled.
 
@@ -2376,6 +2440,21 @@ class MapOntologyStage:
                 if not any(printed_on.get(c, set()) & _bases_of(li) for c in present):
                     continue          # this row's entity printed no component of it
                 beside = MapOntologyStage._printed_beside(li, child_rows, doc.line_items, tol)
+                # lane C2 — A COMPONENT PRINTED BESIDE IT, AND LARGER, IS NOT INSIDE IT. BHP 2026
+                # (p132) prints 'Reserves' 62 / (2) and 'Retained earnings' 45,721 / 42,670 as two
+                # rows of one equity block: the Reserves row is not the Hong Kong all-reserves line
+                # that includes retained profits, and unfiling it took 62 / (2) out of total
+                # equity. Only a FACE component on the SAME page, not a breakdown of this row, and
+                # larger than it in every column both print; a component read from another printing
+                # (the equity statement's closing balances, as on 佳明 and China SCE) still unfiles.
+                sibling = (not MapOntologyStage._sums_rows_above(li, doc.line_items) and
+                           MapOntologyStage._larger_sibling(li, child_rows))
+                if sibling and not beside:
+                    li.confidence.flags.append(f"containment_refused_sibling:{sibling}")
+                    ctx.log(f"map_line_items:containment_refused({why}):{aggregate} "
+                            f"{(li.source_label or '')[:40]!r} is printed beside the larger "
+                            f"{sibling!r}, which it cannot contain")
+                    continue
                 if beside:
                     li.confidence.flags.append(f"printed_beside_components:{','.join(present)}")
                     ctx.log(f"map_line_items:containment_refused({why}):{aggregate} "
