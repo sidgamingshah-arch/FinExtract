@@ -235,6 +235,17 @@ _TR.update({
         {"zh": "由派生值驱动——无论提取质量多高都不可能失败",
          "ar": "مُغذّى بقيمة مشتقة — لا يمكن أن يفشل، مهما تحسّن الاستخراج",
          "fr": "alimenté par une valeur dérivée — ne peut pas échouer, quelle que soit la qualité de l'extraction"},
+    "Checked on a column no output reads": {"zh": "在未发布的栏位上核对",
+                                            "ar": "فُحص في عمود لا تقرؤه أي مخرجات",
+                                            "fr": "Vérifié sur une colonne qu'aucune sortie ne lit"},
+    "counted — the relation ran on a column the period reader could not head (a positional "
+    "slot), so the figures the grid and the downloads show were not checked by it":
+        {"zh": "计入——该关系在期间读取器无法确定表头的栏位（按位置的栏位）上运行，因此表格和下载中显示的数字并未由它核对",
+         "ar": "محسوب — جرى فحص العلاقة في عمود لم يتمكن قارئ الفترات من تحديد عنوانه (موضع بالترتيب)، "
+               "فالأرقام المعروضة في الجدول والتنزيلات لم تُفحص به",
+         "fr": "compté — la relation a porté sur une colonne dont le lecteur de périodes n'a pas lu "
+               "l'en-tête (une colonne par position) : les chiffres affichés dans la grille et les "
+               "téléchargements n'ont pas été vérifiés par elle"},
     "Signs not established": {"zh": "符号方向未确立",
                               "ar": "اتجاه الإشارة غير ثابت",
                               "fr": "Signes non établis"},
@@ -2877,8 +2888,8 @@ _COVERAGE_STATUS_LABELS = {
 # Buckets in the order a reader should meet them: recoverable first, structurally unrecoverable
 # next, authoring defects after that, and the one bucket outside the denominator last. Only
 # buckets PRESENT in the report are served — a zero row invites the reader to average them.
-_COVERAGE_SKIP_ORDER = ("NOT_READ", "INPUT_ABSENT", "SIGNS_NOT_ESTABLISHED", "TAUTOLOGICAL",
-                        "NO_REPORTED_SUBTOTAL", "UNEVALUABLE_RULE", "UNCLASSIFIED",
+_COVERAGE_SKIP_ORDER = ("NOT_READ", "INPUT_ABSENT", "UNPUBLISHED_SLOT", "SIGNS_NOT_ESTABLISHED",
+                        "TAUTOLOGICAL", "NO_REPORTED_SUBTOTAL", "UNEVALUABLE_RULE", "UNCLASSIFIED",
                         "STATEMENT_ABSENT")
 _COVERAGE_SKIPS = {
     # First, because it is the cheapest to recover: the pages are there, they were not read.
@@ -2887,6 +2898,11 @@ _COVERAGE_SKIPS = {
                  "page selection, section switched off, or scanned with no OCR), so nothing on it "
                  "was checked"),
     "INPUT_ABSENT": ("Inputs not extracted", "better extraction would recover these"),
+    # Stage S8 (`services.coverage.published_slot`).
+    "UNPUBLISHED_SLOT": ("Checked on a column no output reads",
+                         "counted — the relation ran on a column the period reader could not head "
+                         "(a positional slot), so the figures the grid and the downloads show were "
+                         "not checked by it"),
     "SIGNS_NOT_ESTABLISHED": ("Signs not established",
                               "the inputs are there, but neither the rulebook nor the filing says "
                               "which way this section's figures are signed (its costs are not "

@@ -639,6 +639,9 @@ def test_every_word_the_coverage_band_prints_is_translated():
         {"rule_id": "id:x", "status": STATUS_AUTHORING_ERROR,
          "details": {"statement": "balance_sheet", "reason": "unresolved_terms",
                      "severity": "blocking"}},
+        # A pass on a positional slot (stage S8): counted as checked on a column no output reads.
+        {"rule_id": "tpl:bs6", "status": "pass",
+         "details": {"statement": "balance_sheet", "period_label": "col2"}},
         {"rule_id": "tpl:unk", "status": "skipped",
          "details": {"statement": "balance_sheet", "reason": "a_reason_nobody_classified"}},
     ]

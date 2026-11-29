@@ -218,6 +218,35 @@ def caption_key(row: dict) -> str:
     return trimmed
 
 
+_LATIN_RUN = re.compile(r"[A-Za-z][A-Za-z'’()/,&\- ]*[A-Za-z)]")
+_HAN_RUN = re.compile(r"[\u3400-\u9fff]+")
+
+
+def caption_keys(row: dict) -> list[str]:
+    """`caption_key`, then each script half of a BILINGUAL caption on its own.
+
+    Stage S8 (cause restated-bottom-line-worded-unlike-the-income-statement). Kaming 2025/26 prints
+    'Loss for the year 本年虧損' (349,498) on its income statement (p62) and restates it as 'Loss for
+    the year 年內虧損' on its statement of comprehensive income (p63): one fact, two Chinese wordings.
+    Compared on the whole caption they were two facts and added. Either half names the concept, so
+    two equal amounts printed in different places whose English half, or whose Chinese half, is the
+    same are one fact. A half counts only when it names enough to be a concept on its own — three
+    words or more, four characters or more — so 'Others 其他' does not join every other 'Others'.
+    """
+    from app.services.mapping import normalize_label
+
+    out = [caption_key(row)]
+    raw = str(row.get("source_label") or "")
+    latin, han = _LATIN_RUN.findall(raw), "".join(_HAN_RUN.findall(raw))
+    if latin and han:
+        en = normalize_label(" ".join(latin))
+        if len(en.split()) >= 3:
+            out.append("en:" + en)
+        if len(han) >= 4:
+            out.append("zh:" + normalize_label(han))
+    return out
+
+
 def _is_restatement(v: dict | None) -> bool:
     """Whether this value is one statement restating another's figure rather than an addend.
 
@@ -311,7 +340,8 @@ def summable(group: list[dict], basis: str, period: str) -> list[tuple[dict, flo
             continue
         if printed and _is_restatement(slot):
             continue
-        ident = (caption_key(r), n)
+        idents = [(k, n) for k in caption_keys(r)]
+        ident = idents[0]
         where = _printed_at(slot, r)
         # ORDER-INDEPENDENT, and it was not. The rule drops a second printing of one fact on a
         # DIFFERENT page; it recorded the first row's page even when that row HAD none, so a
@@ -323,9 +353,10 @@ def summable(group: list[dict], basis: str, period: str) -> list[tuple[dict, flo
         if where is None:
             out.append((r, n))
             continue
-        if ident in seen and seen[ident] != where:
+        if any(i in seen and seen[i] != where for i in idents):
             continue
-        seen.setdefault(ident, where)
+        for i in idents:
+            seen.setdefault(i, where)
         out.append((r, n))
     return out
 

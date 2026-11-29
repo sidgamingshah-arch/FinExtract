@@ -80,7 +80,28 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
+import re
+
 from app.core.models import RuleResult
+
+# Stage S8 (cause checks-trust-period-slots) — A CHECK RUN ON A SLOT NO OUTPUT READS IS NOT COUNTED.
+# `structural_checks.evaluate_structure` checks every slot the rows carry, and a page the period
+# reader could not head leaves its figures in POSITIONAL slots ("col2", "prior_col2", "current#3"):
+# Pampa (ar) held its printed 2025 and 2024 one slot late, and 21 of its passes were in "prior" and
+# "col2", so the validation rate read 95%; Nokia (fi) failed 28 times on current#2..#5 columns the
+# page does not print, Atlas Copco (se) on col2..col6 note columns. The grid, the export and the KPIs
+# read the current and prior slots (and a restated column the header names), so only those are
+# PUBLISHED. A relation in any other slot keeps its status on the row — the review screen still
+# shows it — and is counted here as skipped under UNPUBLISHED_SLOT. It stays in the denominator: the
+# published figures of that statement were not checked by it, and a better period reading would.
+UNPUBLISHED_REASON = "unpublished_slot"
+_POSITIONAL_SLOT = re.compile(r"^(?:col\d+|(?:current|prior)(?:_col\d+|#\d+))$")
+
+
+def published_slot(details: dict) -> bool:
+    """Whether a structural result's slot is one the outputs read."""
+    label = (details or {}).get("period_label")
+    return not (isinstance(label, str) and _POSITIONAL_SLOT.match(label))
 
 # Skip reason (as emitted by ``structural_checks``) → taxonomy bucket. A reason missing from this
 # table lands in ``UNCLASSIFIED``, which COUNTS in the denominator and raises an alarm: a new skip
@@ -103,6 +124,8 @@ TAXONOMY: dict[str, str] = {
     "repeated_term": "UNEVALUABLE_RULE",
     "guard_unrecognised": "UNEVALUABLE_RULE",
     "guard_components_unknown": "UNEVALUABLE_RULE",
+    # Stage S8 (cause checks-trust-period-slots): a relation run on a slot no output reads.
+    UNPUBLISHED_REASON: "UNPUBLISHED_SLOT",
 }
 UNCLASSIFIED = "UNCLASSIFIED"
 # The one bucket outside the denominator. Everything else is a relation this filing could have
@@ -291,6 +314,10 @@ def coverage(results: Iterable[RuleResult | dict]) -> CoverageReport:
         cov = report.statements.setdefault(statement, StatementCoverage(statement=statement))
         for target in (cov, report.aggregate):
             status = row.get("status")
+            if status in ("pass", "fail") and not published_slot(details):
+                target.buckets.skipped += 1
+                target.skips["UNPUBLISHED_SLOT"] = target.skips.get("UNPUBLISHED_SLOT", 0) + 1
+                continue
             if status == "pass":
                 target.buckets.passed += 1
                 if details.get("assumed_zero"):

@@ -1448,6 +1448,20 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
             label_words.append(row[i])
             i += 1
             continue
+        # Stage S8 (cause us-date-year-read-as-a-figure) — THE YEAR OF A US DATE CLOSING THE
+        # CAPTION: "... 24,477 shares issued and outstanding as of January 26, 2025  24  24"
+        # (NVIDIA 2026, p141). The month and the day are text, so the rule above, which wants the
+        # line to OPEN on its date, never reached the year; read as the first figure, it pushed
+        # the two real ones a column right. A year straight after "Month DD," with an amount after
+        # it is the caption's.
+        if (not value_words and label_words and _YEAR_PART.match(tok) and i >= 2
+                and row[i - 1].text.strip().endswith(",")
+                and _DAY_PART.match(row[i - 1].text.strip())
+                and _MONTH_TOKEN.match(row[i - 2].text.strip())
+                and any(_num(w.text, fmt) is not None for w in row[i + 1:])):
+            label_words.append(row[i])
+            i += 1
+            continue
         # A NOTE ASIDE IN BRACKETS THAT CITES SEVERAL NOTES — "(Notes 1, 6 and 15)", "(Notes 7 and 24)"
         # (ICTSI 2025, every balance-sheet row, p95-96) — is the row's note reference, whole. Read
         # word by word its closing "15)" parsed as a figure (`_NUM`'s brackets are each optional), the
@@ -2782,6 +2796,16 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
     straddle: tuple[list[Word], BBox] | None = None
     for idx, row in enumerate(rows):
         label_words, note_ref, value_words = _scan_row(row, fmt)
+        # Stage S8 (cause caption-wrapped-around-figures-on-a-latin-face) — A FIGURES LINE THAT
+        # OPENS ON A NIL DASH PRINTS NO CAPTION. Samsung 2025 (p15) sets "Net decrease in
+        # short-term financial assets" / "-  620,858  -  436,644" / "at amortized cost": the dash
+        # stands in the first figure column, and read as the line's caption it let the head go as a
+        # row of its own and folded "at amortized cost" onto the next caption, so investing was
+        # computed (68,523,369) against a printed (68,512,206). Only on a face, only a line whose
+        # whole caption is nil dashes ahead of figures.
+        if (on_face and value_words and label_words
+                and all(_NIL_CELL.match(_cell_text(w.text)) for w in label_words)):
+            label_words = []
         # ON A MAINLAND FACE, A LINE SET RIGHT OF THE PENDING CAPTION'S LAST LINE STARTS A CAPTION
         # OF ITS OWN — the layout wraps to the left; see `_HANG_MIN`.
         if (on_face and pending and label_words
@@ -10189,6 +10213,30 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
         # gross and net, side by side under one date, and those are two measures of one period.
         together=(_columns_printed_together(col_xs, value_bands, number_format)
                   if on_face and statement else None))
+    # Stage S8 (cause N2-prior-column-dated-as-current-on-continued-pages) — TWO VALUE COLUMNS OF
+    # ONE BASIS NEVER SHARE A PRINTED PERIOD. A continued statement page of 688008 (p150, p152,
+    # p154-157, p227) prints no year over its columns, and the one year the page offers (a date in
+    # its title line) was the nearest band to both: 82 prior-column figures were dated "2024", the
+    # current year, and the CSV heading vote (lane F, F3) had to fall back to Current / Prior. The
+    # display date is left empty where it would repeat within a basis; the period LABEL, which is
+    # what every figure is keyed and read by, is untouched.
+    shared_display: set = set()
+    if on_face and value_bands and period_bands:
+        for b, cols in basis_cols.items():
+            seen: dict = {}
+            for c in cols:
+                if 0 <= c < len(value_bands):
+                    seen.setdefault(_period_for(value_bands[c], period_bands), []).append(c)
+            for shown, cs in seen.items():
+                # Two columns under one printed date are legitimate where the page prints two
+                # measures of one period (`together`); only a current and a prior column that
+                # the period headings read as different periods are left undated.
+                if shown is not None and len(cs) > 1 and len(
+                        {col_periods.get((b, c)) for c in cs} - {None}) > 1:
+                    shared_display.update((b, c) for c in cs)
+    if shared_display and log:
+        log(f"extract:page={page_index}:period_display_shared_by_columns="
+            f"{len(shared_display)} (left empty)")
     # Where the value columns stand, for telling a nil cell from the caption beside it. None on a
     # page without columns, where there is nothing to stand over.
     value_area = _value_area(value_bands, col_xs) if value_bands else None
@@ -11105,6 +11153,8 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                 source_kind=source_kind, producer=f"extract:{source_kind}@0.1.0",
             )
             display = _period_for(xc, period_bands)      # display-only date, if detected
+            if col is not None and (basis, col) in shared_display:
+                display = None
             conf = ConfidenceVector()
             if meta is not None:
                 conf.flags.extend(meta.flags)

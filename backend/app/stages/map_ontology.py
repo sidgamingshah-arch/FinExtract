@@ -75,6 +75,18 @@ _CLOSING_TOTAL = "is_pl__profit_loss_bef_extraord_items"
 # A revenue caption that says it is the total or the net of the rows above it.
 _PRINTED_REVENUE_TOTAL = re.compile(
     r"^(?:total|net)\s+(?:operating\s+)?(?:revenues?|sales|turnover)\b|^(?:revenues?|sales),?\s+net$")
+# A ROW CAPTIONED AS REVENUE, and not as a cost — see `_revenue_rows_above_their_printed_total`.
+_REVENUE_ROW = re.compile(r"\b(?:revenues?|sales|turnover)\b")
+_COST_WORD = re.compile(r"\b(?:costs?|expenses?|charges?|duties|taxes|rebates|discounts)\b")
+# THE OWNERS' EQUITY PRINTED AS ONE ROW — see `MapOntologyStage._owners_subtotal_alone`.
+_OWNERS_PART = "sub__face_owners_equity"
+_TOTAL_EQUITY = "bs_equity__total_equity_and_reserves"
+_MINORITY_EQUITY = "bs_equity__minority_interest_equity"
+OWNERS_ALONE_FLAG = "owners_subtotal_alone"
+_OWNERS_SUBTOTAL = re.compile(
+    r"^(?:total\s+)?(?:share|stock)holders?\W{0,2}\s*(?:equity|funds)\s*$"
+    r"|^(?:total\s+)?equity\s+attributable\s+to\s+(?:the\s+)?"
+    r"(?:owners|equity\s+holders|(?:common\s+|ordinary\s+)?(?:share|stock)holders)\b")
 
 # A 10-K COMPREHENSIVE-INCOME ROW READ WITH ITS BLOCK'S HEADING — see `_block_caption`.
 _OCI_SECTION = "other_comprehensive_income"
@@ -1819,6 +1831,8 @@ class MapOntologyStage:
             if done % 10 == 0 or done == total_rows:
                 ctx.emit_step(done, total_rows, "row")
         mapped += self._revenue_block_parts(doc, ontology, _statement_of, ctx)
+        mapped += self._revenue_rows_above_their_printed_total(doc, ontology, _statement_of, ctx)
+        mapped += self._owners_subtotal_alone(doc, ontology, _statement_of, ctx)
         mapped += self._closing_total_once(doc, ontology, matcher, _statement_of, ctx)
         self._the_total_printed_below_its_part(doc, ctx)
         if section_totals_bound:
@@ -2082,6 +2096,149 @@ class MapOntologyStage:
             ctx.log(f"map_line_items:revenue_block_parts={len(taken)} "
                     + ", ".join(f"{(li.source_label or '')[:40]!r}" for li in taken))
         return fresh
+
+    @staticmethod
+    def _revenue_rows_above_their_printed_total(doc: DocumentModel, ontology, statement_of,
+                                                ctx: PipelineContext) -> int:
+        """Revenue rows printed above a revenue total that binds nothing are the revenue's parts.
+
+        Stage S8 (cause I8). Ryanair 2026 (p274) prints its revenue under an 'Operating revenues'
+        heading as 'Scheduled revenues' 10,556.0 / 9,229.8 and 'Ancillary revenues' 4,988.3 /
+        4,718.7, then 'Total operating revenues' 15,544.3 / 13,948.5. No caption bound the face's
+        revenue part, so the two rows were swept into Other Operating Expenses and the revenue line
+        was empty; with the required parts of the profit lines (S6), operating profit, profit
+        before tax and profit for the year were empty too.
+
+        The revenue is a formula of what the face prints: the rows are bound to the face's revenue
+        part, which adds them, and the printed total stays unbound — it is the check, never the
+        figure. All of it must hold, or nothing moves: no row of the income statement's page is
+        bound to the revenue part already; the total's caption says it is the revenue's total
+        (`_PRINTED_REVENUE_TOTAL`); two to six figured line rows directly above it on its page,
+        each captioned as revenue, sales or turnover and none as a cost; and the total prints
+        exactly their sum in every slot it prints.
+        """
+        keys = {m.canonical_key for m in getattr(ontology, "mappings", None) or ()}
+        if _REVENUE_PART not in keys:
+            return 0
+        face = MapOntologyStage._pl_face(doc, statement_of)
+        bound_pages = {_page_of(li) for li in face if li.canonical_key == _REVENUE_PART}
+
+        def figured(li) -> bool:
+            return any((ev.value if ev.value is not None else ev.value_raw) not in (None, 0)
+                       for ev in (li.values or {}).values())
+
+        taken: list = []
+        for i, total in enumerate(face):
+            if total.canonical_key and total.canonical_key in keys:
+                continue
+            page = _page_of(total)
+            if page is None or page in bound_pages:
+                continue
+            if not _PRINTED_REVENUE_TOTAL.match(normalize_label(total.source_label or "")):
+                continue
+            above: list = []
+            for li in reversed(face[:i]):
+                if (_page_of(li) != page or li.role is not LineRole.LINE or not figured(li)
+                        or len(above) >= _REVENUE_BLOCK_MAX):
+                    break
+                above.append(li)
+            above.reverse()
+            # The run ends at the first row that is not revenue: only the revenue rows next to
+            # the total are its parts.
+            while above and not _REVENUE_ROW.search(normalize_label(above[0].source_label or "")):
+                above.pop(0)
+            if (len(above) < 2
+                    or any(not _REVENUE_ROW.search(normalize_label(li.source_label or ""))
+                           or _COST_WORD.search(normalize_label(li.source_label or ""))
+                           or (li.canonical_key and li.canonical_key != "is_pl__other_operating_expenses")
+                           for li in above)):
+                continue
+            if not _totals_its_rows(total, above) or not all(
+                    abs(v - sum((_slot_figures(li).get(k, Decimal(0)) for li in above),
+                                Decimal(0))) == 0
+                    for k, v in _slot_figures(total).items()):
+                continue
+            taken += above
+            bound_pages.add(page)
+            total.confidence.flags.append(f"printed_total_of:{_REVENUE_PART}")
+            ctx.log(f"map_line_items:revenue_rows_above_printed_total "
+                    f"{(total.source_label or '')[:40]!r} rows={len(above)}")
+        for li in taken:
+            was = li.canonical_key
+            li.canonical_key = _REVENUE_PART
+            li.confidence.method = MappingMethod.RULE.value
+            li.confidence.flags.append(REVENUE_BLOCK_FLAG + (f":from:{was}" if was else ""))
+        return len(taken)
+
+    @staticmethod
+    def _owners_subtotal_alone(doc: DocumentModel, ontology, statement_of,
+                               ctx: PipelineContext) -> int:
+        """The owners' equity printed as ONE row, on a face printing no owners' component, is a part.
+
+        Stage S8 (cause owners-equity-subtotal-has-no-line). ICL 2025 (il) prints 'Total
+        shareholders' equity' 5,983 / 5,724, 'Non-controlling interests' 260 / 263 and 'Total
+        equity' 6,243 / 5,987 — no share capital, no reserve, no retained earnings. The owners' row
+        bound the total-equity line beside the real total, and the computed total equity was the
+        non-controlling interests alone, 260 / 263. Equinor 2025 (no) prints 'Shareholders' equity'
+        40,424 over its non-controlling interests the same way.
+
+        THE USER'S RULE DECIDES THE SCOPE (plan conflict C-13). Where the face prints the owners'
+        components, the owners' subtotal is their sum — a check, and taking it as a figure would be
+        a plug that closes equity to print. So the row is bound to `sub__face_owners_equity` (the
+        part Other Equity's cascade reads) ONLY where, on its page and basis, no other row of the
+        equity section prints a figure except the non-controlling interests and the total equity.
+        A row the matcher bound to the total equity moves only when ANOTHER row of the same page
+        and basis is bound to the total equity as well (ICL's 'Total equity'); a face that prints
+        'Total shareholders' equity' as its only total keeps it as the total.
+        """
+        keys = {m.canonical_key for m in getattr(ontology, "mappings", None) or ()}
+        if _OWNERS_PART not in keys:
+            return 0
+        from app.services.mapping import section_of_row
+
+        face = sorted((li for li in doc.line_items
+                       if li.printed_in is PrintedIn.FACE
+                       and statement_of(li) == "balance_sheet"), key=lambda li: li.ordinal)
+        groups: dict[tuple, list] = {}
+        for li in face:
+            page = _page_of(li)
+            for basis in _bases_of(li):
+                groups.setdefault((page, basis), []).append(li)
+        moved: dict = {}
+        for (page, basis), rows in groups.items():
+            if page is None:
+                continue
+            candidates = [li for li in rows
+                          if _OWNERS_SUBTOTAL.match(normalize_label(li.source_label or ""))
+                          and li.role is not LineRole.HEADER
+                          and li.canonical_key in (None, _TOTAL_EQUITY)]
+            if len(candidates) != 1:
+                continue
+            owners = candidates[0]
+            totals = [li for li in rows if li.canonical_key == _TOTAL_EQUITY and li is not owners]
+            if owners.canonical_key == _TOTAL_EQUITY and not totals:
+                continue
+            if not totals:
+                continue
+            others = [li for li in rows
+                      if li is not owners and li not in totals
+                      and li.canonical_key != _MINORITY_EQUITY
+                      and (section_of_row(li) == "equity"
+                           or (li.canonical_key or "").startswith("bs_equity__"))
+                      and any(ev.value not in (None, 0) and
+                              str(getattr(ev.basis, "value", ev.basis)) == basis
+                              for ev in (li.values or {}).values())]
+            if others:
+                continue
+            moved[owners.id] = owners
+        for li in moved.values():
+            was = li.canonical_key
+            li.canonical_key = _OWNERS_PART
+            li.confidence.method = MappingMethod.RULE.value
+            li.confidence.flags.append(OWNERS_ALONE_FLAG + (f":from:{was}" if was else ""))
+            ctx.log(f"map_line_items:owners_subtotal_alone {(li.source_label or '')[:50]!r}"
+                    + (f" (was {was})" if was else ""))
+        return sum(1 for li in moved.values())
 
     @staticmethod
     def _closing_total_once(doc: DocumentModel, ontology, matcher, statement_of,

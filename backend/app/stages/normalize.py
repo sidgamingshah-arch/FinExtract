@@ -841,6 +841,112 @@ def orient_balance_sheet_contras(doc: DocumentModel, ctx: PipelineContext, *, by
     return changed
 
 
+_LIABILITY_SECTIONS = frozenset({"current_liabilities", "non_current_liabilities"})
+_LIABILITY_TOTALS = ("bs_cl__total_current_liabilities", "bs_ncl__total_non_current_liabilities")
+_TOTAL_LIABILITIES = "bs_cl__total_liabilities"
+_TOTAL_ASSETS = "bs_ca__total_assets"
+_TOTAL_EQUITY = "bs_equity__total_equity_and_reserves"
+_NET_ASSETS = re.compile(r"^\W*net\s+assets\W*$", re.IGNORECASE)
+LIABILITIES_PRINTED_NEGATIVE_FLAG = "liabilities_printed_negative"
+
+
+def orient_liabilities_printed_negative(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """A balance sheet that prints its liabilities in brackets is read as liabilities.
+
+    Stage S8 (cause liabilities-printed-negative-kept-negative). AstraZeneca 2025 (p128) prints
+    every liability as a deduction — 'Trade and other payables (25,280)', 'Current liabilities
+    (30,617)', 'Total liabilities (65,355)' — and then 'Net assets 48,719', which is total assets
+    114,074 plus those negative liabilities. The section's rows were kept negative: the residual
+    refused them as contradicting the section, so current and non-current liabilities came out as
+    negative partial sums ((26,348) against a printed 30,617).
+
+    A FORMULA TEST, NOT A CAPTION TEST. For one balance-sheet page and basis, every figure of every
+    row read in a liability section is negative — the section totals included, at least one of
+    them printed — AND the page's own arithmetic says they are deductions: net assets (or total
+    equity) = total assets + total liabilities as printed, in every slot all three print (at least
+    one). Then every figure of those rows is negated on load (``value_raw`` keeps the print). An
+    HKEX face printing 'Net current liabilities' prints one negative NET line, not a section of
+    negatives, and never reaches the test.
+    """
+    from app.services.mapping import section_of_row
+
+    def _page(li):
+        for ev in (li.values or {}).values():
+            page = getattr(getattr(ev, "provenance", None), "page_index", None)
+            if page is not None:
+                return int(page)
+        return None
+
+    def _basis(ev) -> str:
+        return str(getattr(ev.basis, "value", ev.basis))
+
+    groups: dict[tuple, dict] = {}
+    for li in doc.line_items:
+        if li.printed_in is not PrintedIn.FACE:
+            continue
+        page = _page(li)
+        if page is None:
+            continue
+        for ev in (li.values or {}).values():
+            if ev.value is None or ev.sign_normalised:
+                continue
+            g = groups.setdefault((page, _basis(ev)), {"liab": {}, "slots": {}})
+            slot = ev.period_label or ""
+            key = li.canonical_key or ""
+            name = ("ta" if key == _TOTAL_ASSETS else "tl" if key == _TOTAL_LIABILITIES
+                    else "te" if key == _TOTAL_EQUITY
+                    else "na" if _NET_ASSETS.match(li.source_label or "") else None)
+            if name not in ("ta", "te", "na") and (
+                    section_of_row(li) in _LIABILITY_SECTIONS or key in _LIABILITY_TOTALS
+                    or key == _TOTAL_LIABILITIES):
+                g["liab"].setdefault(id(li), (li, []))[1].append(ev)
+            if name is None and key in _LIABILITY_TOTALS:
+                name = key
+            if name is not None:
+                g["slots"].setdefault(slot, {}).setdefault(name, ev.value)
+    changed = 0
+    for (page, basis), g in groups.items():
+        rows = list(g["liab"].values())
+        if len(rows) < 3:
+            continue
+        figures = [ev.value for _li, evs in rows for ev in evs]
+        if not figures or any(v >= 0 for v in figures):
+            continue
+        if not any((li.canonical_key or "") in (*_LIABILITY_TOTALS, _TOTAL_LIABILITIES)
+                   for li, _evs in rows):
+            continue
+        proved = 0
+        refuted = False
+        for slot, s in g["slots"].items():
+            ta = s.get("ta")
+            tl = s.get("tl")
+            if tl is None and all(k in s for k in _LIABILITY_TOTALS):
+                tl = sum((s[k] for k in _LIABILITY_TOTALS), Decimal(0))
+            net = s.get("na", s.get("te"))
+            if ta is None or tl is None or net is None:
+                continue
+            if tl < 0 and ta + tl == net:
+                proved += 1
+            else:
+                refuted = True
+        if not proved or refuted:
+            continue
+        for li, evs in rows:
+            for ev in evs:
+                ev.value = -ev.value
+                ev.sign_normalised = True
+                for flag in (f"{_SIGN_RULE_FLAG}:{LIABILITIES_PRINTED_NEGATIVE_FLAG}",
+                             "sign_normalised"):
+                    if flag not in ev.confidence.flags:
+                        ev.confidence.flags.append(flag)
+                    if flag not in li.confidence.flags:
+                        li.confidence.flags.append(flag)
+                changed += 1
+        ctx.log(f"normalize:liabilities_printed_negative page={page} basis={basis} "
+                f"rows={len(rows)}")
+    return changed
+
+
 class NormalizeStage:
     name = "normalize"
 

@@ -382,11 +382,56 @@ _NOT_AN_AMOUNT = re.compile(
     re.IGNORECASE)
 
 
+# Stage S8 (cause I7) — …AND THE AUTHORISED CAPITAL. A balance sheet in the Indonesian or Thai form
+# prints the shares the company MAY issue above the ones it has issued. Astra 2025 (sheet 427):
+# '- Authorised - shares with par value of Rp50' 60,000,000,000 — a count of shares — was swept into
+# Other Reserves and total equity came out at 60,000,040,000-odd against 290,812 printed. A caption
+# that OPENS on authorised (after its dashes) names that memo, never a balance of equity.
+_AUTHORISED_CAPITAL = re.compile(r"^\W*authori[sz]ed\b", re.IGNORECASE)
+
+
 def _is_per_share_row(row) -> bool:
     label = _label(row)
     return bool(_PER_SHARE.search(label) or _SHARE_COUNT.search(label)
                 or _PER_EQUITY_SHARE.search(label) or _EPS_KIND_ONLY.match(label)
-                or _NOT_AN_AMOUNT.search(label))
+                or _NOT_AN_AMOUNT.search(label) or _AUTHORISED_CAPITAL.match(label))
+
+
+# …AND THE REGISTERED CAPITAL PRINTED UNDER A HEADING THE READER DOES NOT KEEP. Delta Electronics
+# (Thailand) 2025 prints 'Share capital / Registered / 12,590,000,000 ordinary shares of Baht 0.1
+# each 1,259,000,000 / Issued and fully paid / 12,473,816,140 ordinary shares of Baht 0.1 each
+# 1,247,381,614'. The two headings carry no figure and are dropped, so the two rows arrive side by
+# side, and the registered one was swept into Other Reserves: total equity 97,985,906,680 against
+# 96,726,906,680 printed — exactly 1,259,000,000 more. Two rows next to each other that name the
+# same class of share at the same par value cannot both be issued capital; the one naming MORE
+# shares, printed first, is the registered (authorised) capital.
+_SHARES_OF_PAR = re.compile(
+    r"^\W*([\d][\d,. ]*\d)\s+((?:ordinary|common|preference|preferred)\s+shares?\s+"
+    r"(?:of|at|with\s+a\s+par\s+value\s+of)\s+.+?)\s*$", re.IGNORECASE)
+
+
+def _registered_capital_rows(ordered: list) -> set:
+    """Ids of face rows that print the registered (authorised) share capital beside the issued."""
+    out: set = set()
+    prev = None
+    for li in ordered:
+        if getattr(li, "printed_in", None) is not PrintedIn.FACE:
+            continue
+        m = _SHARES_OF_PAR.match(_label(li))
+        if m and prev is not None:
+            pm, prow = prev
+            try:
+                count, prev_count = (int(re.sub(r"\D", "", m.group(1))),
+                                     int(re.sub(r"\D", "", pm.group(1))))
+            except ValueError:
+                count = prev_count = 0
+            same_class = (re.sub(r"\s+", " ", m.group(2)).lower()
+                          == re.sub(r"\s+", " ", pm.group(2)).lower())
+            if (same_class and prev_count > count > 0
+                    and _page_of_row(li) == _page_of_row(prow)):
+                out.add(prow.id)
+        prev = (m, li) if m else None
+    return out
 # "Note 12", "附註12", "(a)", "12", "" — a row whose caption identifies nothing at all.
 #
 # EVERY ALTERNATIVE IS REFERENCE-SHAPED. The single pattern this replaces made every part optional
@@ -1736,6 +1781,11 @@ class ResidualStage:
     def run(self, doc: DocumentModel, ctx: PipelineContext) -> DocumentModel:
         ontology = getattr(ctx, "ontology", None)
         framework = getattr(ontology, "residual_framework", None) if ontology is not None else None
+        # Stage S8: a balance sheet printing its liabilities in brackets is oriented BEFORE the
+        # sweep, which otherwise refuses every unbound liability row as contradicting its section
+        # (`normalize.orient_liabilities_printed_negative`).
+        from app.stages.normalize import orient_liabilities_printed_negative
+        orient_liabilities_printed_negative(doc, ctx)
         if framework is not None and doc.line_items:
             token = _THREE_YEAR_FACES.set(bool(getattr(ctx, "us_10k_filing", False)))
             try:
@@ -2012,7 +2062,8 @@ class ResidualStage:
         # The balance-sheet rows past their own section's total, before any grand total — see
         # `_section_of_row`.
         past_total = _rows_past_their_total(doc)
-        per_share = (_per_share_rows(ordered) if _PER_SHARE_PHRASE in terms.exclusions else set())
+        per_share = (_per_share_rows(ordered) | _registered_capital_rows(ordered)
+                     if _PER_SHARE_PHRASE in terms.exclusions else set())
         broken_down = (_broken_down_rows(ordered) if _OF_WHICH_PHRASE in terms.exclusions
                        else set())
 

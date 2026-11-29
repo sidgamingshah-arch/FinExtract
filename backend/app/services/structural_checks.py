@@ -1450,6 +1450,7 @@ def evaluate_structure(template: TemplateDefinition,
     rollup_children = {rel.target: rel.components for rel in declared
                        if rel.kind == "rollup" and rel.op == "sum" and not rel.signs}
     roles = {n.canonical_key: n.role for n in template.all_nodes() if n.canonical_key}
+    every_rollup = {rel.target: rel.components for rel in declared if rel.kind == "rollup"}
 
     for rel in declared:
         keys = (rel.target, *rel.components)
@@ -1551,6 +1552,29 @@ def evaluate_structure(template: TemplateDefinition,
         mixed: list[Slot] = []
         for slot in target_slots:
             stood_in, covered = _standing_in(rel, vals, slot)
+            # Stage S8 (cause rollup-check-skips-unprinted-intermediate) — AN UNPRINTED
+            # INTERMEDIATE IS CHECKED THROUGH ITS PRINTED PARTS. NVIDIA (us, sheet 140) prints no
+            # non-current subtotals, so total assets = non-current + current assets skipped as
+            # components_not_mapped although every leaf it adds is printed. A component that is
+            # itself an unsigned sum rollup of the template, with no figure in this slot, stands in
+            # as the sum of its own parts (recursively). Balance sheet only, where signs are never
+            # in doubt; the stand-in is recorded on the result like a printed subtotal's.
+            # A STATEMENT TOTAL only, and only through a SUBTOTAL: a line the template computes
+            # (net fixed assets = gross less depreciation) is printed net on a mainland face beside
+            # its construction in progress, and standing in its gross half from that one printed
+            # leaf failed 000709's net fixed assets by 131,702,765,414.56 — a false failure.
+            if (rel.kind == "rollup" and rel.statement == "balance_sheet"
+                    and _role_name(roles.get(rel.target)) == "total"):
+                for c in rel.components:
+                    if (vals.get(c, slot) is not None or c in covered or c in stood_in
+                            or _role_name(roles.get(c)) != "subtotal"):
+                        continue
+                    through = _sum_of_printed_parts(c, slot, vals, rollup_children,
+                                                    nil_absent, rel.statement, every_rollup,
+                                                    roles)
+                    if through is not None:
+                        stood_in[c] = through
+                        covered.add(c)
             missing = [c for c in rel.components if vals.get(c, slot) is None and c not in covered]
             # A component the template declares as a leaf of a section that owns a residual bucket
             # is nil when absent, not unknown — see ``_nil_when_absent``, including why the test is
@@ -1676,6 +1700,62 @@ def _standing_in(rel: Relation, vals: MappedValues,
         stood[sub] = value
         covered |= set(parts)
     return stood, covered
+
+
+def _role_name(role) -> str:
+    return str(getattr(role, "value", role) or "")
+
+
+def _sum_of_printed_parts(key: str, slot: Slot, vals: MappedValues, rollup_children: dict,
+                          nil_absent: dict, statement: str,
+                          every_rollup: dict | None = None,
+                          line_roles: dict | None = None) -> Decimal | None:
+    """The sum of a calculated node's printed parts in one slot, or None when one part is unknown.
+
+    A part with no figure is read through its own parts in turn; a part the template declares nil
+    when absent, or a calculated part none of whose own parts is printed or unknown, counts as nil;
+    any other absent part refuses the stand-in. A part that is a formula of another kind (a signed
+    or netted rollup) counts as nil only when nothing under it is printed in the slot. At least one
+    printed part is needed, so "0 == 0" is never a stand-in.
+    """
+    every_rollup = every_rollup or {}
+    line_roles = line_roles or {}
+
+    def printed_under(k: str, depth: int = 0) -> bool:
+        if depth > 6:
+            return True
+        return any(vals.get(ch, slot) is not None or printed_under(ch, depth + 1)
+                   for ch in every_rollup.get(k, ()))
+
+    def walk(k: str, depth: int):
+        children = rollup_children.get(k)
+        if not children or depth > 4:
+            return None
+        total, found = Decimal(0), 0
+        for ch in children:
+            v = vals.get(ch, slot)
+            if v is not None:
+                total += v
+                found += 1
+                continue
+            if ch in rollup_children:
+                sub = walk(ch, depth + 1)
+                if sub is None:
+                    return None
+                total += sub[0]
+                found += sub[1]
+                continue
+            if nil_absent.get(ch) == statement:
+                continue
+            if ch in every_rollup and not printed_under(ch):
+                continue
+            if _role_name(line_roles.get(ch)) == "line" and not printed_under(ch):
+                continue
+            return None
+        return total, found
+
+    got = walk(key, 0)
+    return got[0] if got is not None and got[1] else None
 
 
 def _printed_step(values) -> Decimal:

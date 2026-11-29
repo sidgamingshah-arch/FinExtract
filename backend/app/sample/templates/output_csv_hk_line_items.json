@@ -5375,7 +5375,42 @@
    "inherits": "bs_equity",
    "face_only": false,
    "namespace": "template",
-   "route": "face"
+   "route": "face",
+   "cascade": [
+    {
+     "id": "OWNERS_SUBTOTAL_ALONE",
+     "terms": [
+      {
+       "ref": "sub__face_owners_equity",
+       "const": null,
+       "sign": 1,
+       "abs": false,
+       "role": "required"
+      }
+     ],
+     "terms_op": "sum",
+     "note": "A balance sheet that prints the equity attributable to the owners as ONE figure and no owners' component (no share capital, reserve or retained profit row) - ICL 2025: 'Total shareholders' equity' 5,983, 'Non-controlling interests' 260, 'Total equity' 6,243. That figure is the only one the face gives for the owners' part of equity; it arrives here, so Total Equity & Reserves adds it to the non-controlling interests and the printed total equity is the check. The part is bound only on such a face (map_ontology._owners_subtotal_alone); where any component is printed the subtotal binds nothing and this rung reads nothing.",
+     "refuse_negative": false,
+     "outranks_printed": false,
+     "adds_to_printed": true
+    }
+   ]
+  },
+  {
+   "key": "sub__face_owners_equity",
+   "label": "Equity attributable to owners, printed alone (face)",
+   "definition": "The equity attributable to the owners of the parent as the balance sheet prints it in ONE row ('Total shareholders' equity', 'Shareholders' equity', 'Equity attributable to owners of the parent', 'Equity attributable to common shareholders') on a face that prints no owners' component row. Bound by the face rule only (no caption binds it): on a face printing share capital, reserves or retained profits the subtotal is their sum and the components are read instead.",
+   "inherits": "bs_equity",
+   "parent": "bs_equity__other_equity",
+   "namespace": "internal",
+   "sign_rule": {},
+   "route": "face",
+   "in_output": false,
+   "statement": "balance_sheet",
+   "section_scope": [
+    "bs_equity"
+   ],
+   "order": 1
   },
   {
    "key": "bs_equity__policyholders_equity",
