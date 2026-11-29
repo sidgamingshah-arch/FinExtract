@@ -160,10 +160,9 @@ def test_a_slot_the_model_answered_on_its_other_row_is_not_written_again(run):
     company's, the last) and found no group slot on it, so the rules wrote the group's revenue a
     second time. Each answered slot now has exactly one figure, the model's; a slot the model left
     empty (the prior year) is the rules', on a row of their own — the figure the rules route reads
-    for it on these pages. (On these pages that is the company's note: the face rows the rules fill
-    beside the model's now carry their note references, as the model's rows do, and with no income
-    statement page in scope the rules route narrows the revenue part to it — 368,574,249.45 where a
-    whole run, and the rules route on the whole filing, read the group's 2,278,141,066.50.)"""
+    for it on the WHOLE filing: beside the model the rules read every page whatever the page
+    selection (Page Scope option 2), so the group's 2,278,141,066.50 the filing prints, where the
+    rules narrowed to these pages read the company's note, 368,574,249.45."""
     from app.services.whole_pdf_rules import RULES_FLAG
     from tests.test_whole_pdf_lines_the_model_skips_are_the_rules import _rules_only
 
@@ -172,8 +171,9 @@ def test_a_slot_the_model_answered_on_its_other_row_is_not_written_again(run):
         held = _figures(doc, REVENUE, basis, "current")
         assert [(r.confidence.method, v) for r, v in held] == [("llm", Decimal(figure))], basis
     with pytest.MonkeyPatch.context() as mp:
-        rules_doc, _ctx = _rules_only(mp, STEM, PAGES)
+        rules_doc, _ctx = _rules_only(mp, STEM, None)
     prior = _figures(doc, REVENUE, "consolidated", "prior")
+    assert [v for _r, v in prior] == [Decimal("2278141066.50")]
     assert [v for _r, v in prior] == [v for _r, v in _figures(rules_doc, REVENUE, "consolidated",
                                                               "prior")]
     assert RULES_FLAG in prior[0][0].confidence.flags and prior[0][0].confidence.method != "llm"

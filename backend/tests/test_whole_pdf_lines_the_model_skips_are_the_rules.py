@@ -74,8 +74,9 @@ def _statement_keys(statement: str) -> list[str]:
 
 
 def _rules_only(mp, stem, pages):
-    """The rules route on these pages, as a run with no model key reads them: the whole-PDF switch
-    off and the stub provider (the reference measurements' setting)."""
+    """The rules route on these pages (every page for ``pages=None``), as a run with no model key
+    reads them: the whole-PDF switch off and the stub provider (the reference measurements'
+    setting)."""
     from app.config import get_settings
     from app.schemas.loader import load_template
     from app.services.documents import run_extraction
@@ -88,7 +89,8 @@ def _rules_only(mp, stem, pages):
     tpl = load_template(json.loads((TEMPLATES / HK_TEMPLATE).read_text(encoding="utf-8")))
     raw = filing_path(stem).read_bytes()
     doc, ctx = run_extraction(raw, filename=f"{stem}.pdf", ontology=build_working_view(cfg),
-                              template=tpl, line_items=cfg, included_pages=set(pages))
+                              template=tpl, line_items=cfg,
+                              included_pages=set(pages) if pages is not None else None)
     assert ctx.whole_pdf is None
     return doc, ctx
 
@@ -154,13 +156,18 @@ def runs(tmp_path_factory):
         return done[name]
 
     def runs_rules(stem: str, pages):
-        name = f"rules:{stem}"
+        name = f"rules:{stem}:{'all' if pages is None else ','.join(map(str, pages))}"
         if name not in done:
             with pytest.MonkeyPatch.context() as mp:
                 done[name] = _rules_only(mp, stem, pages)
         return done[name]
 
     _run.rules = runs_rules
+    # WHAT THE RULES READ BESIDE THE MODEL (Page Scope option 2): on the whole-PDF route the rules
+    # read EVERY page whatever the page selection, and Page Scope applies only to a fallback to the
+    # rules route — so a slot the model leaves empty takes the figure the rules publish reading the
+    # whole filing, not only the selected pages.
+    _run.rules_beside_the_model = lambda stem: runs_rules(stem, None)
     return _run
 
 
@@ -174,7 +181,7 @@ def test_a_balance_sheet_line_a_pnl_line_and_the_whole_cash_flow_left_out_take_t
     of its own flagged `whole_pdf:rules_reading` — and every other slot is the model's, unchanged."""
     left_out = [INVENTORIES, SELLING, *_statement_keys("cash_flow")]
     doc, ctx, _rec = runs("montage_left_out", MONTAGE, MONTAGE_PAGES, leave_out=left_out)
-    rules_doc, _ = runs.rules(MONTAGE, MONTAGE_PAGES)
+    rules_doc, _ = runs.rules_beside_the_model(MONTAGE)
     assert ctx.mapping_strategy == "whole_pdf"
     rules, got = _slots(rules_doc), _slots(doc)
 
@@ -211,7 +218,7 @@ def test_no_line_is_filled_twice_and_the_answered_lines_stay_the_models(runs):
 
     left_out = [INVENTORIES, SELLING, *_statement_keys("cash_flow")]
     doc, _ctx, _rec = runs("montage_left_out", MONTAGE, MONTAGE_PAGES, leave_out=left_out)
-    rules_doc, _ = runs.rules(MONTAGE, MONTAGE_PAGES)
+    rules_doc, _ = runs.rules_beside_the_model(MONTAGE)
     model_cells = {cell_of(ev.provenance) for row in doc.line_items if WR.is_model_row(row)
                    for ev in row.values.values() if ev.value is not None} - {None}
     seen = {}
@@ -398,6 +405,10 @@ def test_an_hkfrs_filing_the_model_answered_one_line_of_is_the_rules_figures_els
     doc, ctx, _rec = runs("kaming_one_line", KAMING, KAMING_PAGES, {"lines": {key: full["lines"][key]}})
     assert ctx.mapping_strategy == "whole_pdf"
     got = _slots(doc)
+    # The rules beside the model read every page (Page Scope option 2): the reference is the rules'
+    # reading of the whole filing, which also fills the parts a note beyond the pages carries.
+    rules_doc, _ = runs.rules_beside_the_model(KAMING)
+    rules = _slots(rules_doc)
     slots = [s for s in rules if s[0] in face]
     assert len(slots) >= 60
     missing = [s for s in slots if got.get(s) != rules[s]]

@@ -4937,6 +4937,26 @@ def revert_document_line_item(document_id: str, canonical_key: str,
     return {"ok": True, "canonical_key": canonical_key, "reverted": True, "status": None}
 
 
+def _units_page_label(src_units: dict | None, pages: list[dict]) -> str | None:
+    """The page the run read its unit on, as the filing numbers it ("p.36"), or None."""
+    idx = (src_units or {}).get("source_bbox_page")
+    if not isinstance(idx, int):
+        return None
+    folio = next((p.get("printed_page") for p in pages or () if p.get("index") == idx), None)
+    return f"p.{folio}" if folio else f"p.{idx + 1}"
+
+
+def _statement_pages(pages: list[dict]) -> dict[str, list[str]]:
+    """``{statement: ["p.36", ...]}`` — the pages the run read as each statement's face, for the
+    workbook to say why a statement sheet holds no figure."""
+    out: dict[str, list[str]] = {}
+    for p in pages or ():
+        if p.get("kind") == "face" and p.get("statement"):
+            folio = p.get("printed_page") or (int(p.get("index") or 0) + 1)
+            out.setdefault(str(p["statement"]), []).append(f"p.{folio}")
+    return out
+
+
 @router.get("/{document_id}/export",
             dependencies=[Depends(require(Permission.EXPORT_RUN)), Depends(authorized_document)])
 def export_document(
@@ -4970,7 +4990,8 @@ def export_document(
     in. A 404 for a run whose template ships none."""
     from app.db.models import Document
     from app.services.export import (
-        build_rows_csv, build_rows_json, build_rows_xlsx, build_statement_workbook, units_scale,
+        build_rows_csv, build_rows_json, build_rows_xlsx, build_statement_workbook,
+        calculated_checks, units_block, units_caption, units_scale, validation_caption,
     )
 
     doc = session.get(Document, document_id)
@@ -4986,14 +5007,13 @@ def export_document(
     # Present in a chosen unit only when the source scale was detected (never guess).
     src_units = run.result.get("units")
     scale, unit_label = units_scale(src_units, units)
-    ccy = (src_units or {}).get("currency")
-    # A CURRENCY WITH NO SCALE IS STILL A UNITS LINE: "(Expressed in RMB Yuan)", "(Unit: Baht)" and
-    # "Amount in Taka" declare figures in units, and the caption was dropped for them (Moutai, Delta,
-    # Square: no units line at all). Nothing detected, nothing said.
-    # A stated scale of one (label "units", decision U9) is said as the currency alone.
-    shown_label = unit_label if unit_label != "units" else None
-    caption = (f"Amounts in {ccy + ' ' if ccy else ''}{shown_label}" if shown_label
-               else (f"Amounts in {ccy}" if ccy else None))
+    # EVERY DOWNLOAD STATES ITS UNIT, and says what was not detected and where it was read
+    # (`export.units_caption`, lane F; supersedes lane E's caption line, whose case
+    # 'Amounts in <ccy>' for a stated scale of one, decision U9, it covers).
+    stored_pages = run.result.get("pages") or []
+    units_page = _units_page_label(src_units, stored_pages)
+    caption, caption_complete = units_caption(src_units, units, locale=locale,
+                                              page_label=units_page)
     # The stored LLM narrative, while the figures it was written from are the ones exported.
     narrative = _narrative_in_force(run, rows, template_def=_template_for_run(session, run))[0]
     if fmt == "workbook":
@@ -5013,26 +5033,31 @@ def export_document(
             content=data,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+    # THE FIGURES IN REVIEW, per slot (`services.review_state.annotate`), for EVERY download: the
+    # CSV now carries them in an "In review" column, the workbooks on the cells.
+    rows = review_state.annotate(rows, _low_conf_threshold())
+    export_template = _template_for_run(session, run)
+    # THE PRINTED FIGURE AS THE CHECK ON EVERY COMPUTED TOTAL, one evaluation for every download.
+    checks = calculated_checks(export_template, rows, locale=locale) if export_template else []
     if fmt == "csv":
-        # Branched before the template and coverage are resolved because this format carries
-        # neither, and the resolution is not free. It carries no validation caption either: a grid
-        # of figures has nowhere to put one, which is the same position the flat workbook layout is
-        # in — the statement workbook is where that banner belongs, because that is the artifact
-        # that otherwise looks fully checked. `layout` and `include` are accepted and ignored: the
-        # sheet's width is decided by what the filing printed, not by a request parameter.
-        data = build_rows_csv(rows, locale=locale, scale=scale)
+        # Branched before coverage is resolved because this format carries none: a grid of figures
+        # has nowhere to put a validation caption — the statement workbook is where that banner
+        # belongs. `layout` and `include` are accepted and ignored: the sheet's width is decided by
+        # what the filing printed, not by a request parameter.
+        data = build_rows_csv(rows, locale=locale, scale=scale,
+                              # In the first heading only where a unit WAS read: "Line item"
+                              # stays the plain heading a parser keys on when there is nothing to
+                              # say beside it (the JSON and the workbooks say "not detected").
+                              units_text=caption if (src_units or {}).get("currency")
+                              or (src_units or {}).get("units_label") else None,
+                              checks=checks)
         return Response(content=data, media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
     # Resolved BEFORE the format branch so both the workbook and the JSON carry it, and read through
     # the same `_coverage_block` the review screen is served — a second computation here is how the
     # sheet and the queue would come to disagree about whether anything was checked.
-    export_template = _template_for_run(session, run)
     structural, live = _structural_for_run(session, run, rows, export_template)
     coverage = _coverage_block(run, export_template, locale, structural=structural, live=live)
-    # THE FIGURES IN REVIEW, per slot (`services.review_state.annotate`), for the JSON and the two
-    # spreadsheet layouts below. The CSV and the template's own workbook, branched above, show no
-    # review state, as before: neither has a place for it that a reader of their columns expects.
-    rows = review_state.annotate(rows, _low_conf_threshold())
     if fmt == "json":
         data = build_rows_json(rows, filename=doc.filename or "document",
                                disclosures=run.result.get("disclosures", []),
@@ -5040,7 +5065,8 @@ def export_document(
                                reconciliation=run.result.get("reconciliation", []), locale=locale,
                                credit_narrative=narrative,
                                netting_rules=run.result.get("netting") or [],
-                               coverage=coverage, template_def=export_template)
+                               coverage=coverage, template_def=export_template,
+                               units=units_block(src_units, units, units_page), checks=checks)
         return Response(content=data, media_type="application/json",
                         headers={"Content-Disposition": f'attachment; filename="{name}.json"'})
 
@@ -5056,9 +5082,16 @@ def export_document(
                                         # The configuration itself, for the Line Items sheet: every
                                         # configured line including the sub-lines, which no other
                                         # sheet can show because they are not template nodes.
-                                        line_item_set=_line_item_set_for_run(session, run))
+                                        line_item_set=_line_item_set_for_run(session, run),
+                                        units_complete=caption_complete,
+                                        statement_pages=_statement_pages(stored_pages),
+                                        sections_off=set((run.options or {}).get("sections_off")
+                                                         or ()))
     else:
-        data = build_rows_xlsx(rows, filename=doc.filename or "document", scale=scale)
+        banner = validation_caption(coverage, locale)
+        data = build_rows_xlsx(rows, filename=doc.filename or "document", scale=scale,
+                               units_text=caption, validation=(banner or ("",))[0] or "every "
+                               "declarable relation held", checks=checks)
     return Response(
         content=data,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

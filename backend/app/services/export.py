@@ -10,11 +10,221 @@ from __future__ import annotations
 
 import io
 import json
+import re
+from collections import Counter
 
 from app.sample.demo import CONF_PCT
 from app.services.periods import CURRENT, PRIOR, concept_value, split_current_prior, summable
 from app.services.review_lines import is_statement_line
 from app.services.review_state import shown_score
+
+# ── TEXT A WORKBOOK CAN HOLD ──────────────────────────────────────────────────────────────────────
+#
+# THE CONTROL CHARACTERS AN .XLSX CANNOT STORE. A PDF's text layer maps some glyphs to C0 control
+# codes (a bullet drawn from a symbol font comes out as BEL, \x07; a tab leader as BACKSPACE, \x08),
+# and a disclosure snippet or a caption lifted from that text carries them into the export.
+# openpyxl refuses such a string in a CELL (IllegalCharacterError: the whole default download was an
+# HTTP 500 on 7 of the 50 country filings — ae, au, cz, fr, gb, ru, se, every one from a disclosure
+# snippet) and writes it unchecked into a COMMENT, which leaves a workbook Excel calls corrupt. The
+# set is openpyxl's own ILLEGAL_CHARACTERS_RE (\x00-\x08, \x0b, \x0c, \x0e-\x1f); tab, line feed and
+# carriage return are legal and kept. Each is replaced by a space: it stood between two words.
+_XL_ILLEGAL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def xl_text(value):
+    """`value` with the characters a workbook cannot hold replaced by a space; non-text unchanged."""
+    return _XL_ILLEGAL.sub(" ", value) if isinstance(value, str) else value
+
+
+def xl_clean(obj):
+    """A copy of `obj` (dicts, lists, tuples, strings) with every string passed through `xl_text`.
+
+    Applied ONCE at the entry of each workbook builder, to everything the builder is handed —
+    rows, disclosures, note details, the narrative, the file name — so no cell and no comment
+    written below can carry a character the file format refuses, whichever field it came from."""
+    if isinstance(obj, str):
+        return xl_text(obj)
+    if isinstance(obj, dict):
+        return {k: xl_clean(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [xl_clean(v) for v in obj]
+    if isinstance(obj, tuple):
+        return tuple(xl_clean(v) for v in obj)
+    return obj
+
+
+# ── WHAT THE FIGURES ARE IN ────────────────────────────────────────────────────────────────────
+#
+# EVERY DOWNLOAD SAYS WHAT UNIT ITS FIGURES ARE IN, AND SAYS SO WHEN IT DOES NOT KNOW. The workbook
+# used to print "Amounts in {currency} {scale}" only when a scale was detected and to print nothing
+# at all otherwise (9 of 50 country filings), and "Amounts in million" with no currency read exactly
+# like a complete statement of the unit (13 of 50). The CSV, the flat workbook and the JSON carried
+# no unit at all. Detection is not this module's (`stages.normalize`); stating what was and was not
+# detected, and where it was read, is.
+_UNITS_TR = {
+    "Amounts in": {"zh": "金额单位：", "ar": "المبالغ بـ", "fr": "Montants en"},
+    "currency not detected": {"zh": "未识别币种", "ar": "العملة غير محددة",
+                              "fr": "devise non détectée"},
+    "no scale was detected: the figures are as printed": {
+        "zh": "未识别数量单位：数字按报表列示", "ar": "لم يُحدد المقياس: الأرقام كما طُبعت",
+        "fr": "aucune échelle détectée : montants tels qu'imprimés"},
+    "Units not detected: the figures are as the filing prints them.": {
+        "zh": "未识别金额单位：数字按报表列示。",
+        "ar": "لم تُحدد الوحدات: الأرقام كما يطبعها المستند.",
+        "fr": "Unités non détectées : les montants sont tels que le document les imprime."},
+    "as read on": {"zh": "读自", "ar": "كما قُرئت في", "fr": "lu en"},
+    "converted from": {"zh": "换算自", "ar": "محوّلة من", "fr": "converti depuis"},
+}
+
+
+_PLAIN_UNITS = {"units", "unit", "ones", "absolute", "as reported"}
+
+
+def units_caption(source_units: dict | None, target: str | None = None, *, locale: str = "en",
+                  page_label: str | None = None) -> tuple[str, bool]:
+    """``(text, complete)``: the line every download states its unit with.
+
+    `complete` is False when the currency or the scale was not detected — the workbook prints the
+    line in amber then. `target` is the unit the reader asked the figures in (`units_scale`);
+    `page_label` names the page the unit was read on, so a reader can check it against the paper.
+    """
+    def L(s: str) -> str:
+        return _UNITS_TR.get(s, {}).get(locale, s)
+
+    src = source_units or {}
+    ccy = str(src.get("currency") or "").strip()
+    scale = str(src.get("units_label") or "").strip()
+    _factor, shown = units_scale(src, target)
+    shown = str(shown or "").strip()
+    # A STATED SCALE OF ONE ("单位：元", "(Expressed in RMB Yuan)", "Amount in Taka") is a complete
+    # units line — the currency alone. Detection records it as `units_label` "units" (lane E's
+    # `_statement_unit` already tells it apart from no declaration at all).
+    if scale.lower() in _PLAIN_UNITS:
+        scale = "-"
+        shown = "" if shown.lower() in _PLAIN_UNITS else shown
+    if not ccy and not scale:
+        return L("Units not detected: the figures are as the filing prints them."), False
+    missing = []
+    if not ccy:
+        missing.append(L("currency not detected"))
+    if not scale:
+        missing.append(L("no scale was detected: the figures are as printed"))
+    text = " ".join(x for x in (L("Amounts in"), ccy, shown or scale) if x and x != "-")
+    if target and scale and shown and shown != scale:
+        text += f" ({L('converted from')} {scale})"
+    if missing:
+        text += " — " + "; ".join(missing)
+    if page_label and (ccy or scale):
+        text += f" ({L('as read on')} {page_label})"
+    return text, not missing
+
+
+def units_block(source_units: dict | None, target: str | None = None,
+                page_label: str | None = None) -> dict:
+    """The unit as the JSON export carries it: what was detected, what the figures are written in."""
+    src = source_units or {}
+    factor, shown = units_scale(src, target)
+    text, complete = units_caption(src, target, page_label=page_label)
+    return {"currency": src.get("currency") or None, "scale_detected": src.get("units_label") or None,
+            "scale_factor_detected": src.get("scale_factor"), "written_in": shown or None,
+            "conversion_factor": factor, "read_on": page_label, "complete": complete,
+            "caption": text}
+
+
+# ── THE PRINTED FIGURE IS THE CHECK ON THE COMPUTED ONE ───────────────────────────────────────────
+#
+# A total or subtotal the template computes keeps the value its formula computes from its parts;
+# what the filing printed for it is the CHECK (the user's rule — never shown in its place). Every
+# download carries the check beside the figure, from this one evaluation, so no two of them can
+# disagree about which totals hold: the statement workbook in a Check column and on the cell, the
+# flat workbook and the CSV beside the printed row, the JSON as a list.
+CHECK_AGREES, CHECK_DIFFERS = "agrees", "differs"
+CHECK_NOT_PRINTED, CHECK_INCOMPLETE = "not_printed", "incomplete"
+# A TOTAL OR SUBTOTAL WHOSE FORMULA READ NO PART (U2, `rollups.withheld` "unread"): published
+# empty, and the printed figure is carried as its check with nothing computed to hold it against.
+CHECK_UNREAD = "unread"
+# The statuses whose cell is marked (fill + comment): the printed figure contradicts the computed
+# one, or there is no computed figure to show.
+CHECK_MARKED = ("differs", "incomplete", "unread")
+
+
+def calculated_checks(template_def: dict | None, rows: list[dict], bases: list[str] | None = None,
+                      locale: str = "en") -> list[dict]:
+    """One entry per calculated template line and (basis, period) with a computed figure:
+    the computed value and its formula, the printed figure, the difference and the status
+    (`agrees`, `differs`, `not_printed`; `incomplete` where the formula lacks a part it needs —
+    `rollups.Calculated.missing_required`, where the rollups carry it; `unread` for a total whose
+    formula read no part but whose printed figure exists, `rollups.withheld`). A line an analyst
+    answered is settled and is not checked."""
+    if not template_def:
+        return []
+    from app.services.rollups import evaluate_rows, withheld
+
+    by_key: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("canonical_key"):
+            by_key.setdefault(r["canonical_key"], []).append(r)
+    out: list[dict] = []
+    for b in bases or _bases_present(rows):
+        for p in (CURRENT, PRIOR):
+            for key, c in evaluate_rows(template_def, rows, b, p, locale).items():
+                group = by_key.get(key) or []
+                if any(r.get("edited") for r in group):
+                    continue
+                printed = _cell_value(group, b, p) if group else None
+                if not c.computable or c.value is None:
+                    if printed is not None and withheld(c) == "unread":
+                        out.append({"canonical_key": key, "basis": b, "period": p,
+                                    "computed": None, "formula": None, "printed": printed,
+                                    "difference": None, "status": CHECK_UNREAD,
+                                    "missing_parts": []})
+                    continue
+                missing = list(getattr(c, "missing_required", None) or [])
+                if missing:
+                    status = CHECK_INCOMPLETE
+                elif printed is None:
+                    status = CHECK_NOT_PRINTED
+                else:
+                    status = CHECK_AGREES if abs(printed - c.value) <= 0.5 else CHECK_DIFFERS
+                out.append({"canonical_key": key, "basis": b, "period": p,
+                            "computed": c.value, "formula": c.formula, "printed": printed,
+                            "difference": (None if printed is None else printed - c.value),
+                            "status": status, "missing_parts": missing})
+    return out
+
+
+def _check_text(c: dict, slot: str = "") -> str:
+    """One check as a reader of a cell or a column reads it."""
+    head = f"{slot}: " if slot else ""
+    if c["status"] == CHECK_AGREES:
+        return f"{head}printed {c['printed']:,.0f} agrees with the computed figure"
+    if c["status"] == CHECK_DIFFERS:
+        return (f"{head}CHECK FAILS — computed {c['computed']:,.0f}, printed {c['printed']:,.0f} "
+                f"(difference {c['difference']:,.0f})")
+    if c["status"] == CHECK_INCOMPLETE:
+        return (f"{head}not computed — the formula is missing "
+                f"{', '.join(c.get('missing_parts') or ['a part'])}")
+    if c["status"] == CHECK_UNREAD:
+        return (f"{head}not computed — none of the parts this total adds has a figure; "
+                f"printed {c['printed']:,.0f}")
+    return f"{head}computed {c['computed']:,.0f}; the filing prints no figure to check it against"
+
+
+def checks_by_slot(checks: list[dict] | None) -> dict[tuple[str, str, str], dict]:
+    return {(c["canonical_key"], c["basis"], c["period"]): c for c in (checks or [])}
+
+
+# ── WHICH FIGURES ARE IN REVIEW, IN EVERY DOWNLOAD ───────────────────────────────────────────────
+_REVIEW_FILL = "F8CBAD"          # a figure in review (the check's own fill is `_CHECK_FILL`)
+_CHECK_FILL = "FFE699"           # a computed figure the printed one contradicts
+
+
+def _in_review(v: dict | None) -> bool:
+    return bool((v or {}).get("in_review"))
+
+
+def _review_why(v: dict) -> str:
+    return ", ".join(str(w) for w in (v.get("review_reasons") or ())) or "in review"
 
 # Statement titles for the formatted export, localized like the rest of the app. Line-item
 # labels come from the TEMPLATE's label_i18n, so the export is fully template-driven.
@@ -219,13 +429,17 @@ def build_rows_json(rows: list[dict], *, filename: str, disclosures: list[dict] 
                     note_details: list[dict] | None = None, reconciliation: list[dict] | None = None,
                     locale: str = "en", credit_narrative: dict | None = None,
                     netting_rules: list | None = None, coverage: dict | None = None,
-                    template_def: dict | None = None) -> bytes:
+                    template_def: dict | None = None, units: dict | None = None,
+                    checks: list[dict] | None = None) -> bytes:
     """JSON export of a REAL extraction: every line item with its mapping, confidence, any
     edited formula, and the exact source location of each value (sheet/cell or page/bbox),
     plus a derived-analysis block (ratios / disclosures / credit) and the note detail +
     reconciliation — so the JSON carries the same information the UI and the Excel show."""
     from app.services.derived import build_credit_analysis, compute_ratios, localize_disclosures
 
+    from app.services.rollups import node_labels
+
+    labels = node_labels(template_def, locale) if template_def else {}
     disc = localize_disclosures(disclosures or [], locale)
     credit = build_credit_analysis(rows, disc, locale=locale)
     if credit_narrative and credit_narrative.get("text"):
@@ -233,6 +447,9 @@ def build_rows_json(rows: list[dict], *, filename: str, disclosures: list[dict] 
 
     payload = {
         "source_document": filename,
+        # WHAT THE FIGURES ARE IN — the currency and scale detected, what they are written in, and
+        # whether either was not detected (`units_block`). A machine reader had no unit at all.
+        "units": units,
         "line_item_count": len(rows),
         "line_items": [
             {
@@ -275,6 +492,11 @@ def build_rows_json(rows: list[dict], *, filename: str, disclosures: list[dict] 
             # Face-line containment netting (target line net of contained lines) + the formula.
             "netting": _netting_block(rows, netting_rules),
         },
+        # THE PRINTED FIGURE AS THE CHECK ON EVERY COMPUTED TOTAL (`calculated_checks`): the
+        # template line's computed value, its formula, what the filing printed and the difference.
+        # The line items above are the rows as printed; this is what the template computes.
+        "calculated_lines": [{**c, "label": labels.get(c["canonical_key"]) or c["canonical_key"]}
+                             for c in (checks or [])],
         "note_details": note_details or [],
         "reconciliation": reconciliation or [],
         # What these figures were verified against, verbatim from the report the review screen is
@@ -348,10 +570,52 @@ def units_scale(source_units: dict | None, target: str | None) -> tuple[float, s
     return (src / tgt if tgt else 1.0), target
 
 
-def build_rows_xlsx(rows: list[dict], *, filename: str, scale: float = 1.0) -> bytes:
+def _primary_basis(rows: list[dict]) -> str:
+    """The basis the plain Current / Prior columns carry: consolidated where the run has it, else
+    the one basis it has (a company that prints only its own accounts)."""
+    return _bases_present(rows)[0]
+
+
+def _two_slots(values: list[dict], basis: str) -> tuple[dict | None, dict | None, list[dict]]:
+    """``(current, prior, rest)`` for one row's figures of one basis.
+
+    `split_current_prior` asks for values "already filtered to a single basis", and the flat
+    workbook used to hand it every value of the row: a company-only figure landed in the group's
+    Current column (28 of the 50 country filings, up to 257 cells a filing). Filtered here. And
+    a figure whose column is neither the current nor the prior one — an equity matrix's component
+    column, a third year, a column named by a heading that is not a period — is NOT promoted into
+    Current by position: it is returned in `rest`, which the sheet lists under its own heading."""
+    vals = [v for v in values if (v.get("basis") or "consolidated") == basis]
+    named = [v for v in vals if str(v.get("period_label") or "").strip().lower() in (CURRENT, PRIOR)]
+    positional = [v for v in vals if re.fullmatch(r"col[01]", str(v.get("period_label") or ""))]
+    if named:
+        cur, pri = split_current_prior(named)
+    elif positional and len(positional) == len(vals):
+        cur, pri = split_current_prior(positional)
+    else:
+        cur = pri = None
+    shown = {id(cur), id(pri)}
+    return cur, pri, [v for v in vals if id(v) not in shown]
+
+
+def build_rows_xlsx(rows: list[dict], *, filename: str, scale: float = 1.0,
+                    units_text: str | None = None, validation: str | None = None,
+                    checks: list[dict] | None = None) -> bytes:
     """Excel export of a REAL extraction — one row per extracted line item, with mapping,
-    confidence, and the source cell/page of the first value for traceability."""
+    confidence, and the source cell/page of the first value for traceability.
+
+    THE COLUMNS A READER PARSES DO NOT MOVE: # .. Source as before. Current and Prior carry the
+    PRIMARY basis only (`_primary_basis`); what the old sheet put there by mistake is now under its
+    own heading AFTER Source — the company's figures ("Standalone current", "Standalone prior"),
+    the figures of any other column ("Other columns", with each column's heading), the printed-vs-
+    computed check of a calculated line ("Check") — each only where the filing has one. An "About"
+    sheet states the units, the validation status and how many figures are in review."""
     import openpyxl
+    from openpyxl.comments import Comment
+    from openpyxl.styles import PatternFill
+
+    rows = xl_clean(rows)
+    filename = xl_text(filename)
 
     def _sc(v, served=None):
         # A per-share amount or a share count is written exactly as an unconverted figure is.
@@ -360,38 +624,75 @@ def build_rows_xlsx(rows: list[dict], *, filename: str, scale: float = 1.0) -> b
         n = _num(v)
         return round(n * scale) if (n is not None and scale != 1.0) else v
 
+    primary = _primary_basis(rows)
+    others = [b for b in _bases_present(rows) if b != primary]
+    other_label = {b: _BASIS_LABEL.get(b, {}).get("en", b) for b in others}
+    split = [{b: _two_slots(r.get("values") or [], b) for b in [primary, *others]} for r in rows]
+    any_rest = any(rest for sp in split for (_c, _p, rest) in sp.values())
+    by_slot = checks_by_slot(checks)
+    checked_keys = {k for (k, _b, _p) in by_slot}
+
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Extraction"
     headers = ["#", "Line item", "Note", "Mapped to", "Method", "Confidence",
                "Current", "Prior", "Formula", "Source"]
+    for b in others:
+        headers += [f"{other_label[b]} current", f"{other_label[b]} prior"]
+    if any_rest:
+        headers.append("Other columns")
+    with_check = bool(checked_keys & {r.get("canonical_key") for r in rows})
+    if with_check:
+        headers.append("Check")
     ws.append(headers)
     formula_col = headers.index("Formula") + 1
     current_col = headers.index("Current") + 1
+    review_fill = PatternFill("solid", fgColor=_REVIEW_FILL)
+    in_review = 0
     for i, r in enumerate(rows, start=1):
         values = r.get("values") or []
-        cur_v, prior_v = split_current_prior(values)
-        current = (cur_v or {}).get("value")
-        prior = (prior_v or {}).get("value")
+        sp = split[i - 1]
+        cur_v, prior_v, _rest = sp[primary]
         conf = shown_score(r)
-        ws.append([
+        line = [
             i,
             r.get("source_label", ""),
             r.get("note") or "",
             r.get("canonical_key") or "",
             r.get("mapping_method") or "",
             f"{round(conf * 100)}%" if isinstance(conf, (int, float)) else "",
-            _sc(current, cur_v), _sc(prior, prior_v),
+            _sc((cur_v or {}).get("value"), cur_v), _sc((prior_v or {}).get("value"), prior_v),
             r.get("formula") or "",                       # edited-item formula, if any
             _prov_str(values[0].get("provenance")) if values else "",
-        ])
+        ]
+        cells = [(current_col, cur_v), (current_col + 1, prior_v)]
+        for b in others:
+            c2, p2, _ = sp[b]
+            cells += [(len(line) + 1, c2), (len(line) + 2, p2)]
+            line += [_sc((c2 or {}).get("value"), c2), _sc((p2 or {}).get("value"), p2)]
+        if any_rest:
+            rest = [v for (_c, _p, more) in sp.values() for v in more]
+            doubtful = [v for v in rest if _in_review(v)]
+            if doubtful:
+                cells.append((len(line) + 1, doubtful[0]))
+            line.append("; ".join(
+                f"{(other_label.get(v.get('basis')) + ' ') if v.get('basis') in other_label else ''}"
+                f"{v.get('period_display') or v.get('period_label') or ''}: {v.get('value')}"
+                for v in rest))
+        if with_check:
+            key = r.get("canonical_key")
+            line.append(" · ".join(
+                _check_text(c, _col("Current" if p == CURRENT else "Prior", "en"))
+                for p in (CURRENT, PRIOR) if (c := by_slot.get((key, primary, p)))))
+        ws.append(line)
         # A FIGURE IN REVIEW SAYS SO ON ITS OWN CELL, as a comment, so the columns a downstream
         # reader parses do not move (`services.review_state.annotate`, where the rows carry it).
-        for col, served in ((current_col, cur_v), (current_col + 1, prior_v)):
-            if (served or {}).get("in_review"):
-                from openpyxl.comments import Comment
-                ws.cell(ws.max_row, col).comment = Comment(
-                    _in_review_text(served), "FinExtract")
+        for col, served in cells:
+            if _in_review(served):
+                in_review += 1
+                cell = ws.cell(ws.max_row, col)
+                cell.comment = Comment(_in_review_text(served), "FinExtract")
+                cell.fill = review_fill
         # The formula is carried for AUDIT, as the analyst typed it — it is not a live cell.
         # openpyxl promotes any string starting with "=" to a real formula, and this one's
         # references are canonical line-item keys resolved server-side (services/formula.py), not
@@ -401,6 +702,21 @@ def build_rows_xlsx(rows: list[dict], *, filename: str, scale: float = 1.0) -> b
     ws.freeze_panes = "A2"
     for col, width in zip("ABCDEFGHIJ", (5, 34, 8, 28, 12, 11, 14, 14, 18, 16)):
         ws.column_dimensions[col].width = width
+
+    # WHAT THE SHEET'S FIGURES ARE IN AND WHAT WAS CHECKED, on a sheet of its own so the
+    # extraction sheet's first row stays its header.
+    about = wb.create_sheet("About")
+    total_review = sum(1 for r in rows for v in (r.get("values") or []) if _in_review(v))
+    differs = sum(1 for c in (checks or []) if c["status"] == CHECK_DIFFERS)
+    for k, v in (("Source document", filename), ("Units", units_text or ""),
+                 ("Validation", validation or ""),
+                 ("Figures in review", f"{total_review} (marked on their cells: {in_review})"),
+                 ("Computed totals the printed figure contradicts", str(differs)),
+                 ("Current / Prior", f"the {primary} figures"
+                  + (f"; the {', '.join(others)} figures are in their own columns" if others else ""))):
+        about.append([k, v])
+    about.column_dimensions["A"].width = 44
+    about.column_dimensions["B"].width = 90
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -465,6 +781,9 @@ def _csv_columns(rows: list[dict]) -> list[tuple[tuple[str, str], dict]]:
     statement's component columns ("Retained profits", "Translation reserve") in their printed
     order, and what stops ``col10`` sorting in front of ``col3``. ``sorted`` is stable, so the
     basis grouping is applied over that order without disturbing it.
+
+    THE HEADING IS THE COLUMN'S, NOT ITS FIRST ROW'S (`_slot_headings`): the value carried here is
+    the first one read, for its order; the heading is decided over all of the column's figures.
     """
     first: dict[tuple[str, str], dict] = {}
     for r in rows:
@@ -473,7 +792,57 @@ def _csv_columns(rows: list[dict]) -> list[tuple[tuple[str, str], dict]]:
     return sorted(first.items(), key=lambda kv: (_BASIS_ORDER.get(kv[0][0], 2), kv[0][0]))
 
 
-def _csv_headers(cols: list[tuple[tuple[str, str], dict]], locale: str) -> list[str]:
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)")
+#: A heading longer than this is a sentence read off the page, not a column heading.
+_HEADING_MAX = 40
+
+
+def _slot_headings(rows: list[dict]) -> dict[tuple[str, str], str]:
+    """The printed heading of each value column, decided over ALL of the column's figures.
+
+    It was the FIRST figure's `period_display`, so one row read with a wrong heading labelled the
+    whole column: on 21 of the 50 country filings the CSV's columns were headed by a title
+    sentence, a list of dates or the same year twice ("2025 (1)", "2025 (2)"). Now:
+
+    * the heading the most figures of the column carry, a figure on a statement face counting
+      twice a note figure's (the face is what the column is), an empty heading not voting;
+    * a heading that is a sentence — longer than a column heading, or naming more than one year —
+      is cut to its one year, or dropped when it names several;
+    * the current and prior columns of a basis must name two periods, the current the later:
+      when the headings read collide, or run backwards, neither is believed and both are headed by
+      their position, "Current" and "Prior" — the slot is known even where the printed date is not.
+    """
+    votes: dict[tuple[str, str], Counter] = {}
+    for r in rows:
+        weight = 2 if str(r.get("printed_in") or "") == "face" else 1
+        for v in (r.get("values") or []):
+            disp = str(v.get("period_display") or "").strip()
+            if disp:
+                votes.setdefault(_slot_key(v), Counter())[disp] += weight
+    out: dict[tuple[str, str], str] = {}
+    for slot, c in votes.items():
+        heading = c.most_common(1)[0][0]
+        years = sorted(set(_YEAR.findall(heading)))
+        if len(years) > 1:
+            continue
+        if len(heading) > _HEADING_MAX:
+            if not years:
+                continue
+            heading = years[0]
+        out[slot] = heading
+    for basis in {b for (b, _l) in out}:
+        cur, pri = out.get((basis, CURRENT)), out.get((basis, PRIOR))
+        if cur is None or pri is None:
+            continue
+        yc, yp = _YEAR.findall(cur), _YEAR.findall(pri)
+        if cur == pri or (yc and yp and int(yc[0]) <= int(yp[0])):
+            out.pop((basis, CURRENT))
+            out.pop((basis, PRIOR))
+    return out
+
+
+def _csv_headers(cols: list[tuple[tuple[str, str], dict]], locale: str,
+                 headings: dict[tuple[str, str], str] | None = None) -> list[str]:
     """One heading per value column.
 
     A filing that printed a single column of figures gets the plain "Value": there is nothing to
@@ -485,8 +854,11 @@ def _csv_headers(cols: list[tuple[tuple[str, str], dict]], locale: str) -> list[
         return [_col("Value", locale)]
     with_basis = len({basis for (basis, _), _ in cols}) > 1
     names = []
-    for (basis, _label), v in cols:
-        period = str(v.get("period_display") or v.get("period_label") or "").strip()
+    for (basis, label), v in cols:
+        if headings is not None:
+            period = str(headings.get((basis, label)) or label or "").strip()
+        else:
+            period = str(v.get("period_display") or v.get("period_label") or "").strip()
         # `current` / `prior` are POSITIONAL TOKENS the extractor writes when the filing printed no
         # date it could resolve (services/periods.py), not words anyone wrote. Sent through the
         # column vocabulary they become the same headings the flat workbook uses — "Current" and
@@ -503,7 +875,8 @@ def _csv_headers(cols: list[tuple[tuple[str, str], dict]], locale: str) -> list[
     return [f"{n} ({i})" if names.count(n) > 1 else n for i, n in enumerate(names, start=1)]
 
 
-def build_rows_csv(rows: list[dict], *, locale: str = "en", scale: float = 1.0) -> bytes:
+def build_rows_csv(rows: list[dict], *, locale: str = "en", scale: float = 1.0,
+                   units_text: str | None = None, checks: list[dict] | None = None) -> bytes:
     """The whole extraction as a single sheet: one row per line item, one column per figure.
 
     Deliberately the plainest artifact this module produces — no sections, no subtotal styling, no
@@ -522,25 +895,48 @@ def build_rows_csv(rows: list[dict], *, locale: str = "en", scale: float = 1.0) 
     ONE ROW PER PRINTED LINE, never merged by caption. Two different sections legitimately print
     "Total", and adding those together because they read alike would fabricate a figure. A line
     with no figure under a given column leaves that cell empty, which is what the filing did.
+
+    THREE THINGS RIDE BESIDE THE FIGURES, never inside a value column: the unit in the first
+    heading ("Line item [EUR million]", `units_text`); an "In review" column naming the columns of
+    the row whose figure is in review; a "Check" column, for a row on a calculated template line,
+    giving the computed figure the printed one checks (`calculated_checks`). Each is added only
+    when the file has something to put in it, so an ordinary file keeps its shape.
     """
     import csv
 
     cols = _csv_columns(rows)
+    headings = _slot_headings(rows)
     # `or [None]` for a run that extracted no figure at all: the header still promises a Value
     # column, so every row has to carry the cell. A row shorter than the header is what turns a
     # readable file into a parse error three thousand lines in.
     keys = [k for k, _ in cols] or [None]
+    heads = _csv_headers(cols, locale, headings)
+    head_of = dict(zip(keys, heads))
+    with_review = any(_in_review(v) for r in rows for v in (r.get("values") or []))
+    by_slot = checks_by_slot(checks)
+    with_check = bool({k for (k, _b, _p) in by_slot} & {r.get("canonical_key") for r in rows})
     buf = io.StringIO(newline="")
     out = csv.writer(buf, lineterminator="\r\n")
-    out.writerow([_col("Line item", locale), *_csv_headers(cols, locale)])
+    first = _col("Line item", locale) + (f" [{units_text}]" if units_text else "")
+    out.writerow([first, *heads, *(["In review"] if with_review else []),
+                  *(["Check"] if with_check else [])])
     for r in rows:
-        by_slot = {_slot_key(v): v for v in (r.get("values") or [])}
+        by_slot_v = {_slot_key(v): v for v in (r.get("values") or [])}
         label = str(r.get("source_label") or r.get("canonical_key") or "")
         # A per-share amount or a share count is carried as printed whatever units were asked for
         # (`not_money`).
-        out.writerow([_csv_safe(label),
-                      *(_csv_figure((by_slot.get(k) or {}).get("value"),
-                                    1.0 if not_money(by_slot.get(k)) else scale) for k in keys)])
+        line = [_csv_safe(label),
+                *(_csv_figure((by_slot_v.get(k) or {}).get("value"),
+                              1.0 if not_money(by_slot_v.get(k)) else scale) for k in keys)]
+        if with_review:
+            line.append(_csv_safe("; ".join(head_of.get(k, "") for k in keys
+                                            if _in_review(by_slot_v.get(k)))))
+        if with_check:
+            key = r.get("canonical_key")
+            line.append(_csv_safe(" · ".join(
+                _check_text(c, head_of.get(k, k[1])) for k in keys if k is not None
+                if (c := by_slot.get((key, *k))) and by_slot_v.get(k) is not None)))
+        out.writerow(line)
     # utf-8-SIG: the byte-order mark is what makes Excel open the file as UTF-8. Without it Excel
     # on Windows reads a CSV as the system code page, so a Chinese, Arabic or French caption — this
     # product supports all three — arrives as mojibake in the export whose whole content is
@@ -710,7 +1106,9 @@ def build_statement_workbook(rows: list[dict], template_def: dict, *, locale: st
                              scale: float = 1.0, units_caption: str | None = None,
                              credit_narrative: dict | None = None,
                              coverage: dict | None = None,
-                             line_item_set=None) -> bytes:
+                             line_item_set=None, units_complete: bool = True,
+                             statement_pages: dict[str, list[str]] | None = None,
+                             sections_off: set[str] | None = None) -> bytes:
     """A formatted, statement-shaped workbook: one sheet per statement in the template, with
     its sections / subtotals / totals, localized line labels, and consolidated + standalone
     columns side by side, plus Note details / Ratios / Disclosures sheets. Purely
@@ -718,6 +1116,11 @@ def build_statement_workbook(rows: list[dict], template_def: dict, *, locale: st
     import openpyxl
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
+
+    # Everything this builder writes, cleaned once of the characters a workbook cannot hold.
+    rows, disclosures, note_details, reconciliation, credit_narrative = xl_clean(
+        (rows, disclosures, note_details, reconciliation, credit_narrative))
+    filename, units_caption = xl_text(filename), xl_text(units_caption)
 
     # What these figures were verified against, derived once from the report the review screen is
     # served. None means every declarable relation ran and held, and the sheet needs no warning.
@@ -743,6 +1146,8 @@ def build_statement_workbook(rows: list[dict], template_def: dict, *, locale: st
 
     calc = {(b, p): evaluate_rows(template_def, rows, b, p, locale)
             for b in bases for p in ("current", "prior")}
+    # THE PRINTED FIGURE AS THE CHECK, one evaluation for the cells, the Check column and the count.
+    by_check = checks_by_slot(calculated_checks(template_def, rows, bases, locale))
 
     ink = "1f2937"
     section_fill = PatternFill("solid", fgColor="EEF1F6")
@@ -753,13 +1158,14 @@ def build_statement_workbook(rows: list[dict], template_def: dict, *, locale: st
     right = Alignment(horizontal="right")
     num_fmt = "#,##0;(#,##0)"
 
-    # Column layout: Line item | Note | [basis × (Current, Prior)] | Conf | Source
+    # Column layout: Line item | Note | [basis × (Current, Prior)] | Conf | Source | Check
     period_cols = [(b, p) for b in bases for p in ("current", "prior")]
     n_val = len(period_cols)
     first_val = 3                                   # col C
     conf_col = first_val + n_val
     src_col = conf_col + 1
-    last_col = src_col
+    check_col = src_col + 1
+    last_col = check_col
 
     wb = openpyxl.Workbook()
     wb.remove(wb.active)
@@ -799,8 +1205,17 @@ def build_statement_workbook(rows: list[dict], template_def: dict, *, locale: st
         ws.cell(2, 1, _STMT_TITLE.get(stype, {}).get(locale, stype)).font = Font(bold=True, size=13, color=ink)
         nxt = 3
         if units_caption:
-            ws.cell(nxt, 1, units_caption).font = Font(size=9, italic=True, color="6B7280")
+            # In amber when the currency or the scale was not detected (`units_caption`).
+            ws.cell(nxt, 1, units_caption).font = Font(
+                size=9, italic=True, bold=not units_complete,
+                color="6B7280" if units_complete else "B54708")
             nxt += 1
+        # WHAT THIS SHEET HOLDS, said above it and written once the lines are out (`stats`): how
+        # many of the template's lines carry a figure, how many figures are in review, how many
+        # computed totals the printed figure contradicts. A sheet with NO figure says why, in red:
+        # a template-shaped sheet of empty cells looked exactly like a complete statement.
+        status_row = nxt
+        nxt += 1
         if banner:
             # Above the figures, not on a sheet of its own: a reader who opens the balance sheet and
             # scrolls has to pass it. A workbook whose arithmetic was never checked looked exactly
@@ -823,7 +1238,8 @@ def build_statement_workbook(rows: list[dict], template_def: dict, *, locale: st
             cell.fill = band_fill
             ws.merge_cells(start_row=hb, start_column=c0, end_row=hb, end_column=c0 + 1)
             ws.cell(hb, c0 + 1).fill = band_fill
-        for col, name in [(1, "Line item"), (2, "Note"), (conf_col, "Conf"), (src_col, "Source")]:
+        for col, name in [(1, "Line item"), (2, "Note"), (conf_col, "Conf"), (src_col, "Source"),
+                          (check_col, "Check")]:
             hcell = ws.cell(hc, col, _col(name, locale)); hcell.font = Font(bold=True, size=9, color="5A6472")
         for (b, p) in period_cols:
             ci = first_val + period_cols.index((b, p))
@@ -831,9 +1247,14 @@ def build_statement_workbook(rows: list[dict], template_def: dict, *, locale: st
             hcell.font = Font(bold=True, size=9, color="5A6472"); hcell.alignment = right
 
         r = hc + 1
+        stats = Counter()
         r = _emit_nodes(ws, stmt.get("sections", []), by_key, period_cols, first_val, conf_col,
                         src_col, locale, r, section_fill, total_fill, thin_top, dbl_top, right,
-                        num_fmt, ink, scale, calc, links, measured)
+                        num_fmt, ink, scale, calc, links, measured,
+                        check_col=check_col, by_check=by_check, stats=stats)
+        _write_sheet_status(ws, status_row, stats, stype, locale,
+                            (statement_pages or {}).get(stype),
+                            stype in set(sections_off or ()))
 
         ws.freeze_panes = ws.cell(hc + 1, 1)
         ws.column_dimensions["A"].width = 46
@@ -842,6 +1263,7 @@ def build_statement_workbook(rows: list[dict], template_def: dict, *, locale: st
             ws.column_dimensions[get_column_letter(first_val + i)].width = 14
         ws.column_dimensions[get_column_letter(conf_col)].width = 7
         ws.column_dimensions[get_column_letter(src_col)].width = 16
+        ws.column_dimensions[get_column_letter(check_col)].width = 40
 
     if not any_sheet:                                # nothing extracted → a friendly stub sheet
         ws = wb.create_sheet("Extraction")
@@ -852,6 +1274,11 @@ def build_statement_workbook(rows: list[dict], template_def: dict, *, locale: st
     _add_analysis_sheets(wb, rows, disclosures or [], note_details or [], locale,
                          reconciliation or [], include, credit_narrative,
                          template_def=template_def)
+
+    # EVERY FIGURE IN REVIEW, one row each, on a sheet of its own — the ones on a template line
+    # are also marked on their cells; this list holds the rest too (a row on no template line, an
+    # internal part), which no statement sheet can show.
+    _add_review_sheet(wb, rows)
 
     if LINE_ITEMS_SHEET in wb.sheetnames:
         wb.move_sheet(LINE_ITEMS_SHEET, offset=len(wb.sheetnames))
@@ -1250,15 +1677,16 @@ def _emit_disclosure_working(ws, d: dict, ri: int, wrap, num_fmt, right) -> int:
     return ri
 
 
-#: The fill of a value cell whose computed figure the document's printed figure contradicts, or
-#: whose formula is missing a part it needs — the printed-vs-computed check, visible on the cell.
-_CHECK_FILL = "FFE699"
 
 
 def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, locale, r,
                 section_fill, total_fill, thin_top, dbl_top, right, num_fmt, ink, scale=1.0,
-                calc=None, links=None, measured=None):
-    from openpyxl.styles import Alignment, Font
+                calc=None, links=None, measured=None, *, check_col=None, by_check=None,
+                stats=None):
+    from openpyxl.comments import Comment
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    stats = stats if stats is not None else Counter()
 
     for node in nodes:
         role = node.get("role")
@@ -1295,7 +1723,8 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
             for child in node.get("children", []):
                 r = _emit_nodes(ws, [child], by_key, period_cols, first_val, conf_col, src_col,
                                 locale, r, section_fill, total_fill, thin_top, dbl_top, right,
-                                num_fmt, ink, scale, calc, links, measured)
+                                num_fmt, ink, scale, calc, links, measured, check_col=check_col,
+                                by_check=by_check, stats=stats)
             continue
 
         is_bold = role in ("subtotal", "total")
@@ -1305,12 +1734,15 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
         ws.cell(r, 2, (row or {}).get("note") or "")
 
         calc_notes: list[str] = []
-        check_cells: list = []
+        marked: list[tuple] = []            # (cell, fill colour, comment text) — applied last
+        check_texts: list[str] = []
+        any_figure = False
+        stats["lines"] += 1
         for (b, p) in period_cols:
             ci = first_val + period_cols.index((b, p))
             printed = _cell_value(group, b, p)
             computed = ((calc or {}).get((b, p), {}) or {}).get(key)
-            check_note = None          # the printed-vs-computed CHECK, written on the cell itself
+            check = (by_check or {}).get((key, b, p))
             from app.services.rollups import withheld
             why = withheld(computed) if not (row or {}).get("edited") else None
             if why == "unread":
@@ -1319,22 +1751,20 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
                 val = None
                 label_p = _col("Current" if p == "current" else "Prior", locale)
                 if printed is not None:
-                    check_note = (f"{label_p}: not computed — none of the parts this total adds "
-                                  f"has a figure; the document printed {printed:,.0f}.")
-                    calc_notes.append(check_note)
+                    calc_notes.append(f"{label_p}: not computed — none of the parts this total "
+                                      f"adds has a figure; the document printed {printed:,.0f}.")
             elif why == "incomplete":
-                # THE FORMULA IS MISSING A PART IT NEEDS: the cell is left empty — neither the
-                # partial sum nor the printed figure, which is the check, not a substitute.
+                # (lane D) THE FORMULA IS MISSING A PART IT NEEDS: the cell is left empty — neither
+                # the partial sum nor the printed figure, which is the check, not a substitute.
                 val = None
                 label_p = _col("Current" if p == "current" else "Prior", locale)
                 labels = {comp.canonical_key: comp.label for comp in computed.components}
                 missing = ", ".join(" or ".join(labels.get(k, k) for k in m.split(" | "))
                                     for m in computed.missing_required)
-                check_note = (f"{label_p}: not computed — the formula needs {missing}, which has "
-                              f"no figure. The parts read come to {computed.value:,.0f}"
-                              + (f"; the document printed {printed:,.0f}." if printed is not None
-                                 else "."))
-                calc_notes.append(check_note)
+                calc_notes.append(
+                    f"{label_p}: not computed — the formula needs {missing}, which has "
+                    f"no figure. The parts read come to {computed.value:,.0f}"
+                    + (f"; the document printed {printed:,.0f}." if printed is not None else "."))
             elif computed is not None and computed.computable and not (row or {}).get("edited"):
                 # A calculated line carries its computed figure. The printed one is recorded in
                 # the comment, and named as a difference when it disagrees.
@@ -1344,10 +1774,6 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
                 if printed is not None and abs(printed - val) > 0.5:
                     bits.append(f"document printed {printed:,.0f} "
                                 f"(difference {printed - val:,.0f})")
-                    # THE CHECK ON THE CELL, not only on the label: a reader of the figure sees
-                    # that the filing printed another one.
-                    check_note = (f"{label_p}: check failed — computed {val:,.0f}, the document "
-                                  f"printed {printed:,.0f} (difference {printed - val:,.0f}).")
                 elif printed is not None:
                     bits.append(f"agrees with the printed {printed:,.0f}")
                 else:
@@ -1364,10 +1790,33 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
 
             cell = ws.cell(r, ci, val)
             cell.number_format = line_fmt
-            if check_note:
-                from openpyxl.comments import Comment
-                cell.comment = Comment(check_note, "FinExtract")
-                check_cells.append(cell)
+            any_figure = any_figure or val is not None
+            # (lane F) THE CELL ITSELF SAYS WHAT IS IN DOUBT, not only the label's comment: a figure
+            # of the line in review for this column, and a computed total its printed figure
+            # contradicts, or that its formula could not complete (lane D).
+            slot = _col("Current" if p == "current" else "Prior", locale)
+            if len(period_cols) > 2:
+                slot = f"{_BASIS_LABEL.get(b, {}).get(locale, b)} {slot}"
+            notes_here = []
+            doubtful = [v for x in group for v in (x.get("values") or ())
+                        if _in_review(v) and (v.get("basis") or "consolidated") == b
+                        and v.get("period_label") == p]
+            fill = None
+            if doubtful and val is not None:
+                stats["in_review"] += 1
+                notes_here.append("In review: " + "; ".join(dict.fromkeys(
+                    _review_why(v) for v in doubtful)))
+                fill = _REVIEW_FILL
+            if check is not None and check["status"] in CHECK_MARKED:
+                stats["check_" + check["status"]] += 1
+                notes_here.append(_check_text(check, slot))
+                fill = _CHECK_FILL
+            if check is not None:
+                check_texts.append(("✓ " if check["status"] == CHECK_AGREES else
+                                    "✗ " if check["status"] == CHECK_DIFFERS else "")
+                                   + _check_text(check, slot))
+            if notes_here:
+                marked.append((cell, fill, "\n".join(notes_here)))
 
             # LINKED TO THE LINE ITEMS SHEET AS A HYPERLINK, KEEPING THE FIGURE IN THE CELL.
             #
@@ -1445,20 +1894,93 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
             from openpyxl.comments import Comment
             lab.comment = Comment("\n\n".join(calc_notes), "FinExtract")
 
+        if any_figure:
+            stats["with_figure"] += 1
+        if check_col and check_texts:
+            cc = ws.cell(r, check_col, " · ".join(check_texts))
+            cc.font = Font(size=9, color="B42318" if any(t.startswith("✗") for t in check_texts)
+                           else "6B7280")
+        last = check_col or src_col
         if role == "subtotal":
-            for c in range(1, src_col + 1):
+            for c in range(1, last + 1):
                 ws.cell(r, c).border = thin_top
         elif role == "total":
-            for c in range(1, src_col + 1):
+            for c in range(1, last + 1):
                 ws.cell(r, c).border = dbl_top
                 ws.cell(r, c).fill = total_fill
-        # THE CHECK IS MARKED ON THE CELL, last, so a total's row fill does not hide it.
-        if check_cells:
-            from openpyxl.styles import PatternFill
-            for cell in check_cells:
-                cell.fill = PatternFill("solid", fgColor=_CHECK_FILL)
+        # MARKED LAST, so a total's row fill does not hide the cell's own colour.
+        for cell, fill, text in marked:
+            cell.comment = Comment(text, "FinExtract")
+            if fill:
+                cell.fill = PatternFill("solid", fgColor=fill)
         r += 1
     return r
+
+
+_STMT_WORDS = {"balance_sheet": "balance sheet", "profit_and_loss": "income statement",
+               "cash_flow": "cash flow statement"}
+
+
+def _write_sheet_status(ws, row: int, stats: Counter, stype: str, locale: str,
+                        pages: list[str] | None, switched_off: bool) -> None:
+    """The line under a statement sheet's title saying what the sheet holds — and, for a sheet
+    with no figure at all, why (in red): its section switched off on Page Scope, no page read as
+    the statement, or the pages read as it giving no figure a line of the template."""
+    from openpyxl.styles import Font
+
+    lines, filled = stats.get("lines", 0), stats.get("with_figure", 0)
+    words = _STMT_WORDS.get(stype, stype.replace("_", " "))
+    if filled == 0:
+        if switched_off:
+            why = "its section is switched off on Page Scope"
+        elif not pages:
+            why = f"no page of the filing was read as the {words}"
+        else:
+            listed = ", ".join(pages[:8]) + (f" and {len(pages) - 8} more" if len(pages) > 8 else "")
+            why = (f"{listed} {'was' if len(pages) == 1 else 'were'} read as the {words}, but no "
+                   f"figure on {'it' if len(pages) == 1 else 'them'} reached a line of this template")
+        cell = ws.cell(row, 1, f"No figure of this statement was read: {why}. The lines below "
+                               f"are the template's, all empty.")
+        cell.font = Font(bold=True, size=9, color="B42318")
+        return
+    bits = [f"Figures on {filled} of {lines} lines"]
+    if stats.get("in_review"):
+        bits.append(f"{stats['in_review']} in review (orange)")
+    if stats.get("check_differs"):
+        bits.append(f"{stats['check_differs']} computed total(s) the printed figure contradicts "
+                    f"(yellow; see the Check column)")
+    if stats.get("check_incomplete"):
+        bits.append(f"{stats['check_incomplete']} total(s) not computed: a part is missing")
+    if stats.get("check_unread"):
+        bits.append(f"{stats['check_unread']} total(s) not computed: none of their parts was read "
+                    f"(the printed figure is the check)")
+    ws.cell(row, 1, " · ".join(bits) + ".").font = Font(size=9, color="6B7280")
+
+
+def _add_review_sheet(wb, rows: list[dict]) -> None:
+    """An "In review" sheet: every figure `review_state.annotate` marked, one row each, with its
+    line, caption, column, figure, page and reasons. Nothing is added when no figure is in review."""
+    from openpyxl.styles import Font, PatternFill
+
+    found = [(r, v) for r in rows for v in (r.get("values") or ()) if _in_review(v)]
+    if not found:
+        return
+    ws = wb.create_sheet("In review")
+    head = ["Mapped to", "Line item", "Basis", "Period", "Figure", "Source", "Why"]
+    ws.append(head)
+    for i in range(1, len(head) + 1):
+        c = ws.cell(1, i)
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="243044")
+    for r, v in found:
+        ws.append([r.get("canonical_key") or "", r.get("source_label") or "",
+                   v.get("basis") or "consolidated",
+                   v.get("period_display") or v.get("period_label") or "",
+                   _num(v.get("value")) if _num(v.get("value")) is not None else v.get("value"),
+                   _prov_str(v.get("provenance")), _review_why(v)])
+    ws.freeze_panes = "A2"
+    for col, width in zip("ABCDEFG", (40, 40, 13, 16, 16, 10, 60)):
+        ws.column_dimensions[col].width = width
 
 
 def _in_review_text(value: dict) -> str:

@@ -103,6 +103,12 @@ DEFAULT_OUTPUT_TOKENS = 128_000
 #: real cost of a page.
 PAGE_PICTURE_TOKENS = 4_800
 
+#: A part over the request cap is first sent with its pictures resampled (`build_parts`): those
+#: above this resolution go down to `SHRINK_TO_DPI`, as JPEG of this quality.
+SHRINK_ABOVE_DPI = 200
+SHRINK_TO_DPI = 150
+SHRINK_QUALITY = 80
+
 
 # ── which pages, in which parts ────────────────────────────────────────────────────────────────
 
@@ -275,17 +281,51 @@ def build_parts(raw: bytes, pages: list[int], *, max_pages: int, max_request_byt
     dropped: list[int] = []
     src = fitz.open(stream=raw, filetype="pdf")
     try:
-        def make(chunk: list[int]) -> bytes:
+        def make(chunk: list[int], shrink: bool = False) -> bytes:
             out = fitz.open()
             try:
                 for first, last in _runs(chunk):
-                    # Without links and annotations: the model reads the page, and a link to a
-                    # page not in the part is broken anyway (MuPDF says so on stdout).
+                    # Without links, annotations and FORM FIELDS: the model reads the page, and a
+                    # link to a page not in the part is broken anyway (MuPDF says so on stdout).
+                    # Form fields (widgets) are annotations too, but `annots=False` does not stop
+                    # them: insert_pdf copies them separately, grafting each field's whole parent
+                    # chain, and on a file whose fields form a deep tree MuPDF runs out of its
+                    # exception stack ("FzErrorLimit: exception stack overflow") — Eni's annual
+                    # report (1,440 fields) and Air Astana's could not be cut at all, so the
+                    # whole-PDF route never sent them. A field's printed text is in the page
+                    # content where a report prints it; an empty field adds nothing to read.
                     out.insert_pdf(src, from_page=first, to_page=last, links=False,
-                                   annots=False)
+                                   annots=False, widgets=False)
+                if shrink:
+                    # PICTURES AT THE RESOLUTION THE MODEL READS THEM AT. A page reaches the model
+                    # as its text and a picture of the page well under 200 dpi, so a photograph
+                    # embedded at 300 dpi adds bytes and nothing the model can see. Only for a part
+                    # over the request cap (`fit`), and before it is halved: CNQ, Novo Nordisk and
+                    # Dangote fit in one notes part instead of 2 to 4 (20.7 -> 4.2 MB, 41.1 -> 10.3,
+                    # 27.9 -> 17.8 as base64), with every page's text unchanged. Line art and
+                    # black-and-white images are left alone.
+                    out.rewrite_images(dpi_threshold=SHRINK_ABOVE_DPI, dpi_target=SHRINK_TO_DPI,
+                                       quality=SHRINK_QUALITY, bitonal=False)
                 return out.tobytes(garbage=3, deflate=True)
             finally:
                 out.close()
+
+        sharp: dict[int, bool] = {}
+
+        def has_sharp_pictures(held: list[int]) -> bool:
+            """Whether any page held draws a picture above `SHRINK_ABOVE_DPI` — the only bytes the
+            resampling can take off. Nornickel's 5,250 picture tiles are at 144 dpi: resampling
+            them took 48 s for 8% of the bytes, so a part without such a picture is not tried."""
+            for p in held:
+                if p not in sharp:
+                    page = src[p]
+                    sharp[p] = any(
+                        (box := fitz.Rect(info["bbox"])).width > 0
+                        and info["width"] / (box.width / 72) > SHRINK_ABOVE_DPI
+                        for info in page.get_image_info())
+                if sharp[p]:
+                    return True
+            return False
 
         def over_window(held: list[int]) -> bool:
             return windowed and cost(held) > max_input_tokens
@@ -303,6 +343,8 @@ def build_parts(raw: bytes, pages: list[int], *, max_pages: int, max_request_byt
                     dropped.append(chunk[0])       # one page the window cannot hold
                 return
             part = Part(pages=held, pdf=make(held))
+            if part.b64_bytes + overhead_bytes > max_request_bytes and has_sharp_pictures(held):
+                part = Part(pages=held, pdf=make(held, shrink=True))
             if part.b64_bytes + overhead_bytes <= max_request_bytes:
                 parts.append(part)
                 return

@@ -83,6 +83,13 @@ def whole_pdf_pipeline() -> Pipeline:
         # without an extraction is not given it.
         return Pipeline(stages=stages)
     stages.insert(at + 1, WholePdfStage())
+    # THE RULES READ EVERY PAGE BESIDE THE MODEL (Page Scope option 2): the guards that check a
+    # model figure against the rules' cell — the same figure twice, the sign of the rules' cell,
+    # locating the figure — need the rules to have read the page the figure is on, and a section
+    # switched off on Page Scope was not read. The extraction keeps what Page Scope would have left
+    # out (`ctx.page_scope_deferred`), and a fallback to the rules drops it again
+    # (`stages.whole_pdf.honour_page_scope`), so the rules route still honours Page Scope.
+    stages[at].read_every_page_beside_the_model = True
     return Pipeline(stages=stages)
 
 

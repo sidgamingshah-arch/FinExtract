@@ -171,10 +171,12 @@ class WholePdfStage:
             max_pages = _PAGES_UNDER_A_MILLION
         scope = _page_scope(ctx)
         if scope:
-            # EVERY PAGE GOES AND EVERY LINE IS ASKED, whatever the Page Scope screen says: it
-            # narrowed the rules' reading above (`pdf_extract`), and only that.
-            ctx.log(f"whole_pdf:page_scope_not_applied({scope}) — every page is sent and every "
-                    f"line asked; Page Scope narrows only what the rules read")
+            # EVERY PAGE GOES AND EVERY LINE IS ASKED, whatever the Page Scope screen says — and the
+            # rules read every page beside the model (`stages.extract._defer_page_scope`); Page
+            # Scope applies only if this route falls back to the rules (`honour_page_scope`).
+            ctx.log(f"whole_pdf:page_scope_not_applied({scope}) — every page is sent, every "
+                    f"line asked and every page read by the rules; Page Scope applies only to a "
+                    f"fallback to the rules route")
         try:
             plan = W.plan(doc, ctx.raw_bytes, ctx.line_items, max_pages=max_pages,
                           max_request_bytes=int(ex.whole_pdf_max_request_mb) * 1024 * 1024,
@@ -275,8 +277,14 @@ class WholePdfStage:
         # (`services.unread_pages.sections_left_unread`, in the structural stage and in the API's
         # recompute, which reads it off the stored run).
         answered_keys = set().union(*asked.answered.values())
-        statements_read = sorted({W.statement_of(it) for it in lines if it.key in answered_keys}
-                                 & ACTIVE_STATEMENTS)
+        statements_read = {W.statement_of(it) for it in lines if it.key in answered_keys}
+        deferred = getattr(ctx, "page_scope_deferred", None)
+        if deferred:
+            # THE RULES READ EVERY PAGE BESIDE THE MODEL: a switched-off statement was read by them
+            # (and fills a slot the model left empty), so it is not "not read" either.
+            statements_read |= set(deferred.get("sections_off") or ())
+            ctx.page_scope_deferred = None
+        statements_read = sorted(statements_read & ACTIVE_STATEMENTS)
 
         statuses: dict[str, int] = {}
         for r in merged.values():
@@ -624,6 +632,45 @@ def _page_scope(ctx) -> str:
 
 def _fallback(doc, ctx, reason: str):
     ctx.log(f"whole_pdf:fallback({reason}) — the filing is read by the rules route")
+    return honour_page_scope(doc, ctx)
+
+
+def honour_page_scope(doc, ctx):
+    """THE RULES ROUTE HONOURS PAGE SCOPE, ALSO AFTER A FALLBACK. On this route the rules read
+    every page (`stages.extract._defer_page_scope`), so the guards that check a model figure
+    against the rules' cell work for a section switched off on Page Scope too. When the model route
+    falls back, what Page Scope leaves out is dropped here before any rules stage runs: the rows of
+    a page out of the page selection or read only for a switched-off section, the rows of a
+    switched-off statement on a page it shares, the note tables when the notes are switched off
+    (or all of whose pages are out), and the pages are recorded unread exactly as the extraction
+    records them. Nothing happens on a run that deferred nothing."""
+    d = getattr(ctx, "page_scope_deferred", None)
+    if not d:
+        return doc
+    ctx.page_scope_deferred = None
+    off, gone = set(d.get("sections_off") or ()), set(d.get("dropped_pages") or ())
+    where = d.get("rows") or {}
+    kept, rows_dropped = [], 0
+    for li in doc.line_items:
+        page, statement = where.get(str(li.id), (None, None))
+        if page in gone or (statement and statement in off):
+            rows_dropped += 1
+            continue
+        kept.append(li)
+    doc.line_items = kept
+    before = len(doc.notes)
+    if "notes" in off:
+        doc.notes = []
+    else:
+        doc.notes = [t for t in doc.notes
+                     if not (t.source_pages and set(t.source_pages) <= gone)]
+    already = {(e.get("page"), e.get("reason")) for e in doc.unread_pages or ()}
+    doc.unread_pages = [*[e for e in d.get("unread") or ()
+                          if (e.get("page"), e.get("reason")) not in already],
+                        *(doc.unread_pages or [])]
+    ctx.log(f"whole_pdf:fallback:page_scope_honoured rows_dropped={rows_dropped} "
+            f"note_tables_dropped={before - len(doc.notes)} pages_unread={len(d.get('unread') or ())} "
+            f"sections_off={sorted(off)}")
     return doc
 
 

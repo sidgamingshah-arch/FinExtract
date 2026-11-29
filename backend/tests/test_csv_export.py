@@ -324,8 +324,10 @@ def test_the_route_carries_every_figure_the_run_extracted(client):
     expected = sorted(v["value"] for row in rows for v in (row["values"] or [])
                       if v.get("value") is not None)
     table = _read(client.get(f"/api/v1/documents/{doc_id}/export",
-                             params={"fmt": "csv"}).content)[1:]
-    got = sorted(cell for row in table for cell in row[1:] if cell)
+                             params={"fmt": "csv"}).content)
+    # The value columns only: "In review" and "Check" ride beside the figures (`build_rows_csv`).
+    value_cols = [i for i, h in enumerate(table[0]) if i and h not in ("In review", "Check")]
+    got = sorted(row[i] for row in table[1:] for i in value_cols if row[i])
     assert expected and got == expected
 
 

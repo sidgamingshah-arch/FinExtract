@@ -357,17 +357,19 @@ def extract(monkeypatch):
 
 def test_a_balance_sheet_switched_off_on_page_scope_is_read_asked_and_checked(extract):
     """End to end on a three-page filing, the balance sheet switched off on the Page Scope
-    screen: the rules leave its page unread, the model is sent it and asked its lines, the page is
-    not reported unread, and the balance sheet's checks run on the model's figures."""
+    screen: THE RULES READ IT TOO, beside the model (Page Scope applies only to a fallback to the
+    rules, `stages.whole_pdf.honour_page_scope`), the model is sent it and asked its lines, the
+    page is not reported unread, and the balance sheet's checks run on the model's figures."""
     provider = _Scripted()
     doc, ctx = extract(provider, _filing([["Annual Report 2024 - Example Corp"], _SHEET,
                                           _note(5)]),
                        sections_off={"balance_sheet"})
-    assert any(line.startswith("extract:sections_off=['balance_sheet']") for line in ctx.logs)
+    assert any(line.startswith("extract:page_scope_deferred(") for line in ctx.logs)
+    assert not any(line.startswith("extract:sections_off=") for line in ctx.logs)
     assert ctx.mapping_strategy == "whole_pdf"
     assert ctx.whole_pdf["pages_sent"] == [1, 2, 3]
-    assert ctx.whole_pdf["pages_the_rules_did_not_read"] == [2]     # the rules skipped it…
-    assert doc.unread_pages == []                                   # …the model did not
+    assert ctx.whole_pdf["pages_the_rules_did_not_read"] == []      # the rules read it…
+    assert doc.unread_pages == []                                   # …and so did the model
     assert "balance_sheet" in ctx.whole_pdf["statements_read"]
     asked = "".join(m["content"] for m in provider.sent)
     assert "- bs_ca__cash_and_cash_equivalents:" in asked
@@ -381,13 +383,13 @@ def test_a_balance_sheet_switched_off_on_page_scope_is_read_asked_and_checked(ex
     assert not any("structural:statements_not_read" in line for line in ctx.logs)
 
 
-def test_a_page_whose_every_part_failed_stays_unread(extract):
-    """SENT IS NOT READ. Only the balance sheet chosen on Page Scope, three pages a request: the
-    parts are [cover, balance sheet, note 5], [balance sheet, note 6, note 7], [balance sheet,
-    note 8] and the balance sheet alone. Every request to part 2 fails. The run goes on — the
-    balance sheet is answered in the statements-alone part — but notes 6 and 7 were read by
-    nobody: the rules left them out of the selection and the model never answered. They stay on
-    the run's unread pages; the pages of the parts that answered come off."""
+def test_a_page_whose_every_part_failed_is_still_read_by_the_rules(extract):
+    """Only the balance sheet chosen on Page Scope, three pages a request: the parts are [cover,
+    balance sheet, note 5], [balance sheet, note 6, note 7], [balance sheet, note 8] and the
+    balance sheet alone. Every request to part 2 fails. The run goes on — the balance sheet is
+    answered in the statements-alone part — and notes 6 and 7, which the model never answered, were
+    READ BY THE RULES, which read every page on this route (Page Scope option 2): no page is
+    unread. (Before, the rules honoured the page selection here and the two pages stayed unread.)"""
     provider = _Scripted(fail_part=2)
     doc, ctx = extract(provider, _filing([["Annual Report 2024 - Example Corp"], _SHEET,
                                           _note(5), _note(6), _note(7), _note(8)]),
@@ -397,9 +399,8 @@ def test_a_page_whose_every_part_failed_stays_unread(extract):
     wp = ctx.whole_pdf
     assert wp["pages_per_part"] == [3, 3, 2, 1]
     assert sorted({f["part"] for f in wp["requests_failed"]}) == [2]
-    assert sorted(wp["pages_the_rules_did_not_read"]) == [1, 3, 4, 5, 6]
-    assert [(e["page"], e["reason"]) for e in doc.unread_pages] == [(4, "out_of_scope"),
-                                                                     (5, "out_of_scope")]
+    assert wp["pages_the_rules_did_not_read"] == []
+    assert doc.unread_pages == []
     assert "balance_sheet" in wp["statements_read"]
 
 
@@ -475,3 +476,27 @@ def test_page_scope_says_the_whole_pdf_goes_only_when_a_run_would_send_it(client
     assert flag(True, "stub") is False
     assert flag(True, _TextOnly.id) is False
     assert flag(False, _TakesFiles.id) is False
+
+
+class _Down(_Scripted):
+    """The model route is down: every request fails, and the run falls back to the rules."""
+    id = "scripted-down"
+
+    def complete_structured(self, **kw):
+        self.sent.append(kw["messages"][0])
+        raise RuntimeError("HTTP 503: service unavailable")
+
+
+def test_a_fallback_to_the_rules_still_honours_page_scope(extract):
+    """PAGE SCOPE OPTION 2, the other half: the rules read every page beside the model, and when
+    the model route falls back they are left as Page Scope says — the switched-off balance sheet's
+    rows dropped, its page recorded unread for a switched-off section, and its checks skipped as
+    not read — exactly as a rules run with the balance sheet switched off reads it."""
+    doc, ctx = extract(_Down(), _filing([["Annual Report 2024 - Example Corp"], _SHEET,
+                                         _note(5)]),
+                       sections_off={"balance_sheet"})
+    assert any(line.startswith("whole_pdf:fallback(") for line in ctx.logs)
+    assert any(line.startswith("whole_pdf:fallback:page_scope_honoured") for line in ctx.logs)
+    assert not [li for li in doc.line_items if (li.canonical_key or "").startswith("bs_")]
+    assert [(e["page"], e["reason"]) for e in doc.unread_pages] == [(2, "section_off")]
+    assert any("structural:statements_not_read=balance_sheet" in line for line in ctx.logs)

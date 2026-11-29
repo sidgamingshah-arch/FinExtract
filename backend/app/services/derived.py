@@ -687,7 +687,11 @@ def _snippet(text: str, match: re.Match) -> str:
         elif break_.start() >= match.end():
             end = break_.start()
             break
-    return re.sub(r"\s+", " ", text[start:end]).strip()
+    # A C0 CONTROL CHARACTER IS A GLYPH THE TEXT LAYER COULD NOT NAME (a symbol-font bullet as
+    # \x07, a leader as \x08), standing between two words: read as the space it stands for, so
+    # the snippet the screen, the JSON and the workbook show is text (`export.xl_text` guards the
+    # workbook for runs stored before this).
+    return re.sub(r"[\s\x00-\x08\x0b\x0c\x0e-\x1f]+", " ", text[start:end]).strip()
 
 
 def scan_disclosures(pages: list[tuple[int, str]], locale: str = "en",

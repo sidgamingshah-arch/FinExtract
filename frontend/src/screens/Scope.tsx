@@ -139,9 +139,10 @@ export default function ScopeScreen() {
   const chosen = sections.find((s) => s.id === chosenId) ?? null;
   const read = data.read ?? data.focused;
   // THE WHOLE PDF GOES TO THE MODEL (`extraction.whole_pdf_to_model`, and a provider that takes a
-  // file): every page is sent and every line asked, whatever is chosen here, so what this screen
-  // says it reads and switches off is what THE RULES read, and switching every section off does
-  // not stop a run.
+  // file): every page is sent and every line asked, and the rules read every page beside the
+  // model (Page Scope option 2), whatever is chosen here. What this screen says it reads and
+  // switches off applies only if the model route falls back to the rules, and switching every
+  // section off does not stop a run.
   const wholePdf = paged && !!data.whole_pdf;
   const cardOf = (no: number) => cards.find((c) => c.no === no);
   // The page shown large. On a wide screen there always is one: the chosen section's first page,
@@ -436,8 +437,9 @@ export default function ScopeScreen() {
           </div>
         )}
       </div>
-      {/* WITH THE WHOLE PDF ON, nothing here cuts what the model is sent: every page goes and
-          every line is asked. Said above the sections, before a person chooses any. */}
+      {/* WITH THE WHOLE PDF ON, nothing here cuts what the model is sent or what the rules read
+          beside it; it applies on a fallback to the rules. Said above the sections, before a
+          person chooses any. */}
       {wholePdf && (
         <div style={{ marginTop: -4, marginBottom: 14 }}>
           <Note testid="scope-whole-pdf">{t("sc.wholePdf")}</Note>

@@ -756,9 +756,18 @@ below is not in it. **On**, the run assembles `whole_pdf_pipeline()` — the sam
 2. `stages/whole_pdf.py` sends the PDF **file itself** to the model, not text the app read out of
    it — **every page, and every line is asked** (`services/whole_pdf.py::pages_to_send`, `plan`),
    whatever the page classifier found and whatever is set on the Page Scope screen. **Page Scope
-   affects only the rules route**: on this route it narrows what the rules read beside the model
-   (`extract`), which checks the model's figures, fills the lines it leaves empty and is the
-   fallback, and the run log says so (`whole_pdf:page_scope_not_applied`). It used to send the
+   applies only if the model route falls back to the rules** (option 2, the user's choice): on
+   this route the rules also read EVERY page beside the model (`core/pipeline.py` marks the
+   route's `ExtractStage` `read_every_page_beside_the_model`; `stages/extract.py::_defer_page_scope`
+   keeps the selection on `ctx.page_scope_deferred`, and `services/pdf_extract.py` records each
+   row's page and statement instead of narrowing), so the model's figures are checked against the
+   rules' cells on every page and a switched-off statement is still read. On ANY fallback
+   (`stages/whole_pdf.py::_fallback` → `honour_page_scope`) the rows of a page Page Scope leaves
+   out, the rows of a switched-off statement on a shared page and the note tables when notes are
+   off are dropped, and the unread-page entries the extraction would have written are recorded,
+   before any rules stage runs — the fallback reads what the rules route would read. The rules
+   route (switch off) is untouched. Until this change Page Scope narrowed what the rules read
+   beside the model too (`whole_pdf:page_scope_not_applied`). It used to send the
    pages the classifier found to be statements and notes (`whole_pdf_pages = "statements"`, the
    default) or every page (`"all"`), either one narrowed by the page selection, and asked no line
    of a section switched off; with the classifier finding no statement (Vivo Energy Mauritius)

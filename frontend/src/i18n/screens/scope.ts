@@ -6,7 +6,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.subhead":
       "Which pages each statement and the notes are read from. Extraction reads only the sections switched on.",
     "sc.subheadWholePdf":
-      "Which pages each statement and the notes are read from by the rules. The model is sent the whole PDF and asked every line, whatever is switched on here.",
+      "Which pages each statement and the notes are read from if the model cannot read the filing. The model is sent the whole PDF and asked every line, and the rules read every page beside it, whatever is switched on here.",
     "sc.scan": "SCAN",
     "sc.native": "NATIVE",
     "sc.back": "Back",
@@ -33,7 +33,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.saved": "Saved. Re-run extraction to read the page this way.",
     // Header and section table
     "sc.readCount": "Read: {read} of {total} pages",
-    "sc.readCountWholePdf": "Read by the rules: {read} of {total} pages",
+    "sc.readCountWholePdf": "Read by the rules if the model cannot: {read} of {total} pages",
     "sc.col.section": "Section",
     "sc.col.pages": "Pages",
     "sc.col.use": "Use",
@@ -114,7 +114,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.locked":
       "A run is extracting this document. Page changes wait until it finishes, or stop it on the Extraction screen.",
     "sc.wholePdf":
-      "The whole PDF is sent to the model: every page goes and every line is asked, whatever is chosen here. What you choose here changes only what the rules read beside the model — the reading that checks the model's figures, fills the lines it leaves empty, and reads the filing if the model cannot.",
+      "The whole PDF is sent to the model: every page goes and every line is asked, and the rules read every page beside it to check the model's figures and fill the lines it leaves empty, whatever is chosen here. What you choose here applies only if the model cannot read the filing and the rules read it instead.",
     "sc.openExtraction": "Open the extraction →",
     // Status, cue and footer
     "sc.saving": "Saving…",
@@ -149,7 +149,7 @@ export const scope: Record<Locale, Record<string, string>> = {
   zh: {
     "sc.title": "报表页面检测",
     "sc.subhead": "各报表及附注分别从哪些页面读取。提取只读取已启用的部分。",
-    "sc.subheadWholePdf": "规则从哪些页面读取各报表及附注。整份 PDF 会发送给模型，无论此处启用哪些部分，所有项目都会询问。",
+    "sc.subheadWholePdf": "模型无法读取文件时，规则从哪些页面读取各报表及附注。整份 PDF 会发送给模型，所有项目都会询问；无论此处启用哪些部分，规则都会在模型之外读取每一页。",
     "sc.scan": "扫描",
     "sc.native": "原生",
     "sc.back": "返回",
@@ -175,7 +175,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.saved": "已保存。请重新运行提取以按此方式读取本页。",
     // Header and section table
     "sc.readCount": "读取：{read} / {total} 页",
-    "sc.readCountWholePdf": "规则读取：{read} / {total} 页",
+    "sc.readCountWholePdf": "模型无法读取时规则读取：{read} / {total} 页",
     "sc.col.section": "部分",
     "sc.col.pages": "页面",
     "sc.col.use": "使用",
@@ -238,7 +238,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.notPdf": "页面范围仅适用于 PDF 文档。本文档不是 PDF，此处的设置不会改变读取内容。",
     "sc.locked": "正在对本文档运行提取。页面更改需待其完成，或在“提取”页面停止该运行。",
     "sc.wholePdf":
-      "整份 PDF 会发送给模型：无论此处如何选择，所有页面都会发送，所有项目都会询问。此处的选择只改变规则在模型之外读取的内容——规则用这些内容核对模型给出的数字、填写模型留空的项目，并在模型无法读取时读取整份文件。",
+      "整份 PDF 会发送给模型：无论此处如何选择，所有页面都会发送，所有项目都会询问，规则也会在模型之外读取每一页，用来核对模型给出的数字并填写模型留空的项目。此处的选择只在模型无法读取文件、改由规则读取时适用。",
     "sc.openExtraction": "打开提取 →",
     // Status, cue and footer
     "sc.saving": "正在保存…",
@@ -269,7 +269,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.subhead":
       "الصفحات التي تُقرأ منها كل قائمة مالية والإيضاحات. لا يقرأ الاستخراج إلا الأقسام المفعّلة.",
     "sc.subheadWholePdf":
-      "الصفحات التي تقرأ منها القواعدُ كل قائمة مالية والإيضاحات. يُرسَل ملف PDF كاملاً إلى النموذج ويُسأل عن كل البنود، أيًّا كانت الأقسام المفعّلة هنا.",
+      "الصفحات التي تقرأ منها القواعدُ كل قائمة مالية والإيضاحات إذا تعذّر على النموذج قراءة المستند. يُرسَل ملف PDF كاملاً إلى النموذج ويُسأل عن كل البنود، وتقرأ القواعد كل صفحة إلى جانبه، أيًّا كانت الأقسام المفعّلة هنا.",
     "sc.scan": "ممسوحة",
     "sc.native": "أصلية",
     "sc.back": "رجوع",
@@ -296,7 +296,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.saved": "تم الحفظ. أعد تشغيل الاستخراج لقراءة الصفحة بهذه الطريقة.",
     // Header and section table
     "sc.readCount": "تُقرأ {read} من {total} صفحة",
-    "sc.readCountWholePdf": "تقرأ القواعد {read} من {total} صفحة",
+    "sc.readCountWholePdf": "تقرأ القواعد {read} من {total} صفحة إذا تعذّر على النموذج",
     "sc.col.section": "القسم",
     "sc.col.pages": "الصفحات",
     "sc.col.use": "استخدام",
@@ -372,7 +372,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.locked":
       "يجري استخراج هذا المستند الآن. تنتظر تغييرات الصفحات حتى ينتهي، أو أوقفه من شاشة الاستخراج.",
     "sc.wholePdf":
-      "يُرسَل ملف PDF كاملاً إلى النموذج: تُرسَل كل الصفحات ويُسأل عن كل البنود، أيًّا كان ما يُختار هنا. ما تختاره هنا يغيّر فقط ما تقرؤه القواعد إلى جانب النموذج — القراءة التي تتحقق من أرقام النموذج، وتملأ البنود التي يتركها فارغة، وتقرأ المستند إذا تعذّر على النموذج ذلك.",
+      "يُرسَل ملف PDF كاملاً إلى النموذج: تُرسَل كل الصفحات ويُسأل عن كل البنود، وتقرأ القواعد كل صفحة إلى جانبه لتتحقق من أرقامه وتملأ البنود التي يتركها فارغة، أيًّا كان ما يُختار هنا. لا يُطبَّق ما تختاره هنا إلا إذا تعذّر على النموذج قراءة المستند وقرأته القواعد بدلاً منه.",
     "sc.openExtraction": "افتح الاستخراج →",
     // Status, cue and footer
     "sc.saving": "جارٍ الحفظ…",
@@ -407,7 +407,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.subhead":
       "Les pages d’où sont lus chaque état financier et les notes. L’extraction ne lit que les sections activées.",
     "sc.subheadWholePdf":
-      "Les pages d’où les règles lisent chaque état financier et les notes. Le PDF entier est envoyé au modèle, et toutes les lignes sont demandées, quelles que soient les sections activées ici.",
+      "Les pages d’où les règles lisent chaque état financier et les notes si le modèle ne peut pas lire le document. Le PDF entier est envoyé au modèle, toutes les lignes sont demandées, et les règles lisent chaque page à côté de lui, quelles que soient les sections activées ici.",
     "sc.scan": "SCAN",
     "sc.native": "NATIF",
     "sc.back": "Retour",
@@ -434,7 +434,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.saved": "Enregistré. Relancez l'extraction pour lire la page ainsi.",
     // Header and section table
     "sc.readCount": "Lues : {read} sur {total} pages",
-    "sc.readCountWholePdf": "Lues par les règles : {read} sur {total} pages",
+    "sc.readCountWholePdf": "Lues par les règles si le modèle ne le peut pas : {read} sur {total} pages",
     "sc.col.section": "Section",
     "sc.col.pages": "Pages",
     "sc.col.use": "Utiliser",
@@ -515,7 +515,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.locked":
       "Une extraction de ce document est en cours. Les changements de pages attendent sa fin, ou arrêtez-la depuis l’écran Extraction.",
     "sc.wholePdf":
-      "Le PDF entier est envoyé au modèle : toutes les pages partent et toutes les lignes sont demandées, quoi qu’on choisisse ici. Ce que vous choisissez ici ne change que ce que les règles lisent à côté du modèle — la lecture qui vérifie les chiffres du modèle, remplit les lignes qu’il laisse vides et lit le document si le modèle ne le peut pas.",
+      "Le PDF entier est envoyé au modèle : toutes les pages partent et toutes les lignes sont demandées, et les règles lisent chaque page à côté de lui pour vérifier ses chiffres et remplir les lignes qu’il laisse vides, quoi qu’on choisisse ici. Ce que vous choisissez ici ne s’applique que si le modèle ne peut pas lire le document et que les règles le lisent à sa place.",
     "sc.openExtraction": "Ouvrir l’extraction →",
     // Status, cue and footer
     "sc.saving": "Enregistrement…",

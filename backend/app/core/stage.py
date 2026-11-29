@@ -30,6 +30,11 @@ class PipelineContext:
     # The Page Scope sections a person switched off (statement keys and "notes"); `pdf_extract`
     # skips their parts. None = every section is read.
     sections_off: set[str] | None = None
+    # PAGE SCOPE KEPT FOR A FALLBACK (`stages.extract._defer_page_scope`): on the whole-PDF route
+    # the rules read every page; what Page Scope would have left out is recorded here — the page
+    # choice, the sections off, each row's (page, statement), the unread-page entries — and
+    # `stages.whole_pdf.honour_page_scope` drops it if the run falls back to the rules.
+    page_scope_deferred: dict | None = None
     logs: list[str] = field(default_factory=list)
     progress_cb: Callable[[str, float], None] | None = None
     # Reported from inside a stage: (units done, units total, what a unit is). See `emit_step`.

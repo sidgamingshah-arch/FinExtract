@@ -880,14 +880,23 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
     # empty list can never silently extract nothing. Then the sections a person switched off:
     # a page read only for those is dropped here, and a page shared with a section still on is
     # read for that one, its other parts skipped below (`off`).
-    off = set(ctx.sections_off or ())
+    deferred = getattr(ctx, "page_scope_deferred", None)
+    off = set() if deferred else set(ctx.sections_off or ())
     if off:
         ctx.log(f"extract:sections_off={sorted(off)}")
     # WHAT A PERSON'S CHOICES LEAVE UNREAD is recorded, not only logged: a page left out here has no
     # rows, and without the record a statement nobody read reads as one the filing does not have.
     from app.services import unread_pages
     dropped: list = []
-    targets = narrow_targets(targets, ctx.included_pages, off, log=ctx.log, dropped=dropped)
+    if deferred:
+        # Page Scope NOT applied here (`stages.extract._defer_page_scope`): every page is read, and
+        # what Page Scope would leave out is recorded for a fallback to drop.
+        would: list = []
+        narrow_targets(targets, deferred["included"], deferred["sections_off"], dropped=would)
+        deferred["unread"] = [unread_pages.entry(p, reason) for p, reason in would]
+        deferred["dropped_pages"] = {int(getattr(p, "index", -1)) for p, _r in would}
+    else:
+        targets = narrow_targets(targets, ctx.included_pages, off, log=ctx.log, dropped=dropped)
     doc.unread_pages = [unread_pages.entry(p, reason) for p, reason in dropped]
 
     number_format = _resolve_number_format(ctx, doc)
@@ -1444,6 +1453,12 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
             for li in items:
                 li.printed_in = PrintedIn.FACE
         doc.line_items.extend(items)
+        if deferred:
+            # Each row's page and statement, for a fallback to drop a switched-off section's rows.
+            for li in items:
+                stamped = next((f.split(":", 1)[1] for f in (li.confidence.flags or ())
+                                if f.startswith(f"{PRINTED_ON_FLAG}:")), None)
+                deferred["rows"][str(li.id)] = (int(ps.index), stamped or ps.statement)
         added += len(items)
         # The page's last row that produced an item: the main loop emits only rows that HAVE
         # figures, so this is exactly the "last captioned row with figures" the splice needs.

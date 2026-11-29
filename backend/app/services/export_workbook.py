@@ -211,8 +211,11 @@ def build_template_workbook(rows: list[dict], template_def: dict, *, line_item_s
     from openpyxl.utils import column_index_from_string
 
     from app.services.derived import compute_ratios
+    from app.services.export import xl_clean, xl_text
     from app.services.rollups import figures_as_shown
 
+    # No cell may carry a character the file format refuses (`export.xl_clean`).
+    rows, entity = xl_clean(rows), xl_text(entity)
     layout = workbook_layout(template_def.get("template_key"))
     if layout is None:
         raise ValueError(f"template {template_def.get('template_key')!r} ships no workbook")

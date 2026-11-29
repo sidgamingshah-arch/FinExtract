@@ -70,8 +70,34 @@ def _transpose_equity_matrix(doc: DocumentModel, ctx: PipelineContext) -> None:
         ctx.log(f"extract:equity_matrix_transpose_failed:{exc}")
 
 
+def _defer_page_scope(stage, doc, ctx) -> None:
+    """On the whole-PDF route, with a provider that takes the file, the rules read EVERY page:
+    Page Scope is kept on `ctx.page_scope_deferred` instead of narrowing the reading here, and is
+    applied only if the model route falls back to the rules (`stages.whole_pdf.honour_page_scope`).
+    Nothing changes on the rules route, or where the whole-PDF stage could not send the file."""
+    if not getattr(stage, "read_every_page_beside_the_model", False):
+        return
+    if not getattr(ctx.settings.extraction, "whole_pdf_to_model", False):
+        return
+    if not (ctx.included_pages or ctx.sections_off):
+        return
+    from app.stages.whole_pdf import WholePdfStage
+
+    provider, _why = WholePdfStage._provider(doc, ctx)
+    if provider is None:
+        return
+    ctx.page_scope_deferred = {"included": set(ctx.included_pages or ()) or None,
+                               "sections_off": set(ctx.sections_off or ()),
+                               "rows": {}, "unread": [], "dropped_pages": set()}
+    ctx.log(f"extract:page_scope_deferred(pages chosen={len(ctx.included_pages or ())}, "
+            f"sections off={sorted(ctx.sections_off or ())}) — the rules read every page beside "
+            f"the model; Page Scope applies only if the run falls back to the rules")
+
+
 class ExtractStage:
     name = "extract"
+    #: Set by `core.pipeline.whole_pdf_pipeline`: the whole-PDF stage runs straight after this one.
+    read_every_page_beside_the_model = False
 
     def run(self, doc: DocumentModel, ctx: PipelineContext) -> DocumentModel:
         # The run's own rulebook governs how its pages are read, not whichever rulebook is
@@ -102,6 +128,8 @@ class ExtractStage:
             from app.services.pdf_extract import extract_pdf
 
             from app.services.row_reconstruct import enumerated_rows, us_10k_rows
+
+            _defer_page_scope(self, doc, ctx)
 
             # An Indian filing's "(1) Current tax" rows, and a US 10-K's note footnotes and
             # column-heading lines (`services.regime`; both decided in classify). No other filing
