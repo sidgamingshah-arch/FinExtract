@@ -358,6 +358,25 @@ def _value(by_key: dict, key: str, basis: str, period: str) -> float | None:
     return concept_value(group if isinstance(group, list) else [group], basis, period)
 
 
+def _shown_with_empties(template_def, rows, basis, period, locale="en") -> dict | None:
+    """``rollups.figures_as_shown`` for the KPI layer, with every line the grid publishes EMPTY
+    (`rollups.withheld`: a formula missing a part, U1, or a total that read no part, U2) present
+    as None. A KPI term is resolved here before the printed rows, so an empty line stays empty in
+    the ratios instead of falling through to the printed figure (review F2: Buenaventura's ROE
+    18.33% and ROA 12.99% were built on a printed profit the grid shows empty). None without a
+    template."""
+    if not template_def:
+        return None
+    from app.services.rollups import figures_as_shown
+
+    empties: set = set()
+    shown: dict = dict(figures_as_shown(template_def, rows, basis, period, locale,
+                                        withheld_keys=empties))
+    for key in empties:
+        shown[key] = None
+    return shown
+
+
 def _term_value(by_key, keyspec, basis, period, derived=None, shown=None) -> float | None:
     """Resolve a term's value. ``keyspec`` is a single canonical key, or a tuple/list of
     candidate keys tried in order (first one present wins) — used for a graceful fallback,
@@ -436,7 +455,7 @@ def _term_label(by_key, key, labels=None) -> str:
     return tail.replace("_", " ").capitalize()
 
 
-def _resolved_key(by_key, keyspec, basis, period) -> str:
+def _resolved_key(by_key, keyspec, basis, period, shown=None) -> str:
     """Which canonical key a term actually resolved to.
 
     A term may name several candidates tried in order (cost of goods sold → total operating cost),
@@ -445,6 +464,10 @@ def _resolved_key(by_key, keyspec, basis, period) -> str:
     """
     keys = list(keyspec) if isinstance(keyspec, (tuple, list)) else [keyspec]
     for k in keys:
+        if shown is not None and k in shown:
+            if shown[k] is not None:
+                return str(k)
+            continue                     # empty on the face: not the key a figure came from
         if _value(by_key, k, basis, period) is not None:
             return str(k)
     return str(keys[0]) if keys else ""
@@ -462,10 +485,15 @@ def _side_inputs(by_key, terms, basis, period, derived=None, shown=None) -> list
         key, sign = term[0], term[1]
         mode = term[2] if len(term) > 2 else "req"
         val = _term_value(by_key, key, basis, period, derived, shown)
+        keys = list(key) if isinstance(key, (tuple, list)) else [key]
         out.append({
-            "canonical_key": _resolved_key(by_key, key, basis, period),
+            "canonical_key": _resolved_key(by_key, key, basis, period, shown),
             "label": _term_label(by_key, key), "sign": sign, "value": val,
             "optional": mode == "opt",
+            # The input is a line the statement publishes EMPTY (no complete formula value), so
+            # the KPI has no figure for it — named, rather than read off the printed row.
+            "empty_on_face": bool(val is None and shown is not None
+                                  and any(k in shown and shown[k] is None for k in keys)),
         })
     return out
 
@@ -531,10 +559,7 @@ def compute_ratios(rows: list[dict], *, basis: str = "consolidated", period: str
     # Every figure as the statement shows it, so a ratio is a ratio OF the spread on screen. None
     # without a template: there is nothing to compute a calculated line from, and a term then
     # resolves off the printed rows as before.
-    from app.services.rollups import figures_as_shown
-
-    shown = (figures_as_shown(template_def, rows, basis, period, locale)
-             if template_def else None)
+    shown = _shown_with_empties(template_def, rows, basis, period, locale)
     block = template_kpis(template_def)
     catalog = _catalog_of(block) if block is not None else _RATIOS
     source = "template" if block is not None else "built-in"
@@ -1252,13 +1277,16 @@ def build_free_notes(rows: list[dict], *, basis: str = "consolidated", locale: s
     for headline lines, and a one-line read on liquidity/profitability from the ratios."""
     by_key = _group_by_key(rows)
     notes: list[dict] = []
+    # The headline figures AS THE STATEMENT SHOWS THEM: a line published empty is not described.
+    shown_cur = _shown_with_empties(template_def, rows, basis, "current", locale)
+    shown_pri = _shown_with_empties(template_def, rows, basis, "prior", locale)
 
     for key, label_en, label_i18n in _NOTE_LINES:
-        cur = _value(by_key, key, basis, "current")
+        cur = _term_value(by_key, key, basis, "current", None, shown_cur)
         if cur is None:
             continue
         label = (label_i18n.get(locale) if locale != "en" else None) or label_en
-        prior = _value(by_key, key, basis, "prior")
+        prior = _term_value(by_key, key, basis, "prior", None, shown_pri)
         if prior not in (None, 0):
             delta = (cur - prior) / abs(prior) * 100
             direction = _tr("up" if delta >= 0 else "down", locale)

@@ -2422,11 +2422,12 @@ def _calculated_checks(rows: list[dict], template_def: dict | None, locale: str,
         return _t(s, locale)
 
     from app.services import judgement
-    from app.services.rollups import node_labels
+    from app.services.rollups import node_labels, node_roles
 
     if not template_def:
         return []
     names = node_labels(template_def, locale)
+    roles = node_roles(template_def)
     out: list[dict] = []
     groups: dict[str, list[dict]] = {}
     for r in rows:
@@ -2454,7 +2455,9 @@ def _calculated_checks(rows: list[dict], template_def: dict | None, locale: str,
             # is still computed and published; what it loses is the comparison card.
             if not check.compares(key):
                 continue
-            reported = _concept_value(groups.get(key, []), basis, period)
+            # ONE printing of the total is its check (`periods.printed_check`), as the downloads.
+            from app.services.periods import printed_check
+            reported = printed_check(groups.get(key, []), basis, period, roles.get(key))
             label = names.get(key, key)
             where = f"{label} · {basis}/{period}"
             parts = [[comp.label,

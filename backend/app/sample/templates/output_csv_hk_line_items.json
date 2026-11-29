@@ -10813,7 +10813,8 @@
     "Loss from operations",
     "Profit/(loss) from operations",
     "(Loss)/profit from operations",
-    "Profit before finance costs"
+    "Profit before finance costs",
+    "Income before finance income (expenses), results in equity-accounted investments and income taxes"
    ],
    "aliases_i18n": {
     "en": [
@@ -10827,7 +10828,8 @@
      "Loss from operations",
      "Profit/(loss) from operations",
      "(Loss)/profit from operations",
-     "Profit before finance costs"
+     "Profit before finance costs",
+     "Income before finance income (expenses), results in equity-accounted investments and income taxes"
     ],
     "zh": [
      "息税前利润",

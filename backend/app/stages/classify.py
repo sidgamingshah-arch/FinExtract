@@ -245,7 +245,13 @@ _TITLE_NEGATIVE = re.compile(
 # continuation of the equity statement before it. Its page is read as no statement at all.
 _NOT_A_TEMPLATE_STATEMENT = re.compile(
     r"\bstatements?\s+of\s+(?:value\s+)?added\s+value\b|\bvalue\s+added\s+statements?\b"
-    r"|\bdemonstra[çc](?:ão|ões|ao|oes)\s+(?:consolidadas?\s+)?do\s+valor\s+adicionado\b", re.I)
+    r"|\bdemonstra[çc](?:ão|ões|ao|oes)\s+(?:consolidadas?\s+)?do\s+valor\s+adicionado\b"
+    # (review R3) A RECONCILIATION OF A SEGMENT OR ALTERNATIVE MEASURE TO THE STATEMENTS is no
+    # statement: Repsol 2025's "Appendix II: Segment reporting and reconciliation with IFRS-EU
+    # financial statements" (sheet 129) prints "Income statement figures" by adjusted measure, and
+    # read as a face its rows went into the consolidated income statement (PBT -1,820 against 2,817)
+    r"|\bsegment\s+(?:reporting|information)\s+and\s+reconciliation\b"
+    r"|\breconciliation\s+(?:with|to)\s+(?:the\s+)?(?:ifrs[\w-]*\s+)?financial\s+statements\b", re.I)
 
 # A CONTENTS PAGE, by its own heading: "Table of Contents" (CNQ sheet 57, Repsol sheet 12), a bare
 # "Contents". Read on the title zone, where a page prints its heading; such a page is front matter
@@ -1563,7 +1569,10 @@ def _beside_a_small_figure(line: dict, lines: list[dict], tol: float = 1.5) -> b
 _PARENT_HEADING = re.compile(
     r"\bparent\s+company\b|\bfinancial\s+statements\s+of\s+the\s+(?:parent\s+)?company\b"
     r"|\b(?:separate|standalone|unconsolidated|non[\s-]consolidated)\s+financial\s+statements\b"
-    r"|\bstatutory\s+(?:financial\s+statements|accounts)\s+of\b", re.I)
+    r"|\bstatutory\s+(?:financial\s+statements|accounts)\s+of\b"
+    # (review R3) "ENTITAS INDUK SAJA/PARENT ENTITY ONLY" over Astra 2025's supplementary parent
+    # statements (sheets 562-563)
+    r"|\bparent\s+entity\b|\bentitas\s+induk\b", re.I)
 # A column heading that is an entity and nothing else — or an entity and the year its block is for:
 # Singtel's Company statement of changes in equity heads each year's block "Company - 2025"
 # (sheet 150, printed 149).
@@ -2403,6 +2412,23 @@ def _merge_spread_units(whole_pages: list, whole_cache: list, units: list, sprea
         # 117; Phoenix Beverages' sheet 29, its five-year summary, printed 57), and taking the named
         # half as the lead would read both as statements. That a summary is no statement is the
         # classifier's to say, not this choice's.
+        # ONE PRINTED PAGE SET IN TWO TABLES HAS ONE ENTITY (review R3). Novo Nordisk 2025 prints
+        # "Financial statements of the parent company" over the left table of sheet 124 (p.125):
+        # the left half read as the company's, the right half — its balance sheet, under the same
+        # heading — named no entity and was read on the consolidated basis, so the parent's
+        # liabilities went into the Group's other current assets (total current assets 408,186
+        # against a printed 172,453). Where the two tables are one printed page and only one
+        # names an entity, the other is that entity's too.
+        one_page = (spreads[page.index][3] if len(spreads[page.index]) > 3 else "pages") == "tables" \
+            or len({u.printed_page for u in halves if u.printed_page}) == 1
+        named = {u.scope for u in halves if u.kind is PageKind.FACE and u.scope}
+        if one_page and len(named) == 1 and "mixed" not in named:
+            entity = next(iter(named))
+            for u in halves:
+                if u.kind is PageKind.FACE and not u.scope:
+                    u.scope = entity
+                    if log:
+                        log(f"classify:page={page.index}:spread_scope_carried({entity})")
         lead = (next((u for u in halves if u.kind is PageKind.FACE), None)
                 or next((u for u in halves if u.kind is PageKind.NOTES), None) or halves[0])
         page.kind, page.statement, page.scope = lead.kind, lead.statement, lead.scope

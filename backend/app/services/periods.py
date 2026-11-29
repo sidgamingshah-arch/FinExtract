@@ -408,3 +408,38 @@ def concept_value(group: list[dict], basis: str, period: str) -> float | None:
     if not counted:
         return None
     return sum(n for _, n in counted)
+
+
+def printed_check(group: list[dict], basis: str, period: str,
+                  role: str | None = "total") -> float | None:
+    """The PRINTED figure a computed total is checked against: ONE printing of it (review G3).
+
+    `concept_value` sums every row bound to a concept, which is right for a line several printed
+    rows add to. A TOTAL is printed once per statement, and a second row bound to it is the same
+    fact printed again — the profit for the year repeated at the top of the comprehensive-income
+    statement (Saudi Telecom, Atlas Copco, LATAM, two rows on one page), the parent company's balance
+    sheet a hundred pages on (Novo Nordisk p.125), an appendix reconciliation (Repsol p.130). Summed,
+    the check read 2 x the profit and marked CHECK FAILS on a figure that is right. So the check is
+    the FIRST printing: a face row before any other, then the lowest page, then the row order. An
+    analyst's answer is the answer (as `concept_value`).
+
+    Only a SUBTOTAL or TOTAL (``role``) is one printed fact. A calculated LINE (a leaf with a
+    cascade, such as other operating expenses) is legitimately printed in several rows that add
+    to it, and its check stays the sum of those rows (`concept_value`).
+    """
+    if role not in ("subtotal", "total"):
+        return concept_value(group, basis, period)
+    edited = next((r for r in group if edited_for(r, basis, period)), None)
+    if edited is not None:
+        return _num((slot_for(edited, basis, period) or {}).get("value"))
+    counted = summable(group, basis, period)
+    if not counted:
+        return None
+
+    def rank(item):
+        i, (r, _n) = item
+        page = ((slot_for(r, basis, period) or {}).get("provenance") or {}).get("page_index")
+        return (0 if r.get("printed_in") in (None, "face") else 1,
+                page if isinstance(page, int) else 10 ** 9, i)
+
+    return min(enumerate(counted), key=rank)[1][1]

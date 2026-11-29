@@ -70,9 +70,11 @@ def test_no_detected_currency_is_left_blank_not_guessed():
 
 def test_the_control_totals_read_the_output_template_keys():
     rows = _setup(UnitContext(currency="HKD", scale_factor=Decimal(1000)), rows=[
-        _row("bs_ca__total_assets", "8140965"),
-        _row("bs_cl__total_equity_and_liabilities", "8140965"),
-        _row("is_pl__profit_for_the_year", "-352657")])
+        # the parts each total adds (a total that read no part is empty on the face, U2, and its
+        # control is blank: `test_a_total_with_nothing_read_beneath_it_leaves_its_control_blank`)
+        _row("bs_nca__total_non_current_assets", "8140965"), _row("bs_ca__total_current_assets", "0"),
+        _row("bs_equity__total_equity_and_reserves", "8140965"), _row("bs_cl__total_liabilities", "0"),
+        _row("is_pl__profit_loss_before_tax", "-352657"), _row("is_pl__total_income_tax", "0")])
     assert Decimal(_value(rows["statement_setup_controls__total_assets"])) == Decimal("8140965")
     assert Decimal(_value(rows["statement_setup_controls__total_equity_reserves_liab"])) == Decimal("8140965")
     assert Decimal(_value(rows["statement_setup_controls__total_income_expenses"])) == Decimal("-352657")
@@ -99,7 +101,7 @@ def test_a_company_only_filings_setup_rows_are_its_own():
                                             scope="company")])
     base = [{"canonical_key": key, "values": [{"period_label": "current", "value": "39554",
                                                "basis": "standalone"}]}
-            for key in ("bs_ca__total_assets", "bs_cl__total_equity_and_liabilities")]
+            for key in ("bs_nca__total_non_current_assets", "bs_equity__total_equity_and_reserves")]
     out = _build_supplemental_rows(template_def=template, base_rows=base, disclosures=[],
                                    entity_name="X", doc_model=doc, ctx=None, options={})
     rows = {r["canonical_key"]: r for r in out}
@@ -129,6 +131,13 @@ def _rows(current: dict, prior: dict | None = None, residual: tuple = (), basis=
 _HK = UnitContext(currency="HKD", scale_factor=Decimal(1000))
 
 
+def _profit(value) -> dict:
+    """The profit for the year AS ITS FORMULA COMPUTES IT: profit before tax and the tax charge.
+    Printed alone the profit is a total that read no part — empty on the face (U2), and the
+    roll-forward, which reads the spread, is then blank."""
+    return {"is_pl__profit_loss_before_tax": value, "is_pl__total_income_tax": 0}
+
+
 def _flags(row):
     return row.get("flags") or []
 
@@ -150,7 +159,8 @@ def test_difference_is_the_spreads_own_not_the_printed_totals():
 def test_a_printed_total_that_its_lines_contradict_is_not_the_control():
     rows = _setup(_HK, rows=_rows({
         "bs_ca__total_current_assets": 1000, "bs_nca__total_non_current_assets": 500,
-        "bs_ca__total_assets": 1600, "bs_cl__total_equity_and_liabilities": 1600}))
+        "bs_ca__total_assets": 1600, "bs_equity__total_equity_and_reserves": 1600,
+        "bs_cl__total_liabilities": 0}))
     assert Decimal(_value(rows["statement_setup_controls__total_assets"])) == 1500
     assert Decimal(_value(rows["statement_setup_controls__difference"])) == -100
 
@@ -163,9 +173,11 @@ def test_the_controls_are_read_on_the_statements_basis():
     doc = SimpleNamespace(unit_context=_HK, notes=[], fmt=None, line_items=[],
                           pages=[PageSource(index=0, kind=PageKind.FACE, statement="balance_sheet",
                                             scope="company")])
-    base = (_rows({"bs_ca__total_assets": 777, "bs_cl__total_equity_and_liabilities": 700})
-            + _rows({"bs_ca__total_assets": 39554,
-                     "bs_cl__total_equity_and_liabilities": 39554}, basis="standalone"))
+    base = (_rows({"bs_nca__total_non_current_assets": 777,
+                   "bs_equity__total_equity_and_reserves": 700, "bs_cl__total_liabilities": 0})
+            + _rows({"bs_nca__total_non_current_assets": 39554,
+                     "bs_equity__total_equity_and_reserves": 39554, "bs_cl__total_liabilities": 0},
+                    basis="standalone"))
     out = _build_supplemental_rows(template_def=template, base_rows=base, disclosures=[],
                                    entity_name="X", doc_model=doc, ctx=None, options={})
     rows = {r["canonical_key"]: r for r in out}
@@ -177,7 +189,7 @@ def test_the_retained_profits_roll_forward_ties_to_nil():
     """佳明, as the run reads it: 2,535,702 at the start of the year, a loss of 349,498, a transfer of
     reserves of 3,605 out of retained profits, 2,182,599 at the end."""
     rows = _setup(_HK, rows=_rows(
-        {"bs_equity__retained_profits": 2182599, "is_pl__profit_for_the_year": -349498,
+        {"bs_equity__retained_profits": 2182599, **_profit(-349498),
          "is_retained__transfer_to_reserves": -3605},
         prior={"bs_equity__retained_profits": 2535702}))
     row = rows["statement_setup_controls__unexplained_adj_to_ret_profits"]
@@ -191,7 +203,7 @@ def test_what_the_spread_does_not_identify_is_the_unexplained_adjustment():
     retained-profits line, so the roll-forward is short by exactly their sum."""
     rows = _setup(UnitContext(currency="CNY", scale_factor=Decimal(1)), rows=_rows(
         {"bs_equity__retained_profits": "4518383330.50",
-         "is_pl__profit_for_the_year": "1411778923.59"},
+         **_profit("1411778923.59")},
         prior={"bs_equity__retained_profits": "3478053735.01"}))
     row = rows["statement_setup_controls__unexplained_adj_to_ret_profits"]
     assert Decimal(_value(row)) == Decimal("-371449328.1")
@@ -203,7 +215,7 @@ def test_a_movement_the_sweep_put_on_a_line_is_not_explained():
     column, no retained-profits line claims it, and the residual sweep puts it on Other Adj to
     Retained Profits. Counted there it would be counted twice, beside the profit."""
     rows = _setup(_HK, rows=_rows(
-        {"bs_equity__retained_profits": 2182599, "is_pl__profit_for_the_year": -349498,
+        {"bs_equity__retained_profits": 2182599, **_profit(-349498),
          "is_retained__transfer_to_reserves": -3605,
          "is_retained__other_adj_to_retained_profits": -349498},
         prior={"bs_equity__retained_profits": 2535702},
@@ -216,7 +228,7 @@ def test_a_movement_the_sweep_put_on_a_line_is_not_explained():
 
 def test_an_identified_other_adjustment_is_explained():
     rows = _setup(_HK, rows=_rows(
-        {"bs_equity__retained_profits": 1100, "is_pl__profit_for_the_year": 200,
+        {"bs_equity__retained_profits": 1100, **_profit(200),
          "is_retained__other_adj_to_retained_profits": -100},
         prior={"bs_equity__retained_profits": 1000}))
     assert Decimal(_value(rows["statement_setup_controls__unexplained_adj_to_ret_profits"])) == 0
@@ -224,7 +236,7 @@ def test_an_identified_other_adjustment_is_explained():
 
 def test_a_proposed_dividend_is_not_deducted_from_the_years_retained_profits():
     rows = _setup(_HK, rows=_rows(
-        {"bs_equity__retained_profits": 1200, "is_pl__profit_for_the_year": 200,
+        {"bs_equity__retained_profits": 1200, **_profit(200),
          "is_retained__proposed_cash_dividends": -80},
         prior={"bs_equity__retained_profits": 1000}))
     assert Decimal(_value(rows["statement_setup_controls__unexplained_adj_to_ret_profits"])) == 0
@@ -234,7 +246,7 @@ def test_no_opening_retained_profits_is_blank_and_says_why():
     """It used to read "0" here — whenever Difference was 0, which it is on this filing."""
     rows = _setup(_HK, rows=_rows(
         {"bs_ca__total_assets": 10, "bs_cl__total_equity_and_liabilities": 10,
-         "bs_equity__retained_profits": 1200, "is_pl__profit_for_the_year": 200}))
+         "bs_equity__retained_profits": 1200, **_profit(200)}))
     row = rows["statement_setup_controls__unexplained_adj_to_ret_profits"]
     assert not _value(row)
     assert "retained_rollforward:missing:opening_retained_profits" in _flags(row)
@@ -250,10 +262,14 @@ def test_cents_are_kept_and_whole_figures_have_no_decimal_point():
     assert money(None) is None
 
 
-def test_a_total_with_nothing_read_beneath_it_is_the_figure_as_printed_and_says_so():
+def test_a_total_with_nothing_read_beneath_it_leaves_its_control_blank():
+    """The face shows such a total EMPTY (user decision U2), and the control checks the spread: the
+    spread has no figure for it, so the control is blank and its flag carries the printed figure
+    (review F5: UCB standalone total assets 12,509 printed was written into the control column and
+    Difference was a printed figure less a computed one)."""
     rows = _setup(_HK, rows=_rows({"bs_ca__total_assets": 8140965,
                                    "bs_cl__total_equity_and_liabilities": 8140965}))
-    # The face shows such a total EMPTY (user decision U2); the control reads its printed figure,
-    # which is its check, and says so.
-    assert "control:as_printed:bs_ca__total_assets" in _flags(
-        rows["statement_setup_controls__total_assets"])
+    row = rows["statement_setup_controls__total_assets"]
+    assert not _value(row)
+    assert "control:empty_on_face:bs_ca__total_assets:unread:printed=8140965" in _flags(row)
+    assert not _value(rows["statement_setup_controls__difference"])

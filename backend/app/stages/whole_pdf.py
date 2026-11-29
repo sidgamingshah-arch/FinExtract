@@ -650,14 +650,36 @@ def honour_page_scope(doc, ctx):
     ctx.page_scope_deferred = None
     off, gone = set(d.get("sections_off") or ()), set(d.get("dropped_pages") or ())
     where = d.get("rows") or {}
-    kept, rows_dropped = [], 0
+    from app.services.equity_matrix import MOVEMENT_FLAG, TRANSPOSED_FLAG
+
+    def made_by_the_matrix_pass(li) -> bool:
+        return any(flag in (getattr(ev.confidence, "flags", None) or ())
+                   for ev in (li.values or {}).values()
+                   for flag in (TRANSPOSED_FLAG, MOVEMENT_FLAG))
+
+    kept, rows_dropped, matrix_rows = [], 0, 0
     for li in doc.line_items:
+        # THE EQUITY-MATRIX PASS'S OWN ROWS ARE MADE AGAIN BELOW (review F1). It ran over every
+        # page (`extract._transpose_equity_matrix`), so its rows are recorded on no page here and
+        # were all kept — and its balance-sheet guard decided with the balance sheet present. 佳明
+        # 2025/26 with the balance sheet switched off: the fallback showed a balance-sheet equity
+        # section transposed from the p.65 equity statement (total equity 2,361,865) where the
+        # rules route, under the same Page Scope, refuses the transpose.
+        if made_by_the_matrix_pass(li):
+            matrix_rows += 1
+            continue
         page, statement = where.get(str(li.id), (None, None))
         if page in gone or (statement and statement in off):
             rows_dropped += 1
             continue
         kept.append(li)
     doc.line_items = kept
+    if matrix_rows:
+        # …over the rows Page Scope keeps, so the transpose and its guard see what the rules
+        # route sees.
+        from app.stages.extract import _transpose_equity_matrix
+
+        _transpose_equity_matrix(doc, ctx)
     before = len(doc.notes)
     if "notes" in off:
         doc.notes = []
@@ -669,6 +691,7 @@ def honour_page_scope(doc, ctx):
                           if (e.get("page"), e.get("reason")) not in already],
                         *(doc.unread_pages or [])]
     ctx.log(f"whole_pdf:fallback:page_scope_honoured rows_dropped={rows_dropped} "
+            f"equity_matrix_rows_remade_from={matrix_rows} "
             f"note_tables_dropped={before - len(doc.notes)} pages_unread={len(d.get('unread') or ())} "
             f"sections_off={sorted(off)}")
     return doc

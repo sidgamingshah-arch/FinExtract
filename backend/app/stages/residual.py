@@ -324,6 +324,43 @@ def _sums_of_the_rows_above(ordered: list, stops=lambda li: False) -> set:
     return out
 
 
+def _parts_of_a_claimed_line(ordered: list, claimed_line=lambda li: False) -> set:
+    """Ids of UNCLAIMED face rows printed directly above a row a concept CLAIMED as a LINE, that
+    add to it exactly in every column it prints — its printed parts. The mirror of
+    `_sums_of_the_rows_above`: there the unclaimed row is the subtotal; here the subtotal is claimed,
+    and its parts are money a line already holds.
+
+    MEASURED on Toyota's 2026 20-F (sheet 163): 'Sales of products' 45,865,949 and 'Financial
+    services' 4,819,003 print above 'Total sales revenues' 50,684,952, which binds the face's
+    revenue part. Swept, both went into other operating expenses, and the operating profit shown was
+    -46,918,736 against a printed 3,766,216 (review R7). The same arithmetic as the sums-above test
+    and no looser: two rows or more, every one unclaimed and printing a figure, at least two of them
+    in each column, the sum exact. A section total or subtotal (``claimed_line`` says no) is not a
+    line: the rows above it are the section's own rows, which the sweep must take.
+    """
+    out: set = set()
+    by_page: dict[int | None, list] = {}
+    for li in ordered:
+        by_page.setdefault(_page_of_row(li), []).append(li)
+    for page, rows in by_page.items():
+        if page is None:
+            continue
+        figures = [_row_values(li) for li in rows]
+        for i, own in enumerate(figures):
+            if not own or i < 2 or not claimed_line(rows[i]):
+                continue
+            for start in range(i - 2, -1, -1):
+                run = figures[start:i]
+                if any(not f for f in run) or rows[start].canonical_key:
+                    break
+                if all(sum(1 for f in run if col in f) >= 2
+                       and sum((f.get(col, Decimal(0)) for f in run), Decimal(0)) == value
+                       for col, value in own.items()):
+                    out.update(r.id for r in rows[start:i])
+                    break
+    return out
+
+
 def _broken_down_rows(ordered: list) -> set:
     """Ids of face rows printed as a further line of a 其中 breakdown of a row the section counts."""
     by_id = {li.id: li for li in ordered}
@@ -776,7 +813,14 @@ _TOTAL_CAPTION = re.compile(
     # ... before effect from currency translation" (Delta 2025 p286).
     r"|^\W*(?:net\s+)?cash\s+(?:flows?|(?:in|out)flows?)\s+(?:\(?\s*(?:from|used|in|generated|provided|by|for|absorbed|utili[sz]ed)\s*\)?[\s/]*)+(?:the\s+)?(?:operating|investing|investment|financing)\s+activities\b"
     r"|^\W*(?:net\s+)?cash\s+(?:in|out)flows?\s+(?:generated\s+|used\s+)?(?:from|in|by)\s+operations\W*$"
-    r"|^\W*(?:net\s+)?(?:changes?|movements?)\s+in\s+cash\b(?!\s+(?:held|deposits?|collateral))"
+    # (review R7: not "Net change in cash flow hedges", an OCI component)
+    r"|^\W*(?:net\s+)?(?:changes?|movements?)\s+in\s+cash\b(?!\s+(?:flows?|held|deposits?|collateral)\b)"
+    # "Operating / Investing / Financing cash flows from continuing operations", printed above the
+    # activity total that repeats it (Ahold Delhaize 2025 p.216: -3,581 swept into the investing
+    # rows it totals, review R4), and "Operating cash flows before changes in operating assets and
+    # liabilities" (the same page, 7,325)
+    r"|^\W*(?:net\s+)?(?:operating|investing|investment|financing)\s+cash\s+flows?\s+(?:from|of|in)\s+(?:continuing|discontinued)\s+operations\W*$"
+    r"|\bbefore\s+(?:(?:movements?|changes?)\s+in\s+)?operating\s+assets\s+and\s+liabilities\b"
     r"|^\W*(?:net\s+)?\(?\s*(?:increase|decrease)\s*\)?\s*(?:/\s*)?\(?\s*(?:increase|decrease)\s*\)?\s+in\s+cash\s+and\s+(?:cash\s+equivalents|bank\s+balances)\b"
     r"|\bbefore\s+(?:the\s+)?effects?\s+(?:of|from)\s+(?:foreign\s+)?(?:exchange|currency)"
     # "Equity and non-current liabilities" (CLP 2025 p185), "Current and non-current liabilities"
@@ -818,15 +862,34 @@ _TOTAL_CAPTION = re.compile(
 _OCI_SUBTOTAL_CAPTION = re.compile(
     r"^\W*(?:total\s+)?(?:net\s+)?(?:other\s+comprehensive\s+(?:income|loss|expense)s?\b.*\b)?"
     r"items?\s+(?:that\s+|which\s+)?(?:will|may|might|are|could|is)\b[\w\s,]*\breclassifi\w*"
-    r"(?:\s+(?:subsequently|later))?(?:\s+(?:to|into)\s+(?:the\s+)?(?:profit\s+(?:or|and)\s+loss|income"
+    r"(?:\s+(?:subsequently|later))?(?:\s+(?:to|into)\s+(?:the\s+)?(?:consolidated\s+)?(?:profit\s+(?:or|and)\s+loss|income"
     r"\s+statement|statement\s+of\s+(?:profit|income)\w*(?:\s+or\s+loss)?))?(?:\s+(?:subsequently|in"
     r"\s+subsequent\s+periods?))?(?:\s*,?\s*(?:net\s+of|after)\s+(?:income\s+)?tax(?:es|ation)?)?\W*$"
     # the same heading with its "Items" wrapped onto the line above (ORLEN 2025 sheet 4: 'that may be
     # reclassified subsequently to profit or loss' 2,488 swept beside the rows it totals)
     r"|^\W*(?:that|which)\s+(?:will|may|might|are|could)\b[\w\s,]*\breclassifi\w*\b[\w\s,]*$"
+    # (review R5) the block subtotal printed without "Items": "Other comprehensive income that will
+    # not be reclassified to profit or loss" (Türk Telekom 2025 p.7, -346,507 over its items), "Other
+    # comprehensive income (loss) reclassifiable to profit or loss" (Ahold Delhaize 2025)
+    r"|^\W*(?:total\s+)?(?:net\s+)?other\s+comprehensive\s+(?:\(?(?:income|loss|expense)s?\)?\s*/?\s*)+"
+    r"(?:(?:that|which)\s+(?:will|may|might|are|could)\b[\w\s,]*\breclassifi\w*|(?:not\s+)?reclassifiable)"
+    r"(?:\s+(?:subsequently|later))?(?:\s+(?:to|into|in)\s+(?:the\s+)?(?:consolidated\s+)?(?:profit\s+(?:or|and)\s+loss"
+    r"|income\s+statement|statement\s+of\s+(?:profit|income)\w*(?:\s+or\s+loss)?|income|losses))?"
+    r"(?:\s+(?:subsequently|in\s+subsequent\s+periods?))?(?:\s*,?\s*(?:before|net\s+of|after)\s+(?:income\s+)?tax(?:es|ation)?)?\W*$"
     r"|^\W*(?:total\s+)?net\s+other\s+comprehensive\s+(?:income|loss|expense)"
     r"|^\W*total\s+other\s+comprehensive\s+(?:income|loss|expense)"
     r"|^\W*other\s+comprehensive\s+(?:\(?(?:income|loss|expense)\)?\s*/?\s*)+(?:for\s+the\s+(?:year|period))?(?:\s*,?\s*net\s+of\s+(?:income\s+)?tax(?:es)?)?\W*$",
+    re.IGNORECASE)
+
+
+# (review R5) THE BOTTOM LINE A SEPARATE STATEMENT OF COMPREHENSIVE INCOME OPENS ON: "Net income for
+# the year" (OMV Petrom 2025 p.215, 3,058.17), "Profit for the period" (Türk Telekom), "Profit for the
+# year recognized in the income statement" (Nestlé 2025 p.7, 9,254). It carries the income
+# statement's profit forward and is no component of other comprehensive income: swept, total OCI
+# came out as profit plus OCI (Nestlé 5,300 against a printed -3,954).
+_OCI_OPENING_PROFIT = re.compile(
+    r"^\W*(?:net\s+)?(?:\(?\s*(?:profit|income|earnings|loss)\s*\)?\s*(?:/|and|or)?\s*)+"
+    r"(?:\(?\s*(?:net\s+of\s+tax|after\s+tax)\s*\)?\s*)?for\s+the\s+(?:financial\s+)?(?:year|period)\b",
     re.IGNORECASE)
 
 
@@ -1202,8 +1265,19 @@ def _years_as_figures(li) -> bool:
         if d != d.to_integral_value() or not 1990 <= d <= 2100:
             return False
         figs.append(int(d))
+    # A YEAR REPEATED IN EVERY COLUMN IS MONEY (review R1). A heading line prints the years of its
+    # columns, one per column, all different; the same figure in two columns is a money row that
+    # happens to fall between 1990 and 2100 — Astra 2025 (p.428) prints its issued share capital as
+    # 2,024 / 2,024 (Rp billion), and it was refused out of equity as "column years". A SINGLE year
+    # stays refused: MEASURED on the 50 countries, every single-figure year row is a title read as
+    # a figure — OMV 2025 p.374 'Consolidated Income Statement for' 2025 (swept, the operating
+    # profit shown went from 3,109 to 5,134 against a printed 3,110), CNQ p.65 2024 into OCI.
+    if not figs:
+        return False
+    if len(figs) == 1:
+        return True
     years = sorted(set(figs))
-    return bool(years) and len(years) <= 4 and years[-1] - years[0] == len(years) - 1
+    return len(years) == len(figs) and len(years) <= 4 and years[-1] - years[0] == len(years) - 1
 
 
 def _vetoed_by_never_sweep(res: _Residual, label: str) -> str | None:
@@ -1632,6 +1706,19 @@ def _section_totals(ctx, members: dict) -> dict[str, str]:
     walk(template or {})
     return {k: section for section, mem in members.items() for k in mem.subtotals
             if roles.get(k) == "total"}
+
+
+def _template_roles(ctx) -> dict[str, str]:
+    """``{canonical_key: role}`` the template declares (`rollups.node_roles`)."""
+    template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+    if hasattr(template, "model_dump"):
+        template = template.model_dump(mode="json")
+    from app.services.rollups import node_roles
+
+    try:
+        return node_roles(template or {})
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _sibling_sections(ctx, closes_of: dict) -> dict[str, tuple[str, ...]]:
@@ -2113,6 +2200,16 @@ class ResidualStage:
                        if "section subtotal" in terms.exclusions else {})
         part_of = {pid: parent for parent, kids in parts_below.items() for pid in kids}
         by_id = {li.id: li for li in ordered}
+        # The printed parts of a row a concept claimed as a LINE (`_parts_of_a_claimed_line`).
+        line_roles = _template_roles(ctx)
+        parts_of_claimed = (_parts_of_a_claimed_line(
+            [li for li in ordered if getattr(li, "printed_in", None) is PrintedIn.FACE],
+            claimed_line=lambda r: bool(r.canonical_key)
+            and (r.confidence.method or "") != "residual"
+            and r.canonical_key not in totals_keys and r.canonical_key not in closers
+            and line_roles.get(r.canonical_key) not in ("subtotal", "total", "header")
+            and r.role not in (LineRole.SUBTOTAL, LineRole.TOTAL))
+            if _OF_WHICH_PHRASE in terms.exclusions else set())
 
         swept = ineligible = unresolved = 0
         for idx, li in enumerate(ordered):
@@ -2185,6 +2282,8 @@ class ResidualStage:
                     and (by_id.get(part_of[li.id]) is not None
                          and by_id[part_of[li.id]].canonical_key)):
                 reason = _OF_WHICH_PHRASE if _OF_WHICH_PHRASE in terms.exclusions else None
+            if reason is None and li.id in parts_of_claimed:
+                reason = _OF_WHICH_PHRASE
             if reason is None and "narrative row" in terms.exclusions:
                 if _below_closing_total(li, stmt):
                     reason = "narrative row"
@@ -2299,6 +2398,16 @@ class ResidualStage:
                 li.confidence.flags.append(f"residual_never_sweep:{veto}")
                 continue
 
+            # The profit a separate OCI statement opens on is refused even where it opens the
+            # statement (`_OCI_OPENING_PROFIT`): that is where it is printed.
+            if (target.token == "other_comprehensive_income"
+                    and any(_OCI_OPENING_PROFIT.search(t)
+                            for seg in label_segments(li.source_label or "")
+                            for t in (seg, to_simplified(seg)) if t)):
+                ineligible += 1
+                li.confidence.flags.append(
+                    "residual_ineligible:profit for the year carried into the OCI statement")
+                continue
             if ("section subtotal" in terms.exclusions
                     and target.token == "other_comprehensive_income" and not opens_statement):
                 oci_total = next((t for seg in label_segments(li.source_label or "")
@@ -2309,6 +2418,7 @@ class ResidualStage:
                     li.confidence.flags.append(
                         f"residual_ineligible:total caption({oci_total[:60]})")
                     continue
+
             if ("section subtotal" in terms.exclusions
                     and (target.statement or stmt) in _TOTAL_CAPTION_STATEMENTS):
                 total_caption = _reads_as_total(li.source_label or "")

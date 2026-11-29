@@ -108,13 +108,19 @@ def compute(template_def: dict | None, rows: list[dict], basis: str) -> Controls
 
     def pick(keys: tuple[str, ...], setup: str) -> Decimal | None:
         for key in keys:
-            # A TOTAL THAT READ NO PART is empty on the face (user decision U2), and its printed
-            # figure is its CHECK — which is what a control total is. The control reads it, and
-            # says so; it never puts it on the face.
-            if (shown.get(key) is None and withheld(calc.get(key)) == "unread"
-                    and reported_now(key) is not None):
-                out.flags.setdefault(SETUP_KEYS[setup], []).append(f"control:as_printed:{key}")
-                return money(reported_now(key))
+            # A LINE THE GRID PUBLISHES EMPTY (U1 incomplete, U2 unread) LEAVES ITS CONTROL BLANK.
+            # The controls check the spread, and the spread has no figure for the line: writing
+            # its printed figure here put a printed total into a printed output column and made
+            # Difference a printed figure less a computed one (review F5: UCB standalone total
+            # assets 12,509 printed against 15,274 summed). The printed figure is named in the
+            # flag only. The switches in `rollups` decide what is withheld, so this moves with them.
+            why = withheld(calc.get(key)) if shown.get(key) is None else None
+            if why:
+                printed = reported_now(key)
+                out.flags.setdefault(SETUP_KEYS[setup], []).append(
+                    f"control:empty_on_face:{key}:{why}"
+                    + (f":printed={money(printed)}" if printed is not None else ""))
+                return None
             if shown.get(key) is not None:
                 c = calc.get(key)
                 # The sum of the lines unless an analyst answered for the total (the figure shown
@@ -132,14 +138,8 @@ def compute(template_def: dict | None, rows: list[dict], basis: str) -> Controls
     if out.total_assets is not None and out.total_equity_and_liabilities is not None:
         out.difference = money(out.total_assets - out.total_equity_and_liabilities)
 
-    # The roll-forward is a CHECK too: a total that read no part is empty on the face (U2), and
-    # here its printed figure — the check — stands in, as in `pick` above.
-    calc_prior = evaluate_rows(template_def, rows, basis, "prior")
-    reported_prior = _readers(rows, basis, "prior", None)[1]
-    shown = {**{k: reported_now(k) for k, c in calc.items()
-                if withheld(c) == "unread" and reported_now(k) is not None}, **shown}
-    prior = {**{k: reported_prior(k) for k, c in calc_prior.items()
-                if withheld(c) == "unread" and reported_prior(k) is not None}, **prior}
+    # The roll-forward reads the spread as shown too: a line published empty (U1, U2) has no
+    # figure here, and the roll-forward is blank and says which input is missing (review F5).
     out.unexplained_retained = _roll_forward(shown, prior, swept_lines(rows, basis, "current"),
                                              out.flags.setdefault(SETUP_KEYS["unexplained_retained"],
                                                                   []))

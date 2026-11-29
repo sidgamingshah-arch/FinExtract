@@ -110,6 +110,8 @@ _NOTE_REF_TOKEN = re.compile(r"^\d{1,2}(?:(?:\s*\([a-z]{1,4}\)){1,3}|[a-z]{1,2})
 # reference that ended with a comma, and only ahead of the row's figures (see `_scan_row`).
 _NOTE_LIST_PART = re.compile(
     r"^(?:\(\s*[a-z]{1,4}\s*\)|\d{1,2}[a-z]{0,2}(?:\([a-z]{1,4}\)){0,3})[.,;]?$", re.IGNORECASE)
+# A note numbered within a lettered series ("A6", "B12"): read only in a page's note column.
+_LETTERED_NOTE_REF = re.compile(r"^[A-Z]\d{1,2}[.,;]?$")
 _CHINESE_CHAPTER_NOTE_REF = re.compile(
     r"^[一二三四五六七八九十]{1,3}\s*[、,，.]\s*(?P<no>\d{1,2})[.,;]?$"
 )
@@ -1508,6 +1510,19 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
                 and not _tight_after(row[i - 1], row[i])):
             note_ref = _note_ref_value(tok)
             note_list_open = "part" if tok.endswith(",") else "joiner"
+            i += 1
+            continue
+        # A NOTE NUMBERED WITH A CAPITAL LETTER IN THE PAGE'S NOTE COLUMN — "A6", "B12" (review R4:
+        # Atlas Copco 2025's parent-company statements, p.151, cite notes A1-A23 under a "Note"
+        # heading). Not note-shaped, it stayed in the caption: "Income tax A6" bound no tax line,
+        # and the profit for the year it is required by went empty. Only where the page HAS a
+        # note column and the token stands in it, so "Class A1" in a caption is untouched.
+        if (extract_note_refs and note_ref is None and label_words and not value_words
+                and note_x is not None and _LETTERED_NOTE_REF.match(tok)
+                and not _outside_the_note_column(row[i], note_x)
+                and any(_is_money_like(w.text, fmt) for w in row[i + 1:])
+                and not _tight_after(row[i - 1], row[i])):
+            note_ref = tok.strip(".,;")
             i += 1
             continue
         # …AND A CHAPTER-NUMBERED NOTE REFERENCE THAT OPENS THE LINE. A caption that wraps onto two
@@ -5338,7 +5353,8 @@ _SECTIONED_NOTE_PART = re.compile(r"^(\d{1,2}(?:\.\d{1,2}){1,3}[A-Za-z]?)(?:\([a
 def _cited_in_a_note_column(t: str) -> bool:
     s = t.strip()
     return bool(_SECTIONED_NOTE_PART.match(s) or _NOTE_REF_LIST.match(s)
-                or _NOTE_REF_PAIR.match(s) or _BRACKETED_NOTE_REF.match(s))
+                or _NOTE_REF_PAIR.match(s) or _BRACKETED_NOTE_REF.match(s)
+                or _LETTERED_NOTE_REF.match(s))
 
 
 # WHAT ELSE A NOTE COLUMN HOLDS, besides a bare "14" or "16(b)": a Schedule III face numbers its

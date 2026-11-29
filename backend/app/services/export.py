@@ -99,6 +99,7 @@ def units_caption(source_units: dict | None, target: str | None = None, *, local
     # A STATED SCALE OF ONE ("单位：元", "(Expressed in RMB Yuan)", "Amount in Taka") is a complete
     # units line — the currency alone. Detection records it as `units_label` "units" (lane E's
     # `_statement_unit` already tells it apart from no declaration at all).
+    stated = scale
     if scale.lower() in _PLAIN_UNITS:
         scale = "-"
         shown = "" if shown.lower() in _PLAIN_UNITS else shown
@@ -111,7 +112,10 @@ def units_caption(source_units: dict | None, target: str | None = None, *, local
         missing.append(L("no scale was detected: the figures are as printed"))
     text = " ".join(x for x in (L("Amounts in"), ccy, shown or scale) if x and x != "-")
     if target and scale and shown and shown != scale:
-        text += f" ({L('converted from')} {scale})"
+        # The "-" only suppresses the scale word in the caption's own unit; a conversion names
+        # the unit it converted from (review R3: "converted from -" on every CAS filing).
+        text += f" ({L('converted from')} {' '.join(x for x in (ccy, stated) if x)})" \
+            if scale == "-" else f" ({L('converted from')} {scale})"
     if missing:
         text += " — " + "; ".join(missing)
     if page_label and (ccy or scale):
@@ -139,6 +143,10 @@ def units_block(source_units: dict | None, target: str | None = None,
 # disagree about which totals hold: the statement workbook in a Check column and on the cell, the
 # flat workbook and the CSV beside the printed row, the JSON as a list.
 CHECK_AGREES, CHECK_DIFFERS = "agrees", "differs"
+# APART BY NO MORE THAN THE PRINTED ROUNDING: one printed step per row that feeds the total, the
+# allowance the structural checks give (`rollups.check_status`). Not marked, and not counted as a
+# figure that agrees exactly.
+CHECK_ROUNDING = "agrees_within_rounding"
 CHECK_NOT_PRINTED, CHECK_INCOMPLETE = "not_printed", "incomplete"
 # A TOTAL OR SUBTOTAL WHOSE FORMULA READ NO PART (U2, `rollups.withheld` "unread"): published
 # empty, and the printed figure is carried as its check with nothing computed to hold it against.
@@ -158,8 +166,10 @@ def calculated_checks(template_def: dict | None, rows: list[dict], bases: list[s
     answered is settled and is not checked."""
     if not template_def:
         return []
-    from app.services.rollups import evaluate_rows, withheld
+    from app.services.periods import printed_check
+    from app.services.rollups import check_status, evaluate_rows, node_roles, withheld
 
+    roles = node_roles(template_def)
     by_key: dict[str, list[dict]] = {}
     for r in rows:
         if r.get("canonical_key"):
@@ -171,8 +181,9 @@ def calculated_checks(template_def: dict | None, rows: list[dict], bases: list[s
                 group = by_key.get(key) or []
                 if any(r.get("edited") for r in group):
                     continue
-                printed = _cell_value(group, b, p) if group else None
-                if not c.computable or c.value is None:
+                # ONE printing of the total is its check (`periods.printed_check`).
+                printed = printed_check(group, b, p, roles.get(key)) if group else None
+                if not c.computable or c.value is None or withheld(c) == "unread":
                     if printed is not None and withheld(c) == "unread":
                         out.append({"canonical_key": key, "basis": b, "period": p,
                                     "computed": None, "formula": None, "printed": printed,
@@ -185,7 +196,7 @@ def calculated_checks(template_def: dict | None, rows: list[dict], bases: list[s
                 elif printed is None:
                     status = CHECK_NOT_PRINTED
                 else:
-                    status = CHECK_AGREES if abs(printed - c.value) <= 0.5 else CHECK_DIFFERS
+                    status = check_status(c, printed)
                 out.append({"canonical_key": key, "basis": b, "period": p,
                             "computed": c.value, "formula": c.formula, "printed": printed,
                             "difference": (None if printed is None else printed - c.value),
@@ -198,6 +209,9 @@ def _check_text(c: dict, slot: str = "") -> str:
     head = f"{slot}: " if slot else ""
     if c["status"] == CHECK_AGREES:
         return f"{head}printed {c['printed']:,.0f} agrees with the computed figure"
+    if c["status"] == CHECK_ROUNDING:
+        return (f"{head}printed {c['printed']:,.0f} agrees with the computed figure "
+                f"{c['computed']:,.0f} within the printed rounding")
     if c["status"] == CHECK_DIFFERS:
         return (f"{head}CHECK FAILS — computed {c['computed']:,.0f}, printed {c['printed']:,.0f} "
                 f"(difference {c['difference']:,.0f})")
@@ -1745,14 +1759,23 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
             check = (by_check or {}).get((key, b, p))
             from app.services.rollups import withheld
             why = withheld(computed) if not (row or {}).get("edited") else None
+            if computed is not None and group:
+                # A computed line's printed figure is its CHECK: one printing of it, as the
+                # check column reads it (`periods.printed_check`). A line with nothing to compute
+                # from still shows the sum of the rows it is printed in (the else branch below).
+                from app.services.periods import printed_check
+                check_figure = printed_check(group, b, p, role)
+            else:
+                check_figure = printed
             if why == "unread":
                 # A TOTAL THAT READ NO PART (U2): the cell is left empty, and the printed figure
                 # is written beside it as the check, not put in its place.
                 val = None
                 label_p = _col("Current" if p == "current" else "Prior", locale)
-                if printed is not None:
+                if check_figure is not None:
                     calc_notes.append(f"{label_p}: not computed — none of the parts this total "
-                                      f"adds has a figure; the document printed {printed:,.0f}.")
+                                      f"adds has a figure; the document printed "
+                                      f"{check_figure:,.0f}.")
             elif why == "incomplete":
                 # (lane D) THE FORMULA IS MISSING A PART IT NEEDS: the cell is left empty — neither
                 # the partial sum nor the printed figure, which is the check, not a substitute.
@@ -1764,18 +1787,24 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
                 calc_notes.append(
                     f"{label_p}: not computed — the formula needs {missing}, which has "
                     f"no figure. The parts read come to {computed.value:,.0f}"
-                    + (f"; the document printed {printed:,.0f}." if printed is not None else "."))
+                    + (f"; the document printed {check_figure:,.0f}."
+                       if check_figure is not None else "."))
             elif computed is not None and computed.computable and not (row or {}).get("edited"):
                 # A calculated line carries its computed figure. The printed one is recorded in
                 # the comment, and named as a difference when it disagrees.
                 val = computed.value
                 label_p = _col("Current" if p == "current" else "Prior", locale)
                 bits = [f"{label_p}: computed {val:,.0f} = {computed.formula}"]
-                if printed is not None and abs(printed - val) > 0.5:
-                    bits.append(f"document printed {printed:,.0f} "
-                                f"(difference {printed - val:,.0f})")
-                elif printed is not None:
-                    bits.append(f"agrees with the printed {printed:,.0f}")
+                from app.services.rollups import check_status
+                standing = check_status(computed, check_figure)
+                if standing == "agrees_within_rounding":
+                    bits.append(f"agrees with the printed {check_figure:,.0f} within the printed "
+                                f"rounding")
+                elif check_figure is not None and standing == "differs":
+                    bits.append(f"document printed {check_figure:,.0f} "
+                                f"(difference {check_figure - val:,.0f})")
+                elif check_figure is not None:
+                    bits.append(f"agrees with the printed {check_figure:,.0f}")
                 else:
                     bits.append("the document did not print this subtotal")
                 calc_notes.append(" · ".join(bits))
@@ -1813,6 +1842,7 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
                 fill = _CHECK_FILL
             if check is not None:
                 check_texts.append(("✓ " if check["status"] == CHECK_AGREES else
+                                    "≈ " if check["status"] == CHECK_ROUNDING else
                                     "✗ " if check["status"] == CHECK_DIFFERS else "")
                                    + _check_text(check, slot))
             if notes_here:

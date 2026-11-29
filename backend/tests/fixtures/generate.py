@@ -510,6 +510,9 @@ def make_rich_pdf() -> bytes:
         ("Trade receivables", "3,410", "2,900"),
         ("Cash and cash equivalents", "1,204", "980"),
         ("Total current assets", "6,614", "5,680"),
+        # A total is the sum of the parts printed above it, and a total printed with none (user
+        # decision U2) is published empty: the current liabilities print their one line.
+        ("Trade payables", "3,300", "3,100"),
         ("Total current liabilities", "3,300", "3,100"),
         ("Total non-current liabilities", "1,200", "1,400"),
         ("Total equity", "9,114", "7,180"),

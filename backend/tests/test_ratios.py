@@ -163,7 +163,9 @@ _SPREAD = dict(
     pl_exceptional_items__others=0.0,
     bs_current_assets__inventories=150.0, bs_current_liabilities__current_trade_payables=90.0,
     bs_current_liabilities__current_borrowings=200.0,
-    cf_cash_flow_from_operating_activities__net_cash_from_operating_activities=300.0,
+    # the operating cash flow as its formula adds it (printed alone it is a total that read no part,
+    # empty on the face under U2, and a KPI does not read its printed figure: review F2)
+    cf_cash_flow_from_operating_activities__cash_generated_from_operations=300.0,
     cf_cash_flow_from_investing_activities__purchase_of_property_plant_and_equipment=-80.0,
     cf_cash_flow_from_financing_activities__interest_paid=-40.0,
     cf_cash_flow_from_financing_activities__repayment_of_borrowings=-50.0,

@@ -413,7 +413,11 @@ def _credit_rows(current_assets=500, current_liabilities=250, edited=False):
     ca = _row("bs_current_assets__total_current_assets", current_assets)
     if edited:
         ca = {**ca, "edited": True, "edited_slots": ["consolidated/current"]}
-    return [ca, _row("bs_current_liabilities__total_current_liabilities", current_liabilities)]
+    # each total with the part it adds: a total printed alone read no part and is empty on the face
+    # (U2), and the credit view does not read its printed figure (review F2)
+    return [ca, _row("bs_current_assets__inventories", 500),
+            _row("bs_current_liabilities__current_trade_payables", current_liabilities),
+            _row("bs_current_liabilities__total_current_liabilities", current_liabilities)]
 
 
 def test_the_narrative_is_withheld_once_the_figures_it_was_written_from_change():

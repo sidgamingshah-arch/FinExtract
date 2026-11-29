@@ -86,7 +86,12 @@ OWNERS_ALONE_FLAG = "owners_subtotal_alone"
 _OWNERS_SUBTOTAL = re.compile(
     r"^(?:total\s+)?(?:share|stock)holders?\W{0,2}\s*(?:equity|funds)\s*$"
     r"|^(?:total\s+)?equity\s+attributable\s+to\s+(?:the\s+)?"
-    r"(?:owners|equity\s+holders|(?:common\s+|ordinary\s+)?(?:share|stock)holders)\b")
+    r"(?:owners|equity\s+holders|(?:common\s+|ordinary\s+)?(?:share|stock)holders)\b"
+    # (review R6) the owners named by the company: "Capital and reserves attributable to UCB
+    # shareholders" (UCB 2025 p.192), "Equity attributable to Nestlé shareholders"
+    r"|^(?:total\s+)?(?:capital\s+and\s+reserves|equity)\s+attributable\s+to\s+(?:the\s+)?"
+    r"(?:[\w&.'’-]+\s+){0,4}?(?:owners|equity\s+holders|(?:common\s+|ordinary\s+)?"
+    r"(?:share|stock)\s*holders)\b")
 
 # A 10-K COMPREHENSIVE-INCOME ROW READ WITH ITS BLOCK'S HEADING — see `_block_caption`.
 _OCI_SECTION = "other_comprehensive_income"

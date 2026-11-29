@@ -478,8 +478,13 @@ def _assembled_is_read(calc: dict, groups: dict, basis: str, period: str) -> dic
 
 def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, period: str,
                      locale: str = "en",
-                     netted: dict[str, float] | None = None) -> dict[str, float]:
+                     netted: dict[str, float] | None = None,
+                     withheld_keys: set | None = None) -> dict[str, float]:
     """Every concept's figure AS THE GRID SHOWS IT, for one (basis, period).
+
+    ``withheld_keys``, when given, collects the calculated lines the grid publishes EMPTY
+    (`withheld`), so a caller that falls back to printed rows for keys absent here (the KPI layer)
+    can tell "empty on the face" from "not a calculated line" and leave the input empty.
 
     Precedence per period, the same three tests the Workspace row builder applies: an analyst's
     MANUAL value outranks the arithmetic, then the COMPUTED figure where the template says the line
@@ -518,6 +523,8 @@ def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, pe
             # figure is the check on the formula, and the card says what the formula is missing
             # (`documents._calculated_checks`).
             out.pop(key, None)
+            if withheld_keys is not None:
+                withheld_keys.add(key)
             continue
         if c.computable:
             out[key] = float(c.value)
@@ -574,6 +581,30 @@ def _printed_decimals(values) -> int:
         if "." in text:
             best = max(best, min(4, len(text.split(".", 1)[1])))
     return best
+
+
+def check_status(calc: "Calculated", printed: float | None) -> str | None:
+    """How a computed figure stands against the figure the filing printed for the line.
+
+    "agrees": equal to the printed precision. "agrees_within_rounding": apart by no more than one
+    printed rounding step per row that feeds it (each part and the printed total itself, as the
+    structural checks allow: `structural_checks._check`, `tol_per_row`) — never less than the half
+    unit the downloads always allowed. "differs": further apart than that. None with no printed
+    figure. ONE rule for every surface that shows the check, so a download cannot mark CHECK FAILS
+    on a total its structural check passes (review G2: OMV's operating profit 3,109 against a
+    printed 3,110, its ten parts each rounded).
+    """
+    if printed is None or calc is None or calc.value is None:
+        return None
+    values = [printed, *(c.value for c in calc.components)]
+    step = 10.0 ** -_printed_decimals(values)
+    diff = abs(float(printed) - float(calc.value))
+    if diff <= step / 2:
+        return "agrees"
+    rows = 1 + sum(1 for c in calc.components if c.value is not None)
+    if diff <= max(rows * step, 0.5) + 1e-9:
+        return "agrees_within_rounding" if diff > 0.5 else "agrees"
+    return "differs"
 
 
 def _missing_required(rollup: dict, figure, out: dict, reported, overridden,
@@ -745,6 +776,22 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
         # no section read under it is not a partial sum).
         calc.missing_required = (_missing_required(rollup, figure, out, reported, overridden, nil)
                                  if total is not None else [])
+        # A PART THAT IS ITSELF INCOMPLETE MAKES THIS LINE INCOMPLETE (U1, review G1/F3). The part
+        # is published empty, so its partial sum is not a figure any total may be built on — not
+        # only a parent that lists it as required. MEASURED on the d5f3a1a runs: MediaTek's gross
+        # profit lacks its cost of sales and its partial sum (revenue alone, 595,965,682) entered
+        # the operating profit shown, 109,414,384 against a printed 103,469,695; Nornickel's the
+        # same, 17,701 against 3,938. The parent is now empty too, and its card names the part
+        # the chain is missing.
+        if INCOMPLETE_FORMULA_SHOWS == "empty" and total is not None:
+            for comp in calc.components:
+                sub = out.get(comp.canonical_key)
+                if (comp.value is None or sub is None or not sub.missing_required
+                        or (overridden is not None and overridden(comp.canonical_key))):
+                    continue
+                for m in sub.missing_required:
+                    if m not in calc.missing_required:
+                        calc.missing_required.append(m)
         # A parent-minus-components residual is not valid when one of its declared deductions is
         # absent. Missing disclosure is not zero unless the source explicitly says so. Where the
         # rollup NAMES its required parts, those are the ones that must be present: the others are
@@ -835,6 +882,23 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
                 calc.components.insert(0, Component(canonical_key=key,
                                                     label=names.get(key, key) + " (printed)",
                                                     value=float(own)))
+        # A TOTAL WHOSE ONLY PARTS READ ARE NIL, WHERE ITS PRINTED FIGURE IS NOT, READ NO PART (U2,
+        # review R6). A nil part read beside parts that were not read is not the formula's value:
+        # UCB 2025 (p.192) reads only its non-controlling interests, printed 0, and total equity
+        # showed 0 against a printed 10,867. It is published empty with the printed figure as its
+        # check, exactly as a total none of whose parts has a figure.
+        if (nodes[key].get("role") in ("subtotal", "total") and not reported_total_key
+                and not rollup.get("printed_alone_is_the_line") and not calc.no_part_read
+                and calc.components
+                and all(not comp.value for comp in calc.components)
+                and any(comp.value is not None for comp in calc.components)
+                and not (overridden is not None and any(overridden(comp.canonical_key)
+                                                        for comp in calc.components))):
+            own = reported(key)
+            if own is not None and abs(float(own)) > _PARTS_TOLERANCE:
+                calc.no_part_read = True
+                calc.computable = False
+                calc.missing_required = []
         out[key] = calc
     for key in cyclic:
         if key in out:

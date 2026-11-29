@@ -188,6 +188,13 @@ class MappedValues:
     # 信用减值损失（损失以“-”号填列）. A magnitude relation follows the printed sign for it, as the
     # template rollup does. See ``rollups.prints_loss_with_minus``.
     signed: set = field(default_factory=set)
+    # (key, slot) -> the figure of the FIRST printing of the concept in the slot: a face row before
+    # a note row, then the lowest page, then the row order. The one printed fact a total's CHECK is
+    # read from (`_as_shown`), where the sum above may count a second printing of it.
+    first: dict = field(default_factory=dict)
+    # (key, slot) a row the mapper or an analyst bound gives a figure to — not the residual sweep's
+    # alone (`rollups._readers.swept`).
+    claimed: set = field(default_factory=set)
 
     def get(self, key: str, slot: Slot) -> Decimal | None:
         return self.values.get(key, {}).get(slot)
@@ -254,7 +261,8 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
     from app.services.periods import caption_key, printed_location
 
     printed_at: dict[tuple, object] = {}
-    for li in items:
+    first_rank: dict[tuple, tuple] = {}
+    for order, li in enumerate(items):
         key = li.canonical_key
         if not key:
             continue
@@ -280,6 +288,13 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
             (out.signed if printed_signed else unsigned_slots).add((key, slot))
             seen = out.values.setdefault(key, {})
             seen[slot] = val if slot not in seen else seen[slot] + val
+            rank = (0 if getattr(li.printed_in, "value", li.printed_in) == "face" else 1,
+                    page if isinstance(page, int) else 10 ** 9, order)
+            if (key, slot) not in first_rank or rank < first_rank[(key, slot)]:
+                first_rank[(key, slot)] = rank
+                out.first[(key, slot)] = val
+            if (li.confidence.method or "") != "residual":
+                out.claimed.add((key, slot))
             out.contributors.setdefault(key, {})[slot] = out.sources(key, slot) + 1
             out.scales.setdefault(key, {})[slot] = ev.unit_ctx.scale_factor
         # ``confidence.method`` is the winning mapping method (what the API serves as
@@ -1386,6 +1401,58 @@ def _nil_when_absent(template: TemplateDefinition, ontology=None) -> dict[str, s
     return out
 
 
+def _as_shown(template: TemplateDefinition, vals: MappedValues, rel) -> MappedValues:
+    """The figures an ONTOLOGY IDENTITY is checked on: the figures the grid shows (review R2).
+
+    A rulebook identity checks one printed fact against lines of the template: the printed total
+    comprehensive income against profit for the year plus total other comprehensive income. Read off
+    the summed rows, a figure printed twice and bound twice was counted twice — Saudi Telecom's
+    'NET PROFIT' 15,134,945 (sheet 106) entered the check as 30,269,890 while the grid shows
+    15,189,078 — and the identity failed on figures that are right. So:
+
+    * a component the template COMPUTES takes the value its formula computes, as the grid shows it
+      (`rollups.evaluate` over these same figures), and none where its formula is missing a part
+      (U1); a total that read no part (U2) is checked on its first printing, which is its check;
+    * every other participant, the printed target included, is its FIRST PRINTING in the slot, one
+      fact (`MappedValues.first`).
+    """
+    from app.services import rollups
+
+    try:
+        tdef = template.model_dump(mode="json")
+    except Exception:  # noqa: BLE001
+        return vals
+    calculated = rollups.calculated_nodes(tdef)
+    keys = (rel.target, *rel.components)
+    view = replace(vals, values={k: dict(v) for k, v in vals.values.items()})
+    for slot in vals.all_slots():
+        def reported(k, slot=slot):
+            v = vals.get(k, slot)
+            return None if v is None else float(v)
+        calc = rollups.evaluate(
+            tdef, reported, carved=lambda k, slot=slot: (k, slot) in vals.carved,
+            signed=lambda k, slot=slot: (k, slot) in vals.signed,
+            swept=lambda k, slot=slot: (vals.get(k, slot) is not None
+                                        and (k, slot) not in vals.claimed))
+        for k in keys:
+            per = view.values.setdefault(k, {})
+            c = calc.get(k) if k in calculated else None
+            if c is not None and k != rel.target:
+                if rollups.withheld(c) or not c.computable or c.value is None:
+                    # A TOTAL THAT READ NO PART (U2) is empty on the face and its printed figure is
+                    # its check: an identity, a check itself, reads that one printing. A formula
+                    # missing a part (U1) has no figure to check, and the identity skips the slot.
+                    if c.no_part_read and (k, slot) in vals.first:
+                        per[slot] = vals.first[(k, slot)]
+                    else:
+                        per.pop(slot, None)
+                else:
+                    per[slot] = Decimal(str(round(float(c.value), 6)))
+            elif (k, slot) in vals.first:
+                per[slot] = vals.first[(k, slot)]
+    return view
+
+
 def evaluate_structure(template: TemplateDefinition,
                        items: Iterable[LineItem],
                        ontology=None, not_read: Iterable[str] = ()) -> StructuralReport:
@@ -1452,8 +1519,12 @@ def evaluate_structure(template: TemplateDefinition,
     roles = {n.canonical_key: n.role for n in template.all_nodes() if n.canonical_key}
     every_rollup = {rel.target: rel.components for rel in declared if rel.kind == "rollup"}
 
+    base_vals = vals
     for rel in declared:
         keys = (rel.target, *rel.components)
+        # An ontology identity is checked on the figures the grid shows (`_as_shown`).
+        vals = (_as_shown(template, base_vals, rel) if rel.kind == "ontology_identity"
+                and not rel.broken else base_vals)
         if rel.broken:
             # A SECTION WITH NO PRINTED SUBTOTAL SAYS SO FIRST. The rulebook names that case
             # itself — "itemised, flagged unreconciled, never a gap invented against a subtotal
@@ -1607,6 +1678,7 @@ def evaluate_structure(template: TemplateDefinition,
         if mixed:
             report.results.append(_skip(rel, mixed, "mixed_scale", {}))
 
+    vals = base_vals
     if ontology is not None:
         report.results.extend(_evaluate_guards(cross_concept_guards(ontology), vals, ontology,
                                                present, unread))

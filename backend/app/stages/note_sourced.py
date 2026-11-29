@@ -1854,6 +1854,18 @@ def _fill_by_cascade(parent_def, kids: list, by_key: dict, doc: DocumentModel,
         llm_answered = [li for li in carriers
                         if str(getattr(li.confidence, "method", "") or "").lower().endswith("llm")
                         and (ev := _slot(li, basis, period)) is not None and ev.value is not None]
+        if beside and llm_answered and _model_sum_holds(llm_answered, got.value, basis, period):
+            # THE MODEL'S ANSWER ALREADY ADDS THE RUNG'S ROW (review R1). On the whole-PDF route
+            # the model cited 销售商品、提供劳务收到的现金 PLUS 收到其他与经营活动有关的现金 as one sum
+            # (688008 standalone, p.157: 334,329,099.30 + 179,796,014.16), and the rung added the
+            # second row beside it again: the operating cash flow came out 115,441,166.67 over the
+            # printed 213,301,725.40, and the closing cash with it. Beside an answer that holds
+            # the figure, the rung adds nothing.
+            ctx.log(f"note_sourced:{parent_def.key}[{basis}:{period}]: rung {got.rung_used} NOT "
+                    f"added beside the model's answer — its sum of rows already holds {got.value}")
+            for li in llm_answered:
+                li.confidence.flags.append(f"cascade_held_in_model_sum:{got.rung_used}")
+            continue
         if llm_answered and not beside and _model_read_the_printed_whole(
                 rung_def, got, llm_answered, basis, period):
             # THE MODEL READ THE PRINTED ROW THE RUNG SPLITS: the rung outranks it as it outranks
@@ -2199,6 +2211,35 @@ def _flag_absent_terms(rung, got, row, basis: str, period: str, ctx, *, where: s
 #: Raised on the carrier a rung's figure is written on beside the line's printed row — see
 #: `CascadeRung.adds_to_printed`.
 ARRIVED_BESIDE_PRINTED = "arrived_beside_printed"
+
+_SUM_OF_ROWS_FLAG = "whole_pdf:sum_of_rows:"
+_AMOUNT_IN_SUM = re.compile(r"(?<![\w.])(-?\d[\d,]*(?:\.\d+)?)\s*(?=\+|$)")
+
+
+def _model_sum_holds(rows, figure, basis: str, period: str) -> bool:
+    """Whether a model's answer in this slot is a SUM OF PRINTED ROWS one of which is `figure`.
+
+    The whole-PDF reading records a cited sum on the value as
+    ``whole_pdf:sum_of_rows:<caption> <amount> + <caption> <amount>``; a rung whose figure is one of
+    those amounts is already inside the answer (see the caller)."""
+    if figure is None:
+        return False
+    want = abs(Decimal(str(figure)))
+    for li in rows:
+        ev = _slot(li, basis, period)
+        if ev is None:
+            continue
+        for flag in getattr(getattr(ev, "confidence", None), "flags", None) or ():
+            text = str(flag)
+            if not text.startswith(_SUM_OF_ROWS_FLAG):
+                continue
+            for m in _AMOUNT_IN_SUM.finditer(text[len(_SUM_OF_ROWS_FLAG):]):
+                try:
+                    if abs(abs(Decimal(m.group(1).replace(",", ""))) - want) <= Decimal("0.005"):
+                        return True
+                except Exception:  # noqa: BLE001
+                    continue
+    return False
 
 #: A carved cost line's note figure, put in the sign the face prints its costs in.
 FACE_COST_SIGN = "sign_rule:face_cost_convention"
