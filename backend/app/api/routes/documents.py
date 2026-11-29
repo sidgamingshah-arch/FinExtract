@@ -603,6 +603,52 @@ _TR.update({
          "fr": "Ce montant a été rattaché à un concept que le modèle de cette exécution ne place sur aucun état : il n'apparaît sur aucun tableau. Réattribuez-le à un poste du modèle, ou dé-rattachez-le pour enregistrer qu'il n'appartient à aucun — ou relancez l'extraction sur le modèle courant, qui le déclare peut-être déjà."},
 })
 
+# A formula with no complete value (`rollups.withheld`, user decisions U1 and U2): the line is
+# empty and the printed figure is the check. Every sentence the card and the inspector serve.
+_TR.update({
+    "Total has no part read to compute it": {
+        "zh": "合计项没有读到任何组成项目，无法计算", "ar": "لم يُقرأ أي مكوّن لحساب هذا المجموع",
+        "fr": "Aucune composante lue pour calculer ce total"},
+    "The line is left empty: none of the parts its formula adds has a figure, so it has no "
+    "computed value. The document's printed figure is the check, not a substitute — map the rows "
+    "printed under it.": {
+        "zh": "该项留空：其公式所加总的组成项目均无数值，因此没有计算值。文件列示的数字是核对依据，而不是替代值——请映射列示在其下的各行。",
+        "ar": "تُرك هذا البند فارغًا: لا رقم لأي من المكوّنات التي تجمعها صيغته، فلا قيمة محسوبة له. الرقم المطبوع في المستند هو أداة التحقق لا بديل عنها — عيِّن الصفوف المطبوعة تحته.",
+        "fr": "La ligne est laissée vide : aucune des composantes que sa formule additionne n'a de montant, elle n'a donc pas de valeur calculée. Le montant imprimé du document est le contrôle, non un substitut — rattachez les lignes imprimées en dessous."},
+    "Formula is missing a part it needs": {
+        "zh": "公式缺少必需的组成项目", "ar": "الصيغة تفتقد مكوّنًا تحتاجه",
+        "fr": "Il manque à la formule une composante nécessaire"},
+    "The line is left empty: its formula needs a part that has no figure": {
+        "zh": "该项留空：其公式需要的某个组成项目没有数值",
+        "ar": "تُرك هذا البند فارغًا: تحتاج صيغته مكوّنًا لا رقم له",
+        "fr": "La ligne est laissée vide : sa formule a besoin d'une composante sans montant"},
+    "The line shows the partial sum: its formula needs a part that has no figure": {
+        "zh": "该项显示部分合计：其公式需要的某个组成项目没有数值",
+        "ar": "يعرض هذا البند مجموعًا جزئيًا: تحتاج صيغته مكوّنًا لا رقم له",
+        "fr": "La ligne affiche la somme partielle : sa formule a besoin d'une composante sans montant"},
+    "The parts read come to the computed figure below; the document's printed figure is the "
+    "check, not a substitute.": {
+        "zh": "已读取的组成项目合计为下方的计算值；文件列示的数字是核对依据，而不是替代值。",
+        "ar": "تبلغ المكوّنات المقروءة الرقم المحسوب أدناه؛ والرقم المطبوع في المستند هو أداة التحقق لا بديل عنها.",
+        "fr": "Les composantes lues donnent le montant calculé ci-dessous ; le montant imprimé du document est le contrôle, non un substitut."},
+    "not computed: no part read": {"zh": "未计算：未读到组成项目", "ar": "غير محسوب: لم يُقرأ أي مكوّن",
+                                   "fr": "non calculé : aucune composante lue"},
+    "not computed: a part is missing": {"zh": "未计算：缺少组成项目", "ar": "غير محسوب: ينقص مكوّن",
+                                        "fr": "non calculé : une composante manque"},
+    "None of the parts this total adds were extracted, so it has no computed value and is left "
+    "empty. The document's printed figure is its check, not a substitute — it is on the review "
+    "card; map the rows printed under it.": {
+        "zh": "该合计所加总的组成项目均未提取，因此没有计算值，留空。文件列示的数字是其核对依据，而不是替代值——见复核卡片；请映射列示在其下的各行。",
+        "ar": "لم يُستخرج أي من المكوّنات التي يجمعها هذا المجموع، فلا قيمة محسوبة له وتُرك فارغًا. الرقم المطبوع في المستند هو أداة التحقق لا بديل عنها — وهو على بطاقة المراجعة؛ عيِّن الصفوف المطبوعة تحته.",
+        "fr": "Aucune des composantes que ce total additionne n'a été extraite : il n'a pas de valeur calculée et reste vide. Le montant imprimé du document est son contrôle, non un substitut — il figure sur la fiche de revue ; rattachez les lignes imprimées en dessous."},
+    "Its formula needs a part that has no figure, so it is left empty rather than shown as a "
+    "partial sum. The document's printed figure is its check, not a substitute — the review card "
+    "names the missing part.": {
+        "zh": "其公式需要的某个组成项目没有数值，因此留空，而不显示部分合计。文件列示的数字是其核对依据，而不是替代值——复核卡片列出了缺少的组成项目。",
+        "ar": "تحتاج صيغته مكوّنًا لا رقم له، فتُرك فارغًا بدل عرض مجموع جزئي. الرقم المطبوع في المستند هو أداة التحقق لا بديل عنها — وتسمّي بطاقة المراجعة المكوّن الناقص.",
+        "fr": "Sa formule a besoin d'une composante sans montant : la ligne reste vide plutôt que d'afficher une somme partielle. Le montant imprimé du document est son contrôle, non un substitut — la fiche de revue nomme la composante manquante."},
+})
+
 # The reviewer's checks (R2): a pass reached on assumed zeros, rows swept into an Others line, and
 # two readings of one figure that disagree. Every sentence the cards and the coverage band serve.
 _TR.update({
@@ -650,6 +696,12 @@ _TR.update({
          "ar": "استشهد النموذج برقم من الإيضاح بدلًا من الرقم المطبوع في متن القائمة لهذا البند. تحقق من الاثنين مقابل المستند؛ وإن كان الرقم المطبوع هو الصحيح فصحّح البند في مساحة العمل.",
          "fr": "Le modèle a cité un montant de note à la place du montant imprimé sur l'état pour cette ligne. Vérifiez les deux dans le document ; si le montant imprimé est le bon, corrigez la ligne dans l'espace de travail."},
 })
+
+def _withheld(calc) -> str | None:
+    """Why a calculated line is published empty (`rollups.withheld`): "incomplete", "unread", or None."""
+    from app.services.rollups import withheld
+    return withheld(calc)
+
 
 def _t(s: str, locale: str) -> str:
     if not s or locale == "en":
@@ -2397,7 +2449,35 @@ def _calculated_checks(rows: list[dict], template_def: dict | None, locale: str,
             parts = [[comp.label,
                       "—" if comp.contribution is None else f"{comp.contribution:,.0f}", False]
                      for comp in c.components]
-            if not c.computable:
+            why = _withheld(c)
+            if why == "unread":
+                # A TOTAL THAT READ NO PART IS EMPTY (U2), and the card says so: the printed figure
+                # is its check, and there is nothing computed to check.
+                if reported is None:
+                    continue
+                out.append({
+                    "id": (f"chk-calc-{basis}-{key}" if period == "current"
+                           else f"chk-calc-{basis}-{period}-{key}"),
+                    "type": "calculated_mismatch", "icon": "≠",
+                    "title": L("Total has no part read to compute it"),
+                    "where": where, "severity": L("Check failed"), "tone": "high",
+                    "delta": "—", "target": key,
+                    "names": [key, *(comp.canonical_key for comp in c.components
+                                     if comp.canonical_key)],
+                    "calc": [[L("Printed in the document"), f"{reported:,.0f}", False],
+                             [L("Computed from components"), "—", True], *parts],
+                    "fix": L("The line is left empty: none of the parts its formula adds has a "
+                             "figure, so it has no computed value. The document's printed figure "
+                             "is the check, not a substitute — map the rows printed under it."),
+                    "incomplete": [],
+                    "unread": True,
+                    "subject": {"k": "calculated_mismatch", "key": key, "basis": basis,
+                                "period": period},
+                    "evidence": {"reported": judgement.q(reported), "computed": None,
+                                 "diff": None, "components": {}},
+                })
+                continue
+            if not c.computable and not c.missing_required:
                 # NO CARD. A subtotal whose components were never extracted is a COVERAGE
                 # fact, not a defect: nothing disagrees with anything, and the printed figure is
                 # served as the face shows it. It used to raise 'Printed subtotal could not be
@@ -2410,7 +2490,8 @@ def _calculated_checks(rows: list[dict], template_def: dict | None, locale: str,
             if reported is None:
                 continue            # computed cleanly and the document never printed it: fine
             diff = c.value - reported
-            if abs(diff) <= check.tolerance:
+            incomplete = list(c.missing_required or [])
+            if abs(diff) <= check.tolerance and not incomplete:
                 continue            # the printed figure and the components agree
             mismatch = {
                 # The current column keeps the id it always had; the client keys its expanded card
@@ -2418,7 +2499,8 @@ def _calculated_checks(rows: list[dict], template_def: dict | None, locale: str,
                 "id": (f"chk-calc-{basis}-{key}" if period == "current"
                        else f"chk-calc-{basis}-{period}-{key}"),
                 "type": "calculated_mismatch", "icon": "≠",
-                "title": L("Printed subtotal differs from its components"),
+                "title": (L("Formula is missing a part it needs") if incomplete
+                          else L("Printed subtotal differs from its components")),
                 "where": where, "severity": L("Check failed"), "tone": "high",
                 "delta": f"{diff:,.0f}", "target": key,
                 # The printed subtotal and every component the card lists beside it: the fix text
@@ -2428,9 +2510,17 @@ def _calculated_checks(rows: list[dict], template_def: dict | None, locale: str,
                 "calc": [[L("Printed in the document"), f"{reported:,.0f}", False],
                          [L("Computed from components"), f"{c.value:,.0f}", True],
                          [L("Difference"), f"{diff:,.0f}", False], *parts],
-                "fix": L("The face shows the computed figure. The document printed a different "
-                         "one, so a component is mis-mapped, missing, or double-counted — check "
-                         "the components below against the page."),
+                "fix": ((L("The line is left empty: its formula needs a part that has no "
+                           "figure") if why == "incomplete" else
+                         L("The line shows the partial sum: its formula needs a part that has no "
+                           "figure"))
+                        + " (" + ", ".join(names.get(m, m) for m in incomplete) + "). "
+                        + L("The parts read come to the computed figure below; the document's "
+                            "printed figure is the check, not a substitute.") if incomplete else
+                        L("The face shows the computed figure. The document printed a different "
+                          "one, so a component is mis-mapped, missing, or double-counted — check "
+                          "the components below against the page.")),
+                "incomplete": incomplete,
                 "subject": {"k": "calculated_mismatch", "key": key, "basis": basis,
                             "period": period},
                 "evidence": {"reported": judgement.q(reported),
@@ -6039,9 +6129,21 @@ _CALC_NOTES = {
 }
 
 
+#: The inspector's note for a period left EMPTY (`rollups.withheld`). Not in `_CALC_NOTES`: the row
+#: origin stays `reported_uncomputed`, the front end's contract (`tests/test_origin_contract.py`).
+_EMPTY_NOTES = {
+    "unread": "None of the parts this total adds were extracted, so it has no computed value and "
+              "is left empty. The document's printed figure is its check, not a substitute — it is "
+              "on the review card; map the rows printed under it.",
+    "incomplete": "Its formula needs a part that has no figure, so it is left empty rather than "
+                  "shown as a partial sum. The document's printed figure is its check, not a "
+                  "substitute — the review card names the missing part.",
+}
+
+
 def _calculated_note(origin: str, diff: float | None, n_components: int, locale: str,
                      tolerance: float = _CALC_TOLERANCE) -> str:
-    note = _t(_CALC_NOTES[origin], locale).replace("{n}", str(n_components))
+    note = _t({**_CALC_NOTES, **_EMPTY_NOTES}[origin], locale).replace("{n}", str(n_components))
     if diff is not None and abs(diff) > tolerance:
         note = f"{note} {_t('The printed figure differs by', locale)} {diff:,.0f}."
     return note
@@ -6520,6 +6622,13 @@ def _build_statement(rows: list[dict], template_def: dict | None, statement_type
             """
             if any(_edited_for(x, basis, period) for x in group):
                 return reported, "manual"
+            why = _withheld(calc)
+            if why:
+                # NO COMPLETE VALUE (`rollups.withheld`): the formula is missing a part it needs
+                # ("incomplete", U1), or a total read none of its parts ("unread", U2). No figure —
+                # not a partial sum, and not the printed one, which stays the check
+                # (`reported1/2`, the review card).
+                return None, why
             if calc is not None and calc.computable:
                 return calc.value, "calculated"
             # NOT "printed, not computable" when a service ASSEMBLED this figure. Both sentences
@@ -6641,14 +6750,19 @@ def _build_statement(rows: list[dict], template_def: dict | None, statement_type
                 and row["reported1"] is not None:
             diff = row["v1"] - row["reported1"]
         if not derived:
+            # The inspector speaks of the CURRENT column; a line left empty says so.
+            insp = o1 if (o1 in ("unread", "incomplete")
+                          and row["origin"] == "reported_uncomputed") else row["origin"]
             row["inspector"] = {
                 "tag": {"calculated": _t("calculated", locale),
                         "manual": _t("manual override", locale),
                         "derived": _t("computed", locale),
-                        "reported_uncomputed": _t("printed, not computable", locale)}[row["origin"]],
+                        "unread": _t("not computed: no part read", locale),
+                        "incomplete": _t("not computed: a part is missing", locale),
+                        "reported_uncomputed": _t("printed, not computable", locale)}[insp],
                 "src": "", "formula": row.get("arithmetic") or row.get("formula") or "",
                 "result": "" if row["v1"] is None else f"{row['v1']:,.0f}",
-                "note": _calculated_note(row["origin"], diff,
+                "note": _calculated_note(insp, diff,
                                          len(source.components) if source else 0, locale,
                                          _check.tolerance),
             }

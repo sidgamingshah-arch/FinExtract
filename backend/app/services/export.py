@@ -1250,6 +1250,11 @@ def _emit_disclosure_working(ws, d: dict, ri: int, wrap, num_fmt, right) -> int:
     return ri
 
 
+#: The fill of a value cell whose computed figure the document's printed figure contradicts, or
+#: whose formula is missing a part it needs — the printed-vs-computed check, visible on the cell.
+_CHECK_FILL = "FFE699"
+
+
 def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, locale, r,
                 section_fill, total_fill, thin_top, dbl_top, right, num_fmt, ink, scale=1.0,
                 calc=None, links=None, measured=None):
@@ -1300,11 +1305,37 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
         ws.cell(r, 2, (row or {}).get("note") or "")
 
         calc_notes: list[str] = []
+        check_cells: list = []
         for (b, p) in period_cols:
             ci = first_val + period_cols.index((b, p))
             printed = _cell_value(group, b, p)
             computed = ((calc or {}).get((b, p), {}) or {}).get(key)
-            if computed is not None and computed.computable and not (row or {}).get("edited"):
+            check_note = None          # the printed-vs-computed CHECK, written on the cell itself
+            from app.services.rollups import withheld
+            why = withheld(computed) if not (row or {}).get("edited") else None
+            if why == "unread":
+                # A TOTAL THAT READ NO PART (U2): the cell is left empty, and the printed figure
+                # is written beside it as the check, not put in its place.
+                val = None
+                label_p = _col("Current" if p == "current" else "Prior", locale)
+                if printed is not None:
+                    check_note = (f"{label_p}: not computed — none of the parts this total adds "
+                                  f"has a figure; the document printed {printed:,.0f}.")
+                    calc_notes.append(check_note)
+            elif why == "incomplete":
+                # THE FORMULA IS MISSING A PART IT NEEDS: the cell is left empty — neither the
+                # partial sum nor the printed figure, which is the check, not a substitute.
+                val = None
+                label_p = _col("Current" if p == "current" else "Prior", locale)
+                labels = {comp.canonical_key: comp.label for comp in computed.components}
+                missing = ", ".join(" or ".join(labels.get(k, k) for k in m.split(" | "))
+                                    for m in computed.missing_required)
+                check_note = (f"{label_p}: not computed — the formula needs {missing}, which has "
+                              f"no figure. The parts read come to {computed.value:,.0f}"
+                              + (f"; the document printed {printed:,.0f}." if printed is not None
+                                 else "."))
+                calc_notes.append(check_note)
+            elif computed is not None and computed.computable and not (row or {}).get("edited"):
                 # A calculated line carries its computed figure. The printed one is recorded in
                 # the comment, and named as a difference when it disagrees.
                 val = computed.value
@@ -1313,6 +1344,10 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
                 if printed is not None and abs(printed - val) > 0.5:
                     bits.append(f"document printed {printed:,.0f} "
                                 f"(difference {printed - val:,.0f})")
+                    # THE CHECK ON THE CELL, not only on the label: a reader of the figure sees
+                    # that the filing printed another one.
+                    check_note = (f"{label_p}: check failed — computed {val:,.0f}, the document "
+                                  f"printed {printed:,.0f} (difference {printed - val:,.0f}).")
                 elif printed is not None:
                     bits.append(f"agrees with the printed {printed:,.0f}")
                 else:
@@ -1329,6 +1364,10 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
 
             cell = ws.cell(r, ci, val)
             cell.number_format = line_fmt
+            if check_note:
+                from openpyxl.comments import Comment
+                cell.comment = Comment(check_note, "FinExtract")
+                check_cells.append(cell)
 
             # LINKED TO THE LINE ITEMS SHEET AS A HYPERLINK, KEEPING THE FIGURE IN THE CELL.
             #
@@ -1413,6 +1452,11 @@ def _emit_nodes(ws, nodes, by_key, period_cols, first_val, conf_col, src_col, lo
             for c in range(1, src_col + 1):
                 ws.cell(r, c).border = dbl_top
                 ws.cell(r, c).fill = total_fill
+        # THE CHECK IS MARKED ON THE CELL, last, so a total's row fill does not hide it.
+        if check_cells:
+            from openpyxl.styles import PatternFill
+            for cell in check_cells:
+                cell.fill = PatternFill("solid", fgColor=_CHECK_FILL)
         r += 1
     return r
 

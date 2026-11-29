@@ -360,6 +360,13 @@ def read_by(item_set) -> set[str]:
         out.update(t.ref for t in (getattr(item, "terms", None) or ()) if t.ref)
         if item.parent and item.parent in keys:
             out.add(item.key)
+    # A PART READ TO CHECK: a validation identity of the set names it (total comprehensive income,
+    # `sub__total_comprehensive_income`). Its figure reaches the structural report, not a line, and
+    # without it being asked the check has nothing to compare on this route.
+    rules = getattr(item_set, "validation", None)
+    for ident in (getattr(rules, "identities", None) or ()):
+        out.update(k for k in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", ident.expr or "")
+                   if k in keys)
     return out
 
 

@@ -617,7 +617,10 @@ class ValidationIdentity(BaseModel):
 
 class ValidationRules(BaseModel):
     identities: list[ValidationIdentity] = Field(default_factory=list)
-    section_reconciliation: str = ""
+    # None = NOT DECLARED HERE (the residual framework's own reconciliation applies); "" = the
+    # check switched off on purpose. A set that carries identities (the TCI check) and says
+    # nothing about the section rule must not switch every section reconciliation off.
+    section_reconciliation: str | None = None
     # Pairs that are individually plausible and jointly wrong — a gross parent loaded with its
     # components, or an equity balance loaded from a profit-attribution flow.
     cross_concept_guards: list[str] = Field(default_factory=list)

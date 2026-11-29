@@ -52,8 +52,10 @@ def test_the_first_request_is_the_smallest(run):
     sizes = [len(c["line_keys"]) for c in asked]
     assert sizes[0] == min(sizes) == 10 and ctx.whole_pdf["first_request"]["statement"] == (
         "statement_setup")
+    # 107 -> 108: the printed total comprehensive income is asked too (`sub__total_comprehensive_income`,
+    # the part the TCI check `tci_tie` reads; `whole_pdf.read_by`).
     assert sorted(len(c["line_keys"]) for c in asked if c["documents"][0]["part"] == 4
-                  ) == [81, 107, 208]
+                  ) == [81, 108, 208]
 
 
 def test_every_part_carries_the_faces_and_every_page_is_sent(run):

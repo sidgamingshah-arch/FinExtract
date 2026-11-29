@@ -13272,6 +13272,79 @@
    ]
   },
   {
+   "key": "sub__total_comprehensive_income",
+   "label": "Total Comprehensive Income (printed; the check on profit + OCI)",
+   "in_output": false,
+   "namespace": "internal",
+   "inherits": "is_oci",
+   "statement": "profit_and_loss",
+   "section_scope": [
+    "is_top_level"
+   ],
+   "unit_of_account": "subtotal",
+   "route": "face",
+   "match_priority": 100,
+   "definition": "The total comprehensive income the filing PRINTS for the year: the profit (or loss) for the year of the whole group, before its attribution between the owners and the non-controlling interests, plus the other comprehensive income. It is read only to CHECK the template's figures: profit for the year plus total other comprehensive income must come to it (validation identity tci_tie). It is never added into a line. Not this line: the part attributable to the owners or to non-controlling interests; the total other comprehensive income alone; the total comprehensive income column or row of the statement of changes in equity.",
+   "aliases": [
+    "Total comprehensive income",
+    "Total comprehensive income for the year",
+    "Total comprehensive income for the period",
+    "Total comprehensive income/(loss)",
+    "Total comprehensive income/(loss) for the year",
+    "Total comprehensive (loss)/income for the year",
+    "Total comprehensive loss",
+    "Total comprehensive loss for the year",
+    "Total comprehensive income (loss)",
+    "Total comprehensive income, net of tax",
+    "Total comprehensive income of the year",
+    "Comprehensive income",
+    "Consolidated comprehensive income",
+    "Total comprehensive income for the financial year",
+    "综合收益总额",
+    "年內全面收益總額",
+    "年內全面虧損總額",
+    "年内全面收益总额",
+    "年内全面亏损总额",
+    "全面收益总额",
+    "全面收益總額"
+   ],
+   "aliases_i18n": {
+    "en": [
+     "Total comprehensive income",
+     "Total comprehensive income for the year",
+     "Total comprehensive income for the period",
+     "Total comprehensive income/(loss)",
+     "Total comprehensive income/(loss) for the year",
+     "Total comprehensive (loss)/income for the year",
+     "Total comprehensive loss",
+     "Total comprehensive loss for the year",
+     "Total comprehensive income (loss)",
+     "Total comprehensive income, net of tax",
+     "Total comprehensive income of the year",
+     "Comprehensive income",
+     "Consolidated comprehensive income",
+     "Total comprehensive income for the financial year"
+    ],
+    "zh": [
+     "综合收益总额",
+     "年內全面收益總額",
+     "年內全面虧損總額",
+     "年内全面收益总额",
+     "年内全面亏损总额",
+     "全面收益总额",
+     "全面收益總額"
+    ]
+   },
+   "exclude_hints": [
+    "attributable to",
+    "owners of",
+    "non-controlling",
+    "minority",
+    "归属于",
+    "少数股东"
+   ]
+  },
+  {
    "key": "is_retained__cash_div_pref_shares",
    "label": "Cash Div Pref Shares(-)",
    "definition": "Dividends on preference shares charged to retained profits in the year: 'Dividends on preference shares', 'Preference dividends' (优先股股利, 優先股股息); on a CAS statement 对其他权益工具持有者的分配 (distribution to holders of other equity instruments) and 分配优先股股利 as printed. It is a movement of the year in retained profits, read from the retained profits column of the statement of changes in equity (on a CAS statement the 未分配利润 column under 利润分配). Read the printed row; it reduces retained profits. Not this line: dividends to ordinary shareholders ('Cash Div Common Shares(-)'); interest on preference shares classified as liabilities, which is a finance cost; distributions to holders of perpetual capital securities on an HKFRS statement ('Other Adj to Retained Profits').",
@@ -16600,32 +16673,7 @@
    "face_only": false,
    "match_priority": 100,
    "type": "calculated",
-   "terms": [
-    {
-     "ref": "cf_financing__end_of_period_cash_and_cash_equiv",
-     "sign": 1
-    },
-    {
-     "ref": "cf_financing__beg_of_period_cash_and_cash_equiv",
-     "sign": 1
-    },
-    {
-     "ref": "cf_oper_indirect__cash_flows_oper_activ_indirect",
-     "sign": 1
-    },
-    {
-     "ref": "cf_investing__cash_flows_from_invest_activities",
-     "sign": 1
-    },
-    {
-     "ref": "cf_financing__cash_flows_from_finance_activities",
-     "sign": 1
-    },
-    {
-     "ref": "cf_financing__net_foreign_exchange_difference",
-     "sign": 1
-    }
-   ],
+   "terms": [],
    "namespace": "template",
    "route": "anywhere",
    "section_scope": [
@@ -21953,6 +22001,16 @@
    "bs_equity__equity_and_reserves"
   ],
   "tolerance": 0.5
+ },
+ "validation": {
+  "identities": [
+   {
+    "id": "tci_tie",
+    "expr": "sub__total_comprehensive_income = is_pl__profit_loss_bef_extraord_items + is_pl__extraordinary_income_exp + is_pl__extraordinary_income_exp_nc + is_oci__total_other_comprehensive_income",
+    "severity": "warning",
+    "note": "The printed total comprehensive income is the group's profit for the year (before attribution) plus total other comprehensive income. The template prints no TCI column; the printed figure is read into an internal part only to check the lines it is made of."
+   }
+  ]
  },
  "prose_grammar": {
   "note": "How a filing places a figure in a sentence. Authored once: measured over the 28 hand-written patterns this replaces, the subject and the connective were identical on all seven prose lines and only the destination differed.",

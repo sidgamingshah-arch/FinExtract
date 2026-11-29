@@ -553,7 +553,20 @@ def _refs(item) -> list[str]:
     return out
 
 
-def _wiring(items: list) -> dict[str, str]:
+def _checked_parts(st) -> set[str]:
+    """The parts a validation identity of the set names: a printed figure read only to CHECK the
+    lines it is made of (total comprehensive income, `sub__total_comprehensive_income`). Its figure
+    reaches the structural report — the check — and is added into no line, by design."""
+    import re
+    rules = getattr(st, "validation", None)
+    out: set[str] = set()
+    for ident in (getattr(rules, "identities", None) or ()):
+        out.update(k for k in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", ident.expr or "")
+                   if k.startswith("sub__"))
+    return out
+
+
+def _wiring(items: list, checked: set[str] | frozenset[str] = frozenset()) -> dict[str, str]:
     """Every non-output item whose figure reaches no output column, with the reason.
 
     HOW A FIGURE TRAVELS, as `stages.note_sourced._fill_parents` moves it: a line that declares a
@@ -574,7 +587,7 @@ def _wiring(items: list) -> dict[str, str]:
     def computes(d) -> bool:
         return bool(d.cascade or d.terms)
 
-    reached = {k for k, d in by_key.items() if d.in_output}
+    reached = {k for k, d in by_key.items() if d.in_output} | set(checked)
     changed = True
     while changed:
         changed = False
@@ -752,7 +765,7 @@ def _check_line_item_set(c: _Collector, name: str, raw: dict,
 
     # WIRING. A part exists to feed a line; one whose figure reaches no output column extracts a
     # number nobody sees, and the count pins cannot tell (adding a part bumps them by design).
-    unwired = _wiring(list(st.items))
+    unwired = _wiring(list(st.items), checked=_checked_parts(st))
     for k, why in sorted(unwired.items()):
         if k.startswith(line_item_audit.PART_PREFIX):
             c.error(name, "orphan-part", k, why)

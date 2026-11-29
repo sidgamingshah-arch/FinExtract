@@ -1510,7 +1510,10 @@ def test_a_guards_figure_derived_target_suppresses_no_other_cards_finding_either
     # Declared targets still suppress on the DIFFERENCE and not on the target: the balance card
     # asserts the same 190 on bs_total_assets, and it is a different line, so both stand.
     assert ("balance", "bs_total_assets") in kinds
-    assert len([c for c in cards if c["target"] == "bs_total_assets"]) == 1
+    # …beside the card saying the total read none of its parts and is therefore EMPTY (user decision
+    # U2): a different fact — there is no computed figure to differ — so it asserts no difference.
+    assert len([c for c in cards if c["target"] == "bs_total_assets" and not c.get("unread")]) == 1
+    assert all(_assertion_of(c) is None for c in cards if c.get("unread"))
 
 
 # DELETED with the low-confidence card, whose confidence fingerprint they were entirely about:

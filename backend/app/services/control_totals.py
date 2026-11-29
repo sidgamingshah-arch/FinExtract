@@ -102,8 +102,19 @@ def compute(template_def: dict | None, rows: list[dict], basis: str) -> Controls
     prior = figures_as_shown(template_def, rows, basis, "prior")
     calc = evaluate_rows(template_def, rows, basis, "current")
 
+    from app.services.rollups import _readers, withheld
+
+    reported_now = _readers(rows, basis, "current", None)[1]
+
     def pick(keys: tuple[str, ...], setup: str) -> Decimal | None:
         for key in keys:
+            # A TOTAL THAT READ NO PART is empty on the face (user decision U2), and its printed
+            # figure is its CHECK — which is what a control total is. The control reads it, and
+            # says so; it never puts it on the face.
+            if (shown.get(key) is None and withheld(calc.get(key)) == "unread"
+                    and reported_now(key) is not None):
+                out.flags.setdefault(SETUP_KEYS[setup], []).append(f"control:as_printed:{key}")
+                return money(reported_now(key))
             if shown.get(key) is not None:
                 c = calc.get(key)
                 # The sum of the lines unless an analyst answered for the total (the figure shown
@@ -121,6 +132,14 @@ def compute(template_def: dict | None, rows: list[dict], basis: str) -> Controls
     if out.total_assets is not None and out.total_equity_and_liabilities is not None:
         out.difference = money(out.total_assets - out.total_equity_and_liabilities)
 
+    # The roll-forward is a CHECK too: a total that read no part is empty on the face (U2), and
+    # here its printed figure — the check — stands in, as in `pick` above.
+    calc_prior = evaluate_rows(template_def, rows, basis, "prior")
+    reported_prior = _readers(rows, basis, "prior", None)[1]
+    shown = {**{k: reported_now(k) for k, c in calc.items()
+                if withheld(c) == "unread" and reported_now(k) is not None}, **shown}
+    prior = {**{k: reported_prior(k) for k, c in calc_prior.items()
+                if withheld(c) == "unread" and reported_prior(k) is not None}, **prior}
     out.unexplained_retained = _roll_forward(shown, prior, swept_lines(rows, basis, "current"),
                                              out.flags.setdefault(SETUP_KEYS["unexplained_retained"],
                                                                   []))

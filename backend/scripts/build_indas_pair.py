@@ -57,6 +57,11 @@ import build_icon_pair as icon
 
 SRC = BACKEND / "scripts" / "sample_data" / "indas"
 OUT = BACKEND / "app" / "sample" / "templates"
+# A FORMULA LINE THE FACE PRINTS AS ONE ROW, its parts a breakdown in a note: revenue from
+# operations, the income tax charge. Where none of its parts is read, its printed figure is the
+# reading of the line (`Rollup.printed_alone_is_the_line`); every other formula line that read no
+# part is published empty, its printed figure the check (`rollups.UNREAD_TOTAL_SHOWS`).
+PRINTED_ALONE = {"is_pl__sales_revenues", "is_pl__total_income_tax"}
 TEMPLATE_KEY = "output_csv_indas_v1"
 LINE_ITEMS_KEY = "output_csv_indas"
 
@@ -1261,6 +1266,8 @@ def build() -> tuple[dict, dict]:
                 if spec["roll"]:
                     op, kids = spec["roll"]
                     node["rollup"] = {"op": op, "children": list(kids)}
+                    if spec["key"] in PRINTED_ALONE:
+                        node["rollup"]["printed_alone_is_the_line"] = True
                 children.append(node)
             st["sections"].append({"node_id": sid, "canonical_key": sid, "label": slabel,
                                    "label_i18n": {"en": slabel}, "role": "header",

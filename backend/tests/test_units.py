@@ -20,8 +20,11 @@ def _units_pdf() -> bytes:
     c.setFont("Helvetica-Bold", 13); c.drawString(72, h - 55, "Balance Sheet")
     c.setFont("Helvetica", 9); c.drawString(72, h - 72, "(Amounts in HK$ million)")
     c.setFont("Helvetica", 10)
-    c.drawString(72, h - 100, "Total assets      1,204")
-    c.drawString(72, h - 120, "Total equity and liabilities      1,204")
+    # A LINE as well as the totals: a total whose formula reads no part is published empty (user
+    # decision U2), so the figure the export converts is the cash line and the totals built on it.
+    c.drawString(72, h - 100, "Cash and cash equivalents      1,204")
+    c.drawString(72, h - 120, "Total assets      1,204")
+    c.drawString(72, h - 140, "Total equity and liabilities      1,204")
     c.showPage(); c.save()
     return buf.getvalue()
 

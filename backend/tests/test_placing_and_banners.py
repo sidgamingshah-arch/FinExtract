@@ -56,6 +56,9 @@ _NO_BANNER = {
     # …and the cash flow statement's: the closing cash and the unexplained adjustment, which are the
     # roll-forward's result and print under the financing banner they do not belong to.
     "cf_top_level",
+    # …and the income statement's: total comprehensive income closes the P&L and OCI together,
+    # under whichever banner was printed last (`sub__total_comprehensive_income`, a check-only part).
+    "is_top_level",
     # Five compact sections a filing prints no heading for. `mapping.SECTION_WORDS`' comment names
     # exactly these as "untouched and stay unconstrained — a separate change".
     "statement_setup_controls", "supplemental_data", "off_balance_sheet_data",

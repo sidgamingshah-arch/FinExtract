@@ -49,6 +49,10 @@ _IDS = ["hk", "indas", "icon", "usgaap"]
 
 # The two whose rollup subtracts from their own reported total.
 SELF_REFERENCING = {"bs_ca__inventories", "bs_equity__retained_profits"}
+# The one whose rollup subtracts from ANOTHER line's PRINTED figure: the unexplained adjustment to
+# cash is the printed closing cash less the computed roll-forward. A `Term.ref` reads the line's
+# computed figure, so the printed anchor cannot be written as terms either.
+AGAINST_PRINTED = {"cf_financing__unexplained_adjustment_to_cash"}
 
 
 def _template_rollups(template=TEMPLATE) -> dict[str, dict]:
@@ -82,9 +86,9 @@ def test_every_calculated_line_declares_its_formula_or_says_why_not() -> None:
 
     assert len(calculated) == 33, len(calculated)
     without = {k for k in calculated if not lines[k].terms}
-    assert without == SELF_REFERENCING, (
-        f"a calculated line with no formula that is not one of the two known cases: "
-        f"{sorted(without - SELF_REFERENCING)}")
+    assert without == SELF_REFERENCING | AGAINST_PRINTED, (
+        f"a calculated line with no formula that is not one of the three known cases: "
+        f"{sorted(without - SELF_REFERENCING - AGAINST_PRINTED)}")
 
 
 @pytest.mark.parametrize("seed, template", REGIMES, ids=_IDS)

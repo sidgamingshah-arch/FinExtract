@@ -59,9 +59,14 @@ class StructuralStage:
         template = getattr(ctx, "template", None)   # attribute set by services.documents
         # A run with no rows because its pages were not read (every page scanned and no OCR) is
         # still evaluated: its relations are reported as not read rather than not reported at all.
-        if template is None or not (doc.line_items or doc.unread_pages):
-            ctx.log("structural:skipped(no template or no line items)")
+        if template is None:
+            ctx.log("structural:skipped(no template)")
             return doc
+        # NO LINE ITEM IS STILL A VERDICT. A run that found no statement used to end here with
+        # nothing that said so, and reported 'succeeded'; every relation is now reported, each as
+        # `statement_absent`, and the coverage report says UNVALIDATED.
+        if not (doc.line_items or doc.unread_pages):
+            ctx.log("structural:no_line_items(every relation statement_absent)")
 
         ontology = getattr(ctx, "ontology", None)
         # The statements whose pages this run did not read: their relations are skipped as not

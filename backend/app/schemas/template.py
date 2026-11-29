@@ -45,6 +45,35 @@ class Rollup(BaseModel):
     # mainland face's net fixed assets is printed beside the parts it adds. Off by default, so a
     # template that does not declare it evaluates exactly as before.
     parts_of_printed: bool = False
+    # THE PARTS WITHOUT WHICH THE FORMULA HAS NO VALUE. A subtotal is computable from any one part,
+    # every other part counted nil — right for the many parts a filing legitimately omits, wrong
+    # for the ones the line is defined by: gross profit without revenue is not gross profit, and a
+    # closing cash without its operating flows is not the closing cash. Each entry is a key, or a
+    # list of keys any one of which will do (revenue, or net premium earned for an insurer). Where
+    # one has no figure the line is INCOMPLETE (``services.rollups.Calculated.missing_required``):
+    # it is published empty, not as a partial sum, and the printed figure stays the check. A
+    # parent that names an incomplete line among ITS required parts is incomplete too.
+    required_children: list[str | list[str]] = Field(default_factory=list)
+    # A REQUIRED PART THAT ONLY ONE LAYOUT PRINTS: required only where the filing prints one of the
+    # listed keys. Cost of sales is required for gross profit on a face presented by function (it
+    # prints a gross profit or a cost of sales row), and not on one presented by nature, which
+    # prints neither.
+    required_when_printed: dict[str, list[str]] = Field(default_factory=dict)
+    # A SECOND FORMULA FOR A SECOND LAYOUT. Where none of ``fallback_when_absent`` has a figure
+    # (the filing does not print the layout the primary formula reads), the line is computed from
+    # ``fallback_children`` instead, with ``fallback_op``. The operating cash flow of a filing
+    # that prints the direct method and no reconciliation from profit is the direct-method total.
+    fallback_children: list[str] = Field(default_factory=list)
+    fallback_op: Literal["sum", "diff"] = "sum"
+    fallback_when_absent: list[str] = Field(default_factory=list)
+    # …and only where the filing prints one of these: the layout the fallback reads must be there.
+    fallback_when_present: list[str] = Field(default_factory=list)
+    # A SUBTOTAL THE FILING USUALLY PRINTS AS ONE LINE, its parts a breakdown in a note. Where none
+    # of its parts is read, its printed figure is the reading of the line, not a total shown in
+    # place of its formula: the income tax charge printed as one row ("Income tax expense") with
+    # its current and deferred parts only in the tax note. Without it a total or subtotal that
+    # read no part is published empty (`rollups.UNREAD_TOTAL_SHOWS`, user decision U2).
+    printed_alone_is_the_line: bool = False
 
     @model_validator(mode="after")
     def _magnitude_members_are_children(self) -> "Rollup":

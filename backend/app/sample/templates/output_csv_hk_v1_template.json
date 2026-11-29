@@ -2749,6 +2749,12 @@
                 "children": [
                   "bs_ncl__total_non_current_liabilities",
                   "bs_cl__total_current_liabilities"
+                ],
+                "required_children": [
+                  [
+                    "bs_ncl__total_non_current_liabilities",
+                    "bs_cl__total_current_liabilities"
+                  ]
                 ]
               }
             },
@@ -2763,6 +2769,10 @@
               "rollup": {
                 "op": "sum",
                 "children": [
+                  "bs_equity__total_equity_and_reserves",
+                  "bs_cl__total_liabilities"
+                ],
+                "required_children": [
                   "bs_equity__total_equity_and_reserves",
                   "bs_cl__total_liabilities"
                 ]
@@ -2964,7 +2974,20 @@
                 ],
                 "cost_magnitude_children": [
                   "is_pl__total_cost_of_sales"
-                ]
+                ],
+                "required_children": [
+                  [
+                    "is_pl__sales_revenues",
+                    "is_pl__net_premium_earned"
+                  ],
+                  "is_pl__total_cost_of_sales"
+                ],
+                "required_when_printed": {
+                  "is_pl__total_cost_of_sales": [
+                    "is_pl__gross_profit",
+                    "is_pl__cost_of_sales"
+                  ]
+                }
               }
             },
             {
@@ -3375,6 +3398,12 @@
                   "is_pl__impairment_intgbl",
                   "is_pl__amort_and_impairment_intgbl",
                   "is_pl__goodwill_amortization"
+                ],
+                "required_children": [
+                  [
+                    "is_pl__sales_revenues",
+                    "is_pl__net_premium_earned"
+                  ]
                 ]
               }
             },
@@ -3824,6 +3853,9 @@
                   "is_pl__net_interest_income_expense",
                   "is_pl__net_other_financial_inc_exp",
                   "is_pl__other_income_expense"
+                ],
+                "required_children": [
+                  "is_pl__net_operating_profit"
                 ]
               }
             },
@@ -3869,7 +3901,8 @@
                   "is_pl__current_income_taxes",
                   "is_pl__deferred_income_taxes_nc",
                   "is_pl__prior_year_tax_adj"
-                ]
+                ],
+                "printed_alone_is_the_line": true
               }
             },
             {
@@ -3883,6 +3916,10 @@
               "rollup": {
                 "op": "sum",
                 "children": [
+                  "is_pl__profit_loss_before_tax",
+                  "is_pl__total_income_tax"
+                ],
+                "required_children": [
                   "is_pl__profit_loss_before_tax",
                   "is_pl__total_income_tax"
                 ]
@@ -3930,6 +3967,9 @@
                   "is_pl__extraordinary_income_exp",
                   "is_pl__extraordinary_income_exp_nc",
                   "is_pl__minority_interests_pl"
+                ],
+                "required_children": [
+                  "is_pl__profit_loss_bef_extraord_items"
                 ]
               }
             }
@@ -4471,6 +4511,49 @@
                   "cf_oper_indirect__dividends_paid_oper",
                   "cf_oper_indirect__cash_flow_extraord_items_oper",
                   "cf_oper_indirect__other_non_cash_adjs_oper"
+                ],
+                "fallback_children": [
+                  "cf_oper_indirect__net_profit_loss",
+                  "cf_oper_indirect__other_after_tax_income_expense",
+                  "cf_oper_indirect__minority_interests_cf",
+                  "cf_oper_indirect__income_tax_expense",
+                  "cf_oper_indirect__depreciation",
+                  "cf_oper_indirect__amortization_and_asset_impairment",
+                  "cf_oper_indirect__cash_flow_from_hedging_oper",
+                  "cf_oper_indirect__assoc_profit_share_net_of_dvds",
+                  "cf_oper_indirect__interest_inc_received_oper",
+                  "cf_oper_indirect__interest_expense",
+                  "cf_oper_indirect__cash_flow_disp_fixed_assets",
+                  "cf_oper_indirect__cash_flow_disp_financial_assets",
+                  "cf_oper_indirect__chg_in_trade_receivables",
+                  "cf_oper_indirect__chg_in_other_receivables",
+                  "cf_oper_indirect__chg_in_inventories",
+                  "cf_oper_indirect__chg_in_prepayments_and_def_assets",
+                  "cf_oper_indirect__chg_in_fncl_instruments_trading",
+                  "cf_oper_indirect__chg_in_other_current_assets",
+                  "cf_oper_indirect__chg_in_trade_payables",
+                  "cf_oper_indirect__chg_in_provisions",
+                  "cf_oper_indirect__chg_in_post_employ_bnft_oblig",
+                  "cf_oper_indirect__chg_in_other_current_liab",
+                  "cf_oper_indirect__chg_in_other_wkng_capital_items",
+                  "cf_oper_indirect__chg_in_taxes_payable",
+                  "cf_oper_indirect__chg_in_deferred_taxes",
+                  "cf_oper_indirect__dividends_received_oper",
+                  "cf_oper_indirect__income_taxes_paid_indirect",
+                  "cf_oper_indirect__interest_paid_oper",
+                  "cf_oper_indirect__dividends_paid_oper",
+                  "cf_oper_indirect__cash_flow_extraord_items_oper",
+                  "cf_oper_indirect__other_non_cash_adjs_oper",
+                  "cf_oper_direct__cash_flows_oper_activ_direct"
+                ],
+                "fallback_when_absent": [
+                  "cf_oper_indirect__net_profit_loss",
+                  "cf_oper_indirect__other_after_tax_income_expense"
+                ],
+                "fallback_when_present": [
+                  "cf_oper_direct__cash_receipts_from_customers",
+                  "cf_oper_direct__cash_paid_to_suppliers",
+                  "cf_oper_direct__cash_paid_to_employees"
                 ]
               }
             }
@@ -4973,6 +5056,12 @@
                   "cf_investing__cash_flows_from_invest_activities",
                   "cf_financing__cash_flows_from_finance_activities",
                   "cf_financing__net_foreign_exchange_difference"
+                ],
+                "required_children": [
+                  "cf_financing__beg_of_period_cash_and_cash_equiv",
+                  "cf_oper_indirect__cash_flows_oper_activ_indirect",
+                  "cf_investing__cash_flows_from_invest_activities",
+                  "cf_financing__cash_flows_from_finance_activities"
                 ]
               }
             },
@@ -4987,12 +5076,19 @@
               "rollup": {
                 "op": "sum",
                 "children": [
-                  "cf_financing__end_of_period_cash_and_cash_equiv",
                   "cf_financing__beg_of_period_cash_and_cash_equiv",
                   "cf_oper_indirect__cash_flows_oper_activ_indirect",
                   "cf_investing__cash_flows_from_invest_activities",
                   "cf_financing__cash_flows_from_finance_activities",
                   "cf_financing__net_foreign_exchange_difference"
+                ],
+                "reported_total_key": "cf_financing__end_of_period_cash_and_cash_equiv",
+                "reported_total_op": "diff",
+                "required_children": [
+                  "cf_financing__beg_of_period_cash_and_cash_equiv",
+                  "cf_oper_indirect__cash_flows_oper_activ_indirect",
+                  "cf_investing__cash_flows_from_invest_activities",
+                  "cf_financing__cash_flows_from_finance_activities"
                 ]
               }
             }

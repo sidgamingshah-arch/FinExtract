@@ -935,7 +935,7 @@ def _totals_the_split_would_move(doc: DocumentModel, template_def, nodes: dict, 
     """
     if not nodes:
         return []
-    from app.services.rollups import evaluate
+    from app.services.rollups import evaluate, withheld
     from app.stages.normalize import _natural_negative_keys
 
     negative = _natural_negative_keys(template_def or {})
@@ -1021,8 +1021,11 @@ def _totals_the_split_would_move(doc: DocumentModel, template_def, nodes: dict, 
         after = evaluate(template_def, lambda k: reported(k, True))
         for key in sorted(watch, key=lambda k: (distance.get(k, len(distance)), k)):
             was, now = before.get(key), after.get(key)
-            shown_before = was.value if was is not None and was.computable else reported(key, False)
-            shown_after = now.value if now is not None and now.computable else reported(key, True)
+            # As the grid shows it: a line `rollups.withheld` publishes empty shows no figure.
+            shown_before = (None if withheld(was) else was.value
+                            if was is not None and was.computable else reported(key, False))
+            shown_after = (None if withheld(now) else now.value
+                           if now is not None and now.computable else reported(key, True))
             if ((shown_before is None) != (shown_after is None)
                     or (shown_before is not None
                         and abs(float(shown_before) - float(shown_after)) > float(tol))):

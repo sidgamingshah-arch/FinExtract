@@ -61,6 +61,24 @@ _PARTS_TOLERANCE = 1.0
 # written (net current assets = current assets − current liabilities).
 SUM = "sum"
 DIFF = "diff"
+
+# --- WHAT A FORMULA WITH NO COMPLETE VALUE SHOWS: the two user decisions, kept in ONE place -------
+#
+# The rule: a total or subtotal SHOWS the value its formula computes from its parts, and the
+# printed figure is only the CHECK on it. Two cases have no computed value, and these switches say
+# what the grid, the export and the KPIs then show. Every surface asks `withheld()`, so changing a
+# switch here changes all of them together.
+#
+# U1 — A FORMULA MISSING A PART IT NEEDS (`Rollup.required_children`): "empty" publishes the line
+# empty, with a card naming the missing part, the partial sum and the printed check; "partial"
+# publishes the partial sum (the card still says the formula is incomplete).
+INCOMPLETE_FORMULA_SHOWS = "empty"
+# U2 — A TOTAL OR SUBTOTAL WHOSE FORMULA READ NO PART (role "subtotal"/"total", not one whose own
+# printed figure is a term of its formula): "empty" publishes it empty, with a card giving the
+# printed figure as its check; "printed" shows the printed figure, as before. A LINE (role "line")
+# that read no part keeps its own printed figure under either setting: that is reading the line —
+# and so does a subtotal the template marks `printed_alone_is_the_line` (the one-line tax charge).
+UNREAD_TOTAL_SHOWS = "empty"
 WEIGHTED = "weighted_sum"
 
 
@@ -102,6 +120,22 @@ class Calculated:
     # a computed zero, and the difference matters: one is a gap, the other is an answer.
     computable: bool = False
     cycle: bool = False
+    # REQUIRED PARTS WITH NO FIGURE (``Rollup.required_children``). Non-empty means the formula
+    # has no complete value: the partial sum is kept here for the check card and the parents
+    # that do not require this line, but it is never published as the line's figure, and neither
+    # is the printed figure in its place — the printed figure is what the formula is checked
+    # against, not a substitute for it.
+    missing_required: list[str] = field(default_factory=list)
+    # The formula that produced ``value``: "primary", or "fallback" where the filing does not
+    # print the layout the primary formula reads (``Rollup.fallback_children``).
+    formula_used: str = "primary"
+    # A TOTAL OR SUBTOTAL WHOSE FORMULA READ NO PART: none of its children has a figure, so there is
+    # no computed value, only the printed one — the check, with nothing to check (U2).
+    no_part_read: bool = False
+
+    @property
+    def complete(self) -> bool:
+        return self.computable and not self.missing_required
 
     @property
     def formula(self) -> str:
@@ -115,6 +149,23 @@ class Calculated:
             else:
                 parts.append(f"{abs(figure):,.0f}" if i or figure >= 0 else f"({abs(figure):,.0f})")
         return joiner.join(parts)
+
+
+def withheld(c: "Calculated | None") -> str | None:
+    """Why a calculated line is published EMPTY, or None where it shows a figure.
+
+    "incomplete": the formula is missing a part it needs (U1, `INCOMPLETE_FORMULA_SHOWS`).
+    "unread": a total or subtotal whose formula read no part (U2, `UNREAD_TOTAL_SHOWS`).
+    The one test the grid, the export, the KPIs and the review cards all ask, so they cannot
+    disagree about which lines are empty. An analyst's answer outranks it (callers test that first).
+    """
+    if c is None or c.cycle:
+        return None
+    if c.missing_required and INCOMPLETE_FORMULA_SHOWS == "empty":
+        return "incomplete"
+    if c.no_part_read and UNREAD_TOTAL_SHOWS == "empty":
+        return "unread"
+    return None
 
 
 @dataclass
@@ -360,9 +411,69 @@ def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, perio
     ``periods.concept_value``, which means a component's manual correction flows straight into
     every subtotal above it.
     """
-    _, reported, overridden, carved, swept, signed = _readers(rows, basis, period, netted)
-    return evaluate(template_def, reported, labels=node_labels(template_def, locale),
-                    overridden=overridden, carved=carved, swept=swept, signed=signed)
+    groups, reported, overridden, carved, swept, signed = _readers(rows, basis, period, netted)
+    return _assembled_is_read(evaluate(template_def, reported, labels=node_labels(template_def, locale),
+                                       overridden=overridden, carved=carved, swept=swept,
+                                       signed=signed, nil=_printed_nil(rows, basis, period)),
+                              groups, basis, period)
+
+
+def _printed_nil(rows: list[dict], basis: str, period: str):
+    """``key -> bool``: the line has a figure in ANOTHER basis's column for this period, and that
+    statement prints the two bases side by side (a face page carries both bases' figures for lines
+    of the same statement) — so the column this basis shows against the line is a dash.
+
+    A company column that prints "–" against Revenue (an investment holding company: Lux Island
+    Resorts 2025, p.123, the group 10,555,607 and the company nil) leaves no figure for the
+    company's revenue, and a formula that REQUIRES revenue (`Rollup.required_children`) then read
+    it as missing: the company's operating profit 307,618, right, went empty. A dash is a printed
+    nil, so the required part is present at nil. A company statement printed on pages of its own
+    shares no page with the group's, and is not read this way.
+    """
+    def stmt(key: str) -> str:
+        return key.split("__", 1)[0] if "__" in key else ""
+
+    shared: dict[str, dict[str, set]] = {}      # statement prefix -> basis -> face pages
+    other: set[str] = set()
+    for r in rows:
+        key = r.get("canonical_key") or ""
+        for v in r.get("values") or ():
+            if str(v.get("period_label") or "") != period or v.get("value") in (None, ""):
+                continue
+            if v.get("basis") != basis:
+                other.add(key)
+            page = (v.get("provenance") or {}).get("page_index")
+            if page is not None and r.get("printed_in") in (None, "face") and stmt(key):
+                shared.setdefault(stmt(key), {}).setdefault(
+                    "here" if v.get("basis") == basis else "there", set()).add(page)
+    side_by_side = {k for k, d in shared.items() if d.get("here", set()) & d.get("there", set())}
+    return lambda key: key in other and stmt(key) in side_by_side
+
+
+def _assembled_is_read(calc: dict, groups: dict, basis: str, period: str) -> dict:
+    """A total a SERVICE ASSEMBLED from printed rows has read its parts (U2 does not empty it).
+
+    A model's sum of the face rows it cited (`combine: component`), a note cascade's sum of note
+    lines: the figure is computed from the rows the filing prints, only not through the template's
+    own children. That is a formula over parts, not a printed total shown in place of one; a
+    citation of ONE printed row taken whole is not (`documents._reads_one_printed_figure`).
+    """
+    slot = f"{basis}:{period}"
+    for key, c in calc.items():
+        if not c.no_part_read:
+            continue
+        for r in groups.get(key, ()):
+            trail = (r.get("derivation") or {}).get(slot)
+            if not isinstance(trail, dict):
+                continue
+            cited = str(trail.get("method") or "").startswith(("line_item_llm:", "whole_pdf:"))
+            combine = str(trail.get("combine") or "")
+            one_row = cited and (combine == "whole"
+                                 or (not combine and str(trail.get("op") or "first") != "sum"))
+            if not one_row:
+                c.no_part_read = False
+                break
+    return calc
 
 
 def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, period: str,
@@ -388,8 +499,11 @@ def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, pe
     period's being so.
     """
     groups, reported, overridden, carved, swept, signed = _readers(rows, basis, period, netted)
-    calc = evaluate(template_def, reported, labels=node_labels(template_def, locale),
-                    overridden=overridden, carved=carved, swept=swept, signed=signed)
+    calc = _assembled_is_read(
+        evaluate(template_def, reported, labels=node_labels(template_def, locale),
+                 overridden=overridden, carved=carved, swept=swept, signed=signed,
+                 nil=_printed_nil(rows, basis, period)),
+        groups, basis, period)
     out: dict[str, float] = {}
     for key in groups:
         value = reported(key)
@@ -397,7 +511,15 @@ def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, pe
             out[key] = float(value)
     for key, c in calc.items():
         # An answered line is settled; the arithmetic does not get to overrule it.
-        if c.computable and not overridden(key):
+        if overridden(key):
+            continue
+        if withheld(c):
+            # NO COMPLETE VALUE: neither a partial sum nor the printed figure is shown. The printed
+            # figure is the check on the formula, and the card says what the formula is missing
+            # (`documents._calculated_checks`).
+            out.pop(key, None)
+            continue
+        if c.computable:
             out[key] = float(c.value)
     return out
 
@@ -427,7 +549,8 @@ def _order(nodes: dict[str, dict]) -> tuple[list[str], set[str]]:
             cyclic.update(path[path.index(key):] if key in path else (key,))
             return
         state[key] = 1
-        for child in (nodes[key].get("rollup") or {}).get("children") or []:
+        ro = nodes[key].get("rollup") or {}
+        for child in [*(ro.get("children") or []), *(ro.get("fallback_children") or [])]:
             if child in nodes:
                 visit(child, path + (key,))
         state[key] = 2
@@ -438,9 +561,59 @@ def _order(nodes: dict[str, dict]) -> tuple[list[str], set[str]]:
     return order, cyclic
 
 
+def _printed_decimals(values) -> int:
+    """The decimal places the printed figures carry (at most 4): 2 for 822,405,821.47, 0 for 64,711."""
+    best = 0
+    for v in values:
+        if v is None:
+            continue
+        try:
+            text = f"{float(v):.6f}".rstrip("0")
+        except (TypeError, ValueError):
+            continue
+        if "." in text:
+            best = max(best, min(4, len(text.split(".", 1)[1])))
+    return best
+
+
+def _missing_required(rollup: dict, figure, out: dict, reported, overridden,
+                      nil=None) -> list[str]:
+    """The required parts of a rollup (``Rollup.required_children``) with no complete figure.
+
+    A part is missing when it has no figure, or when it is itself a calculated line that is
+    incomplete — unless an analyst answered for it, which settles it. A part listed in
+    ``required_when_printed`` is required only where the filing prints one of its evidence keys.
+    """
+    required = rollup.get("required_children") or []
+    when = rollup.get("required_when_printed") or {}
+    missing: list[str] = []
+    for entry in required:
+        group = list(entry) if isinstance(entry, (list, tuple)) else [entry]
+        evidence = [k for g in group for k in (when.get(g) or ())]
+        if evidence and all(reported(k) is None for k in evidence):
+            continue
+        present = False
+        for k in group:
+            if figure(k) is None:
+                # PRINTED NIL: the row is printed, this basis's column a dash (`_printed_nil`).
+                if nil is not None and nil(k):
+                    present = True
+                    break
+                continue
+            sub = out.get(k)
+            if (sub is not None and sub.missing_required
+                    and not (overridden is not None and overridden(k))):
+                continue
+            present = True
+            break
+        if not present:
+            missing.append(" | ".join(group))
+    return missing
+
+
 def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | None = None,
              prefer_calculated: bool = True, overridden=None,
-             carved=None, swept=None, signed=None) -> dict[str, Calculated]:
+             carved=None, swept=None, signed=None, nil=None) -> dict[str, Calculated]:
     """Evaluate every calculated line for one (basis, period).
 
     ``reported(key)`` returns the figure the DOCUMENT gives for a canonical key — the extracted
@@ -464,6 +637,10 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
             return reported(key)
         if prefer_calculated and key in out and out[key].computable:
             return out[key].value
+        # A TOTAL THAT READ NO PART (U2) is published empty, but its PARENT still reads the printed
+        # figure as that part's figure: the parent's formula has read a part. Measured the other way
+        # (the part counted nil), a parent with no required parts became a WRONG partial sum — an
+        # operating profit of -9,250 against 40,750 where the gross profit is printed alone.
         return reported(key)
 
     for key in order:
@@ -481,6 +658,19 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
         if rollup.get("use_reported_total_components") and reported_total_key in nodes:
             children = [child for child in (nodes[reported_total_key].get("rollup") or {})
                         .get("children") or [] if child != key]
+        # THE SECOND LAYOUT'S FORMULA. Where the filing prints none of the parts the primary
+        # formula is anchored on, the line is computed from the fallback parts instead.
+        fallback = rollup.get("fallback_children") or []
+        anchors = rollup.get("fallback_when_absent") or []
+        evidence = rollup.get("fallback_when_present") or []
+        if (fallback and anchors and all(figure(a) is None for a in anchors)
+                and (not evidence or any(figure(e) is not None for e in evidence))
+                and any(figure(c) is not None for c in fallback)):
+            children = list(fallback)
+            op = str(rollup.get("fallback_op") or SUM).lower()
+            calc.op = op
+            calc.formula_used = "fallback"
+
         # MEMBERS WHOSE FIGURE IS A MAGNITUDE, not a signed amount. Every cost line in this
         # statement arrives negative because that is how the filing prints it and how `normalize`
         # reads it — but a line a SERVICE computes is written after `normalize` and carries the
@@ -533,13 +723,52 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
             if contribution is not None:
                 total = (sign * contribution if total is None
                          else total + sign * contribution)
+        # A RESIDUAL AGAINST A PRINTED FIGURE IS ROUNDED TO THE PRINTED PRECISION. Printed closing
+        # cash less a roll-forward of figures printed to the cent is a whole number of cents; the
+        # float arithmetic left -1.7e-07 on 688008 where the cash flow ties to the cent.
+        if total is not None and reported_total is not None:
+            total = round(total, _printed_decimals(
+                [reported_total, *(c.value for c in calc.components)]))
+            if not total:
+                total = abs(total)          # a tie is 0, not "-0"
         calc.value = total
+        # THE TOTAL OR SUBTOTAL THAT READ NO PART (U2). Not a line (reading a line IS its printed
+        # figure), and not a line whose own printed figure is a term of its formula (Inventories:
+        # printed inventories less the parts printed beside them).
+        if (nodes[key].get("role") in ("subtotal", "total") and reported_total_key != key
+                and not rollup.get("printed_alone_is_the_line")
+                and children and all(comp.value is None for comp in calc.components)):
+            calc.no_part_read = True
+        # THE PARTS THE FORMULA IS DEFINED BY (``Rollup.required_children``). Asked only of a
+        # formula that read at least one part: where nothing was read, nothing is computed, and
+        # a line the filing prints as one figure is that figure (a total liabilities printed with
+        # no section read under it is not a partial sum).
+        calc.missing_required = (_missing_required(rollup, figure, out, reported, overridden, nil)
+                                 if total is not None else [])
         # A parent-minus-components residual is not valid when one of its declared deductions is
-        # absent. Missing disclosure is not zero unless the source explicitly says so.
+        # absent. Missing disclosure is not zero unless the source explicitly says so. Where the
+        # rollup NAMES its required parts, those are the ones that must be present: the others are
+        # nil where the filing does not print them (a statement with no exchange-rate line).
         requires_complete = reported_total is not None or nodes[key].get("role") == "line"
-        complete = not requires_complete or all(component.value is not None
-                              for component in calc.components)
+        if requires_complete and rollup.get("required_children"):
+            complete = not calc.missing_required
+        else:
+            complete = not requires_complete or all(component.value is not None
+                                  for component in calc.components)
         calc.computable = total is not None and complete
+        # A RESIDUAL AGAINST ANOTHER LINE'S PRINTED FIGURE HAS NO VALUE WHERE THAT FIGURE IS NOT
+        # PRINTED. Without the anchor the arithmetic falls back to adding the parts, and that is
+        # a different line: the unexplained adjustment to cash became the computed closing cash.
+        if reported_total_key and reported_total_key != key and reported_total is None:
+            calc.computable = False
+        # A SECTION'S CATCH-ALL IS NEVER THE SECTION'S PRINTED TOTAL LESS ITS OTHER LINES. That plug
+        # (`use_reported_total_components`) would make the section total equal its printed figure
+        # by construction and hide the check the printed figure is for; the catch-all is the sum of
+        # the printed rows swept into it, each a part (`stages.residual`). Measured: on the 86
+        # stored runs the plug computed in no slot (it needs every other line of the section), so
+        # this guard moves nothing and keeps it that way.
+        if rollup.get("use_reported_total_components"):
+            calc.computable = False
         # A LINE THAT IS ITS OWN PRINTED FIGURE LESS ITS PARTS (`reported_total_key` is the line,
         # `reported_total_op: diff`) HAS NOTHING TO COMPUTE WHERE THE FILING PRINTS NO FIGURE FOR IT.
         # The parts are then lines of their own, and the "sum" left over is not this line: Cash

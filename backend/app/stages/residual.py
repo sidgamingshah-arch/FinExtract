@@ -697,7 +697,7 @@ _CLOSING_CASH = re.compile(
     r"|^\W*at\s+(?:the\s+)?end\s+of\s+(?:the\s+)?(?:financial\s+)?(?:year|period)\b",
     re.IGNORECASE)
 # The statements whose closing total cuts only the rows printed under it (see `_below_closing_total`).
-_CLOSES_ON_ITS_OWN_PRINTING = frozenset({"cash_flow"})
+_CLOSES_ON_ITS_OWN_PRINTING = frozenset({"cash_flow", "profit_and_loss"})
 _TOTAL_CAPTION = re.compile(
     # "Total …", "TOTAL EQUITY AND NON-CURRENT LIABILITIES", "Sub-total of cash inflows"
     r"^\W*(?:sub[\s-]*)?totals?\b"
@@ -1946,6 +1946,8 @@ class ResidualStage:
                         (_row.ordinal, {str(getattr(ev.basis, "value", ev.basis))
                                         for ev in (_row.values or {}).values()}))
 
+        _by_ordinal_all = {li.ordinal: li for li in doc.line_items}
+
         def _below_own_closing_cash(li) -> bool:
             pg = _page_of_row(li)
             if pg is None or pg not in _cf_closers:
@@ -1962,6 +1964,14 @@ class ResidualStage:
             if (stmt or "") not in _CLOSES_ON_ITS_OWN_PRINTING:
                 return True
             end_page, page = closing_page.get(stmt or ""), _page_of_row(li)
+            # INTEGRATION (D's TCI part x the residual): the income statement's closing total
+            # (now the bound total comprehensive income) cuts the rows of ITS OWN printing, not the
+            # statement of changes in equity printed after it, whose retained-profits movements
+            # the rulebook reads in the profit-and-loss statement.
+            if (stmt or "") == "profit_and_loss" and printings:
+                end_row = _by_ordinal_all.get(closing.get(stmt or ""))
+                if end_row is not None and _another_printing(end_row, li, printings):
+                    return False
             return end_page is None or page is None or page <= end_page + 1
 
         ordered = sorted(doc.line_items, key=lambda li: li.ordinal)
@@ -2146,6 +2156,15 @@ class ResidualStage:
                                            printings=printings, closed_above=closed_above,
                                            siblings=siblings)
             target = by_section.get(section or "")
+            # INTEGRATION: A RETAINED-PROFITS MOVEMENT THAT RESTATES THE YEAR'S PROFIT is not an
+            # other adjustment: the line's formula already adds the profit for the year.
+            if (target is not None and getattr(target, "key", "") == "is_retained__other_adj_to_retained_profits"):
+                from app.services.row_reconstruct import _RESTATED_BOTTOM_LINE as _RBL
+                from app.services.mapping import normalize_label as _nl
+                if _RBL.match(_nl(li.source_label or "")) or re.match(r"^(?:total\s+)?comprehensive\s+(?:income|loss|expense)", _nl(li.source_label or "")):
+                    ineligible += 1
+                    li.confidence.flags.append("residual_ineligible:restates the profit for the year")
+                    continue
             # lane C2 — A ROW PRINTED BELOW ITS SECTION'S POSITION CUT (`position_cuts`): an
             # income-statement row printed after the bound operating profit is not an operating
             # item, whatever its caption; after the bound profit before tax it is part of the tax

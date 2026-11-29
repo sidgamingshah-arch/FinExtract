@@ -116,9 +116,10 @@ def test_a_subtotal_is_never_nil_however_absent_its_own_children_are(template, w
 # --- and the section rule reaches the run --------------------------------------------------------
 
 def test_the_section_reconciliation_runs_on_the_object_a_run_is_given(template, working_view):
-    """The whole point: the stage is handed a working view, which has no `validation` block, and
-    the rule is stated in the `residual_framework` the view does carry."""
-    assert getattr(working_view, "validation", None) is None
+    """The whole point: the stage is handed a working view whose `validation` block (the set's
+    identities) declares no section rule, and the rule is stated in the `residual_framework` the
+    view does carry."""
+    assert getattr(getattr(working_view, "validation", None), "section_reconciliation", None) is None
     assert working_view.residual_framework.reconciliation.on_failure
 
     rels = section_relations(template, working_view)

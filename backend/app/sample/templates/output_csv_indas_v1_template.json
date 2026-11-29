@@ -699,7 +699,8 @@
         "children": [
          "is_pl__revenue_from_sale_of_products_and_services",
          "is_pl__other_operating_revenue"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -885,7 +886,8 @@
          "is_pl__current_income_taxes",
          "is_pl__deferred_income_taxes_nc",
          "is_pl__earlier_years_tax"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {

@@ -162,11 +162,14 @@ def test_the_shipped_template_has_twenty_seven_residual_rollups_and_none_of_them
                 continue
             (residual if rollup.reported_total_key else plain).append(node.canonical_key)
 
-    assert len(residual) == 27 and len(plain) == 31
+    # 28 / 30: the unexplained adjustment to cash is the PRINTED closing cash less the computed
+    # roll-forward (a residual against another line's printed figure), no longer a plain sum.
+    assert len(residual) == 28 and len(plain) == 30
     assert not set(residual) & {
         "cf_financing__dividends_paid_fin", "bs_ncl__ltd_bank",
         "cf_oper_direct__cash_paid_to_employees"}
-    # Every one of the 27 points at ITSELF: the figure is its own printed total less the breakouts.
+    # 27 point at ITSELF (the figure is its own printed total less the breakouts); the unexplained
+    # adjustment to cash points at the closing cash. None of them is asserted.
     asserted = {r.target for r in relations(shipped) if r.kind == "rollup"}
     assert asserted & set(residual) == set()
     assert "bs_ca__other_current_assets" in residual and "bs_cl__other_current_liabilities" in residual

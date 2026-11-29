@@ -650,7 +650,8 @@
         "children": [
          "is_pl__net_sales",
          "is_pl__other_revenues"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {

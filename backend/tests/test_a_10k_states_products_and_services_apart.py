@@ -85,8 +85,11 @@ def test_the_cost_halves_sit_where_a_filer_prints_them_and_add_into_nothing(temp
         assert nodes[key]["role"] == "line" and "rollup" not in nodes[key], key
     # THE TOTALS KEEP THEIR ARITHMETIC: total revenues is net sales plus other revenues, and the
     # cost of revenue is still a printed line.
+    # …and revenue printed as one row, its parts unread, is the line itself (a total that read no
+    # part is otherwise published empty — `rollups.UNREAD_TOTAL_SHOWS`).
     assert nodes[REVENUES]["rollup"] == {"op": "sum",
-                                         "children": ["is_pl__net_sales", "is_pl__other_revenues"]}
+                                         "children": ["is_pl__net_sales", "is_pl__other_revenues"],
+                                         "printed_alone_is_the_line": True}
     assert "rollup" not in nodes[COST]
 
 

@@ -781,9 +781,10 @@ def test_a_real_run_against_a_configuration_carries_its_declared_relations(clien
 
     shipped = json.loads(
         (_SAMPLES / "output_csv_hk_line_items.json").read_text(encoding="utf-8"))
-    assert "validation" not in shipped, (
-        "the shipped configuration gained a validation block — declare the loss closed and pin the "
-        "shipped set directly instead of publishing one here")
+    # The shipped set now declares one identity (tci_tie, total comprehensive income against the
+    # lines it is made of) and no section rule; the probe REPLACES that block with its own, so what
+    # is measured is still that a declared block is evaluated.
+    assert [i["id"] for i in (shipped.get("validation") or {}).get("identities", [])] == ["tci_tie"]
     # A relation the configured template really declares: total assets and total equity and
     # liabilities are the two sides of the balance sheet. ``cross_concept_guards`` and
     # ``section_reconciliation`` are PROSE declarations — the guards and section relations are

@@ -66,7 +66,7 @@ RULEBOOK = TEMPLATES / "output_csv_hk_ontology.json"
 PROJECTED = sorted(set(SAME) | set(RENAMED))
 
 CONCEPTS = 462                 # the rulebook's concepts, and the set's `namespace == "template"`
-ITEMS = 548                    # 548: Find 3 split into the hierarchy's printed Level 3 total (sub__fa_cp_level_3_printed_total) and its asset rows (sub__fa_cp_level_3_rows) added  # 546: sub__cp_other_receivables_rp_note_allowance (the allowance the related-party note holds against its 其他应收款 rows) added  # 545: the two other operating cash rows of a CAS direct-method section (sub__cf_direct_other_operating_receipts/_payments, parts of Cash Receipts from Customers and Cash Paid to Suppliers) added  # 543: the two r9 trade-payables note parts (the trade row of a combined payables note, and its ageing analysis; user decision: trade payables split from the note) added  # 541: the borrowings note's two split parts (the bank part of a short-term borrowings row, and the current portion of long-term borrowings it took in) added  # 539: three CAS P&L note parts (other-business revenue, the 财务费用 note's exchange and bank-charge rows) added  # 536: sub__rp_face_due_from_cp, the printed Due from related parties (CP) row, added  # 535: the six Related Party Transactions parts (sub__rpt_*) added  # 529: sub__equity_reserves added (the face "Reserves 儲備" aggregate, kept apart from the equity-statement components it totals)  # 528 before
+ITEMS = 549                    # 549: sub__total_comprehensive_income, the check-only total comprehensive income part the set's tci_tie identity reads, added  # 548: Find 3 split into the hierarchy's printed Level 3 total (sub__fa_cp_level_3_printed_total) and its asset rows (sub__fa_cp_level_3_rows) added  # 546: sub__cp_other_receivables_rp_note_allowance (the allowance the related-party note holds against its 其他应收款 rows) added  # 545: the two other operating cash rows of a CAS direct-method section (sub__cf_direct_other_operating_receipts/_payments, parts of Cash Receipts from Customers and Cash Paid to Suppliers) added  # 543: the two r9 trade-payables note parts (the trade row of a combined payables note, and its ageing analysis; user decision: trade payables split from the note) added  # 541: the borrowings note's two split parts (the bank part of a short-term borrowings row, and the current portion of long-term borrowings it took in) added  # 539: three CAS P&L note parts (other-business revenue, the 财务费用 note's exchange and bank-charge rows) added  # 536: sub__rp_face_due_from_cp, the printed Due from related parties (CP) row, added  # 535: the six Related Party Transactions parts (sub__rpt_*) added  # 529: sub__equity_reserves added (the face "Reserves 儲備" aggregate, kept apart from the equity-statement components it totals)  # 528 before
                                # …plus the 69 `sub__*` note-level parts, which ARE concepts too:
                                # the view projects every definition, and `namespace` decides only
                                # where a figure is PUBLISHED. See
@@ -559,6 +559,13 @@ def test_shipped_set_projects_every_definition_including_the_parts():
         # every reserve counted twice (China SCE 1966: Equity & Reserves 42,335,984 published for
         # 12,605,743 by the template's own definition).
         "sub__equity_reserves",
+        # AND TOTAL COMPREHENSIVE INCOME, read off the income-statement face for a CHECK: no
+        # `note_source`, `statement: profit_and_loss` and `section_scope: ['is_top_level']` (no banner
+        # constrains it, and no section reconciliation counts it). Its figure is compared, by the
+        # set's `tci_tie` identity, with the profit and the other comprehensive income it is made
+        # of; it is added into no line. Unpinned, its captions could bind from a statement of
+        # changes in equity, whose matrix prints a "Total comprehensive income" row of its own.
+        "sub__total_comprehensive_income",
     }
     # A RESIDUAL BUCKET IS NOT A PART and declares its statement properly: `bs_ca_residual_L3`
     # is a balance-sheet current-assets bucket, so `balance_sheet` is where it belongs.

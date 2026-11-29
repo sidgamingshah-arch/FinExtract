@@ -253,5 +253,7 @@ def test_cents_are_kept_and_whole_figures_have_no_decimal_point():
 def test_a_total_with_nothing_read_beneath_it_is_the_figure_as_printed_and_says_so():
     rows = _setup(_HK, rows=_rows({"bs_ca__total_assets": 8140965,
                                    "bs_cl__total_equity_and_liabilities": 8140965}))
-    assert "control:as_shown:bs_ca__total_assets" in _flags(
+    # The face shows such a total EMPTY (user decision U2); the control reads its printed figure,
+    # which is its check, and says so.
+    assert "control:as_printed:bs_ca__total_assets" in _flags(
         rows["statement_setup_controls__total_assets"])

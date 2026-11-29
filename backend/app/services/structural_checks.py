@@ -352,6 +352,22 @@ def _replaced_by_edits(rows: list[dict]) -> set[int]:
     return out
 
 
+def _row_provenance(v: dict):
+    """The page a stored value was printed on, as a `Provenance`, or None."""
+    from app.core.models.geometry import Provenance
+    page = (v.get("provenance") or {}).get("page_index")
+    return Provenance(page_index=int(page)) if isinstance(page, int) else None
+
+
+def _row_raw(v: dict, amount):
+    """The figure as the page printed it (`value_raw`), where the stored row carries one."""
+    try:
+        raw = v.get("value_raw")
+        return Decimal(str(raw)) if raw not in (None, "") else amount
+    except (ArithmeticError, ValueError):
+        return amount
+
+
 def items_of_rows(rows: Iterable[dict]) -> list[LineItem]:
     """The SERVED rows as the line items this module evaluates, so a stored run can be evaluated
     again after an edit or a remap.
@@ -384,6 +400,11 @@ def items_of_rows(rows: Iterable[dict]) -> list[LineItem]:
         li = LineItem(source_label=str(r.get("source_label") or ""), canonical_key=key,
                       printed_in=printed_in, is_computed=_row_is_computed(r))
         li.confidence.method = r.get("mapping_method")
+        # THE ROW'S OWN FLAGS TRAVEL TOO. The stage reads `li.confidence.flags` to tell a figure a
+        # note cascade assembled (`cascade_rung:`, `note_sourced:`) from one the face printed; a
+        # re-evaluation from stored rows that drops them reads a cascade's depreciation as a face
+        # cost printed positive and switches the profit-and-loss checks off again.
+        li.confidence.flags = [str(f) for f in (r.get("flags") or ())]
         for i, v in enumerate(r.get("values") or []):
             amount = _row_amount(v)
             if amount is None or id(v) in replaced:
@@ -397,10 +418,11 @@ def items_of_rows(rows: Iterable[dict]) -> list[LineItem]:
             # The served figure's measure travels too (`routes.extractions._measure_fields`): a
             # per-share amount at scale 1 is not a money figure at scale 1.
             measure = v.get("measure") if v.get("measure") in ("per_share", "shares") else "money"
+            raw = _row_raw(v, amount)
             li.values[str(i)] = ExtractedValue(
-                value=amount, value_raw=amount, basis=basis, period_label=v.get("period_label"),
+                value=amount, value_raw=raw, basis=basis, period_label=v.get("period_label"),
                 unit_ctx=UnitContext(scale_factor=scale, measure=measure),
-                confidence=ConfidenceVector(flags=flags))
+                confidence=ConfidenceVector(flags=flags), provenance=_row_provenance(v))
         out.append(li)
     return out
 
@@ -520,7 +542,12 @@ def ontology_identities(template: TemplateDefinition, ontology) -> list[Relation
     if rules is None:
         return []
     key_of = {n.node_id: n.canonical_key for n in template.all_nodes()}
-    known = template.all_canonical_keys()
+    known = set(template.all_canonical_keys())
+    # …and the line-item set's PARTS: an identity may check a printed figure the template has no
+    # column for (total comprehensive income, `sub__total_comprehensive_income`).
+    parts = {str(getattr(m, "canonical_key", "") or "")
+             for m in (getattr(ontology, "mappings", None) or ())}
+    known |= {k for k in parts if k.startswith("sub__")}
     stmt_of = _statement_index(template)
 
     def resolve(term: str) -> str | None:
@@ -547,7 +574,11 @@ def ontology_identities(template: TemplateDefinition, ontology) -> list[Relation
                 continue
             comps.append(key)
             signs.append(-1 if sign == "-" else 1)
-        base = dict(id=rid, kind="ontology_identity", statement=stmt_of.get(lhs or "", ""),
+        # A target the template has no column for (a check-only part) takes the statement of
+        # the template lines it is checked against, so their nil-when-absent rule applies.
+        statement = stmt_of.get(lhs or "", "") or next(
+            (stmt_of[c] for c in comps if c in stmt_of), "")
+        base = dict(id=rid, kind="ontology_identity", statement=statement,
                     target=lhs or "", components=tuple(comps), op="signed_sum",
                     signs=tuple(signs), severity=ident.severity, note=ident.note)
         if unresolved:
@@ -877,8 +908,9 @@ def section_relations(template: TemplateDefinition, ontology,
     rules = _validation_of(ontology)
     framework = getattr(ontology, "residual_framework", None)
     recon = getattr(framework, "reconciliation", None)
-    text = ((rules.section_reconciliation if rules else "") or "").strip()
-    if not text and rules is None:
+    declared = rules.section_reconciliation if rules else None
+    text = (declared or "").strip()
+    if not text and (rules is None or declared is None):
         # …OR THE FRAMEWORK'S OWN RECONCILIATION BLOCK, which is where this rulebook states it.
         #
         # ONLY WHEN THERE IS NO VALIDATION OBJECT AT ALL. A master that exists and leaves the
@@ -1471,12 +1503,10 @@ def evaluate_structure(template: TemplateDefinition,
         # — see `_SIGNS_NEVER_IN_DOUBT`. A balance sheet does not net, so nothing on it is at risk
         # from an unoriented cost, and those are exactly the relations that tie: all eight sections
         # on China SCE, and 8 of 12 relations on 000709 where 4 were passing before.
-        if (rel.kind == "rollup" and rel.op == "sum" and not rel.signs
-                and not _signs_established(rel, section_of, established, costs)
-                and not _signed_by_their_own_rules(rel, vals, costs, oriented)):
-            report.results.append(_skip(rel, [], "component_signs_not_established", {
-                "sections": sorted({section_of.get(k, "?") for k in keys})}))
-            continue
+        # THE SIGN GATE RUNS AFTER THE TESTS OF WHAT WAS EXTRACTED (below): a relation whose
+        # printed target is absent cannot be checked whatever the signs are, and reporting the sign
+        # premise instead pointed the reader at a declaration that would change nothing — 467 of
+        # 475 sign-gated relations on the 50-country runs had no target at all.
         # A participant whose figure was derived to close this very gap makes the relation
         # incapable of failing. That is a property of the rule, not of coverage, so it is decided
         # before anything about what was extracted.
@@ -1501,6 +1531,13 @@ def evaluate_structure(template: TemplateDefinition,
             reason = ("no_reported_subtotal" if rel.kind == "section_reconciliation"
                       else "target_not_extracted")
             report.results.append(_skip(rel, [], reason, {}))
+            continue
+        # A SIGNED SUM NEEDS THE SIGNS — see the comment above the derived-input test.
+        if (rel.kind == "rollup" and rel.op == "sum" and not rel.signs
+                and not _signs_established(rel, section_of, established, costs)
+                and not _signed_by_their_own_rules(rel, vals, costs, oriented)):
+            report.results.append(_skip(rel, [], "component_signs_not_established", {
+                "sections": sorted({section_of.get(k, "?") for k in keys})}))
             continue
 
         # A section that owns a residual bucket has a home for every printed line, so a child
@@ -1641,6 +1678,19 @@ def _standing_in(rel: Relation, vals: MappedValues,
     return stood, covered
 
 
+def _printed_step(values) -> Decimal:
+    """The rounding unit of figures printed to a decimal place: 0.1 for "1,079.8", 1 for "64,711".
+
+    A filing in millions with one decimal rounds each row to a tenth, so "one unit per row" is a
+    tenth per row — measured on Ryanair (ie): 6.3 of equity inside non-current liabilities
+    passed a seven-row section at a tolerance of 7. Figures printed whole keep the unit of 1.
+    """
+    exps = [v.as_tuple().exponent for v in values
+            if isinstance(v, Decimal) and v.is_finite() and v != 0]
+    lowest = min([e for e in exps if isinstance(e, int)] or [0])
+    return Decimal(1) if lowest >= 0 else Decimal(1).scaleb(lowest)
+
+
 def _check(rel: Relation, slot: Slot, vals: MappedValues,
            assumed_zero: Sequence[str] = (),
            stood_in: dict[str, Decimal] | None = None,
@@ -1667,7 +1717,8 @@ def _check(rel: Relation, slot: Slot, vals: MappedValues,
         # "one rounding unit per contributing row": a section spread over 20 printed rows may be
         # a rounding unit out on each of them without anything being wrong.
         rows = sum(vals.sources(k, slot) for k in (rel.target, *rel.components, *stood_in))
-        tol_abs = Decimal(max(rows, 1))
+        tol_abs = Decimal(max(rows, 1)) * _printed_step(
+            [actual, *(v for v in parts.values() if v is not None)])
     tol = tolerance(expected, tol_abs, rel.tol_rel)
     ok = abs(diff) <= tol
     return RuleResult(

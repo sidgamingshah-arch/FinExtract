@@ -108,8 +108,8 @@ def test_no_printed_reference_where_there_is_nothing_to_set_beside():
     unprinted = _row_of(_stmt([_row("bs_ca__inventories", "Inventories", 100),
                                _row("bs_ca__cash", "Cash", 30)]), "bs_ca__total")
     assert unprinted["printed1"] is None
-    fallback = _row_of(_stmt([_row("bs_ca__total", "Total current assets", 999)]), "bs_ca__total")
-    assert fallback["origin1"] == "reported_uncomputed" and fallback["printed1"] is None
+    empty = _row_of(_stmt([_row("bs_ca__total", "Total current assets", 999)]), "bs_ca__total")
+    assert empty["origin1"] == "unread" and empty["printed1"] is None
     # A plain line is not calculated and never carries the field.
     assert "printed1" not in _row_of(_stmt([_row("bs_ca__cash", "Cash", 30)]), "bs_ca__cash")
 
@@ -240,10 +240,11 @@ def test_a_calculated_line_the_document_never_printed_is_still_filled_in():
     assert row["status"] is None            # not a gap: the template says what it is made of
 
 
-def test_a_subtotal_with_no_extracted_components_falls_back_to_the_printed_figure():
+def test_a_subtotal_with_no_extracted_components_is_empty_not_its_printed_figure():
+    """U2: the printed figure of a total that read no part is the check, never the figure."""
     rows = [_row("bs_ca__total", "Total current assets", 999)]
     row = _row_of(_stmt(rows), "bs_ca__total")
-    assert row["v1"] == 999
+    assert row["v1"] is None and row["reported1"] == 999
     assert row["origin"] == "reported_uncomputed"
 
 
@@ -378,18 +379,19 @@ def test_a_printed_subtotal_with_no_components_raises_nothing_and_says_so_on_the
     SO THE READER STILL HAS TO BE TOLD, and that is what this pins: the figure is served unverified,
     the line's own note says why, and nothing in the queue does.
     """
+    # NOW (user decision U2): a TOTAL whose formula read no part is left EMPTY, and one card says
+    # so, with the printed figure as its check — the printed figure is never shown in its place.
     rows = [_row("bs_ca__total", "Total current assets", 999)]
-    assert _accounting_checks(rows, [], "en", [], TEMPLATE) == []
+    cards = _accounting_checks(rows, [], "en", [], TEMPLATE)
+    assert [c["title"] for c in cards] == ["Total has no part read to compute it"]
+    assert cards[0]["calc"][0][1] == "999" and cards[0]["unread"] is True
 
     row = _row_of(_stmt(rows), "bs_ca__total")
-    assert row["v1"] == 999 and row["origin"] == "reported_uncomputed"
-    # The INSPECTOR note carries the whole of it: that there was nothing to compute from, that the
-    # figure is therefore unverified, and that no review item is coming. (``row["note"]`` is the
-    # filing's note NUMBER, a different field entirely.)
+    assert row["v1"] is None and row["origin1"] == "unread" and row["reported1"] == 999
+    assert row["origin"] == "reported_uncomputed"          # the front end's chip, unchanged
     note = row["inspector"]["note"]
-    assert "nothing to compute from" in note and "unverified" in note
-    assert "raises no review item" in note
-    assert row["inspector"]["tag"] == "printed, not computable"
+    assert "left empty" in note and "check, not a substitute" in note
+    assert row["inspector"]["tag"] == "not computed: no part read"
 
 
 # --------------------------------------------------------------------------------------
@@ -680,14 +682,16 @@ def test_editing_one_period_leaves_the_other_periods_origin_alone():
     assert (row["v2"], row["origin2"]) == (110, "calculated")   # still its components, not 888
 
 
-def test_a_period_that_cannot_be_computed_keeps_its_printed_figure():
-    """Computability is per period. Entering the calculated branch because the OTHER period
-    computed blanked this one out entirely."""
+def test_a_period_that_cannot_be_computed_is_decided_on_its_own():
+    """Computability is per period: the current column computed (100) says nothing about the prior
+    one, whose total read none of its parts. That period is EMPTY (user decision U2,
+    `rollups.UNREAD_TOTAL_SHOWS`): the printed 888 is its check, kept as `reported2`, not shown."""
     rows = [_row("bs_ca__inventories", "Inventories", 100),         # current only
             _row("bs_ca__total", "Total current assets", 100, 888)]
     row = _row_of(_stmt(rows), "bs_ca__total")
     assert (row["v1"], row["origin1"]) == (100, "calculated")
-    assert (row["v2"], row["origin2"]) == (888, "reported_uncomputed")
+    assert (row["v2"], row["origin2"]) == (None, "unread")
+    assert row["reported2"] == 888
 
 
 def test_a_manual_value_on_a_subtotal_reaches_the_total_above_it():

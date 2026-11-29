@@ -50,7 +50,8 @@
         "children": [
          "pl_icon__domestic_sales",
          "pl_icon__export_sales"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -78,7 +79,8 @@
         ],
         "cost_magnitude_children": [
          "pl_icon__excise_duty"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -103,7 +105,8 @@
         "children": [
          "pl_icon__net_sales",
          "pl_icon__other_recurring_operating_income"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       }
      ]
@@ -130,7 +133,8 @@
         "children": [
          "pl_icon__raw_materials_imported",
          "pl_icon__raw_materials_indigenous"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -192,7 +196,8 @@
          "pl_icon__processing_job_work_charges",
          "pl_icon__freight_and_transportation_charges",
          "pl_icon__other_manufacturing_expenses_others"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -466,7 +471,8 @@
          "pl_icon__interest_term_loans",
          "pl_icon__interest_working_capital_loans",
          "pl_icon__bank_charges"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -811,7 +817,8 @@
         "children": [
          "pl_icon__current_tax",
          "pl_icon__deferred_tax"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -927,7 +934,8 @@
         "children": [
          "bs_icon__bank_borrowings_applicant_bank",
          "bs_icon__bank_borrowings_other_banks"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1009,7 +1017,8 @@
          "bs_icon__cpltd_rupee_term_loans",
          "bs_icon__cpltd_foreign_currency_loans",
          "bs_icon__cpltd_others"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1074,7 +1083,8 @@
          "bs_icon__interest_accrued",
          "bs_icon__outstanding_lease_rentals",
          "bs_icon__other_current_liabilities_others"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1466,7 +1476,8 @@
         "children": [
          "bs_icon__cash_balance",
          "bs_icon__bank_balance"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1500,7 +1511,8 @@
         "children": [
          "bs_icon__govt_and_trustee_securities",
          "bs_icon__fixed_deposits_with_banks"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1534,7 +1546,8 @@
         "children": [
          "bs_icon__domestic_receivables",
          "bs_icon__export_receivables"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1579,7 +1592,8 @@
          "bs_icon__stocks_in_process",
          "bs_icon__finished_goods",
          "bs_icon__other_consumable_spares"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1595,7 +1609,8 @@
         "children": [
          "bs_icon__inventory_raw_materials_imported",
          "bs_icon__inventory_raw_materials_indigenous"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1677,7 +1692,8 @@
          "bs_icon__retention_money_current_portion",
          "bs_icon__other_advances_recoverable",
          "bs_icon__other_current_assets_others"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1772,7 +1788,8 @@
         "children": [
          "bs_icon__land_building_plant_machinery",
          "bs_icon__capital_work_in_progress"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -1819,7 +1836,8 @@
         ],
         "cost_magnitude_children": [
          "bs_icon__accumulated_depreciation"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       }
      ]
@@ -1902,7 +1920,8 @@
          "bs_icon__receivables_over_6_months",
          "bs_icon__retention_money_non_current_portion",
          "bs_icon__other_non_current_assets_others"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -2023,7 +2042,8 @@
         ],
         "cost_magnitude_children": [
          "bs_icon__accumulated_amortization"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       }
      ]
@@ -2158,7 +2178,8 @@
          "cov_icon__financial_guarantees_issued",
          "cov_icon__redemption_premium_not_provided",
          "cov_icon__mtm_loss_on_derivatives_not_provided"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -2301,7 +2322,8 @@
         "op": "sum",
         "children": [
          "pl_icon__write_off_of_stock_in_process"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       },
       {
@@ -2316,7 +2338,8 @@
         "op": "sum",
         "children": [
          "pl_icon__write_off_of_finished_goods"
-        ]
+        ],
+        "printed_alone_is_the_line": true
        }
       }
      ]

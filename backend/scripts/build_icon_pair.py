@@ -256,6 +256,21 @@ CROSS_CHECK = [
     "bs_icon__total_outside_liabilities", "bs_icon__total_liabilities_and_net_worth",
     "cov_icon__contingent_liabilities",
 ]
+# A FORMULA LINE THE FACE PRINTS AS ONE ROW, its parts a breakdown in a note (Trade receivables,
+# Inventories, Finance costs on a Schedule III face). Where none of its parts is read, its printed
+# figure is the reading of the line (`Rollup.printed_alone_is_the_line`); every other formula line
+# that read no part is published empty, its printed figure the check (`rollups.UNREAD_TOTAL_SHOWS`).
+PRINTED_ALONE = {
+    "pl_icon__gross_sales_total", "pl_icon__net_sales", "pl_icon__total_operating_income",
+    "pl_icon__raw_materials", "pl_icon__other_manufacturing_expenses", "pl_icon__interest",
+    "pl_icon__provision_for_taxes", "bs_icon__bank_borrowings_subtotal", "bs_icon__cpltd",
+    "bs_icon__other_current_liabilities_and_provisions", "bs_icon__cash_and_bank_balances",
+    "bs_icon__current_investments", "bs_icon__receivables", "bs_icon__inventory",
+    "bs_icon__inventory_raw_materials", "bs_icon__other_current_assets", "bs_icon__gross_block",
+    "bs_icon__net_block", "bs_icon__other_non_current_assets", "bs_icon__net_intangible_assets",
+    "cov_icon__contingent_liabilities", "cov_icon__write_off_stock_in_process",
+    "cov_icon__write_off_finished_goods",
+}
 STATEMENT_TOTALS = {"bs_icon__total_outside_liabilities", "bs_icon__total_liabilities_and_net_worth",
                     "bs_icon__total_assets", "pl_icon__profit_after_tax"}
 # Analyst buckets the draft set wrong.
@@ -593,6 +608,8 @@ def build() -> tuple[dict, dict, dict]:
                     mags = [c for c in kids[1:] if c in MAGNITUDE] if op == "diff" else []
                     if mags:
                         roll["cost_magnitude_children"] = mags
+                    if k in PRINTED_ALONE:
+                        roll["printed_alone_is_the_line"] = True
                     node["rollup"] = roll
                 else:
                     node["role"] = "line"
