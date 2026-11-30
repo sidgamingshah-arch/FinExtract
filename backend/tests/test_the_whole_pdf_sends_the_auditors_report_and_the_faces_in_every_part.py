@@ -57,9 +57,12 @@ AUDITOR = {"688008_montage_2024_prc": range(147, 150), "000709_hesteel_2024_prc"
 #: Then the untitled pages of 300319's consolidated equity statement between its title and its
 #: next page (sheets 109-110, the 2024 rows) were read as its continuation rather than as notes:
 #: 18 -> 20 faces alone, and each notes part carries them (75, 75, 74 -> 76, 76, 76).
+#: Then the rest of that statement (sheets 111-116, the 2023 rows, up to the parent's title on
+#: 117) was read the same way, the reclaim no longer capped at six pages: 20 -> 26 faces alone,
+#: and each notes part carries them (76, 76, 76 -> 80, 80, 80).
 PARTS = {"688008_montage_2024_prc": ([97, 97, 96], 17, 17),
          "000709_hesteel_2024_prc": ([80, 80, 78], 15, 16),
-         "300319_maijie_2024_prc": ([76, 76, 76], 20, 20), "hkex_1966_ar": ([98, 98, 96], 11, 11),
+         "300319_maijie_2024_prc": ([80, 80, 80], 26, 26), "hkex_1966_ar": ([98, 98, 96], 11, 11),
          "hkex_kaming_2025_26": ([85, 84], 7, 7)}
 #: What one page costs a request as a picture, as the audit estimated it (the text is counted by
 #: the app's own estimator); the window the requests are measured against.
@@ -157,11 +160,12 @@ def test_every_request_stays_within_the_providers_limits(classified, hk, stem):
 #: the faces alone, a sentence several lines share sent once (`services.whole_pdf.Plan`,
 #: `question`). Sending every page costs more than the classifier's pages did (the run 1.03 to 1.76
 #: times 01d4a34's, which sent fewer pages); the ceiling is the measured figure with 2% of room, so a question that grows is
-#: seen.
+#: seen. 300319's ceiling moved with its six more face pages, which every part carries (largest
+#: request 185,577 -> 195,275 and the run 2,901,862 -> 3,042,652, measured).
 SIZES = {
     "688008_montage_2024_prc": ((140_020, 1_719_268), (197_882, 2_183_151), (239_600, 3_626_400)),
     "000709_hesteel_2024_prc": ((171_085, 2_149_033), (227_868, 2_626_293), (204_600, 3_185_200)),
-    "300319_maijie_2024_prc": ((227_916, 1_512_553), (270_661, 1_644_377), (189_800, 2_951_300)),
+    "300319_maijie_2024_prc": ((227_916, 1_512_553), (270_661, 1_644_377), (199_200, 3_103_500)),
     "hkex_1966_ar": ((220_491, 2_831_722), (282_702, 3_335_155), (254_500, 3_780_000)),
     "hkex_kaming_2025_26": ((141_933, 1_760_015), (195_441, 2_160_590), (230_200, 2_276_300))}
 

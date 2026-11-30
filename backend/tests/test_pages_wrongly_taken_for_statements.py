@@ -161,3 +161,61 @@ def test_a_balance_sheet_printed_again_after_the_cash_flow_is_outside_the_block(
     path = [F, F, F, N, F, F, N]
     assert C._statement_blocks(path, feats) == [(0, 4)]
     assert C._second_printings_are_not_faces(path, feats)[5] == N
+
+
+# ── review fixes ────────────────────────────────────────────────────────────────────────────────
+
+def test_a_page_that_prints_its_statements_title_is_not_blank():
+    # Astra's empty page after the parent's cash flow (567) is cut as blank; the same page carrying
+    # the statement's own title is that statement's last page and stays
+    names = ["astra_sheet_566", "astra_sheet_567"]
+    cache = [_page(n)[:2] for n in names]
+    pages = [_pg(566, PageKind.FACE, "cash_flow", "STATEMENTS OF CASH FLOWS"),
+             _pg(567, PageKind.FACE, "cash_flow", "STATEMENTS OF CASH FLOWS (continued)")]
+    assert C._blank_or_prose(*cache[1]) == "blank"
+    assert C._a_run_ends_where_its_figures_end(pages, cache) == 0
+    assert pages[1].kind is PageKind.FACE
+
+
+def _line(name, text):
+    lines, _h, _t = _page(name)
+    return lines, next(l for l in lines if l["text"].strip() == text)
+
+
+def test_a_title_set_larger_after_the_earnings_per_share_is_a_title():
+    # Siemens 42: "Net income | 12.11 | 10.38" (earnings per share), then "2. Consolidated
+    # Statements of Comprehensive Income" in a larger size over its rows
+    lines, title = _line("siemens_sheet_42", "2. Consolidated Statements of Comprehensive Income")
+    assert not C._a_column_heading(title, lines)
+
+
+@pytest.mark.parametrize("name, text", [
+    # ČEZ's restatement note: "Diluted | 55.8 | (1.5) | 54.3", then the table's next heading in
+    # the table's own size
+    ("cez_sheet_172", "CONSOLIDATED STATEMENT OF COMPREHENSIVE INCOME"),
+    # Sasol's joint-venture note: set larger, under a heading band that prints no figure
+    ("sasol_sheet_76", "Statement of financial position"),
+])
+def test_a_statement_name_heading_a_notes_table_is_a_column_heading(name, text):
+    lines, title = _line(name, text)
+    assert C._a_column_heading(title, lines)
+
+
+def test_a_date_in_another_language_above_a_title_is_no_note_heading():
+    # Astra prints its dates in Indonesian too ("31 DESEMBER 2025 DAN 2024"); over the equity
+    # statement's title (sheet 430) it is a date, not a numbered note heading
+    _l, date = _line("astra_bilingual_financial_position", "31 DESEMBER 2025 DAN 2024")
+    _l, title = _line("astra_sheet_430", "CONSOLIDATED STATEMENTS OF CHANGES IN EQUITY")
+    assert not C._under_a_note_heading([date, title], title["text"], {})
+    assert _feat("astra_sheet_430", 430).statement == "changes_in_equity"
+
+
+def test_a_third_set_whose_basis_is_read_only_around_its_title_is_still_another_entitys():
+    # The group's (81-83) and the parent's (109-110) sets, then a set whose pages name the Group
+    # only in a breadcrumb or a footer (Novo 82, Sasol 24) and not in their titles: what a page
+    # prints around its title does not say whose the set is
+    feats = _square(81, 82, 83, 113, 109, 110, 113, 147) + [
+        _feat("novo_sheet_82", 148), _feat("sasol_sheet_24", 149)]
+    assert {f.scope_rule for f in feats[8:]} <= set(C._OUTSIDE_RULES)
+    path = [F, F, F, N, F, F, N, P, F, F]
+    assert C._another_entitys_set_is_not_a_face(path, feats)[8:] == [P, P]

@@ -176,7 +176,9 @@ def test_a_real_notes_section_is_untouched():
 
 
 def test_a_long_notes_section_between_two_pages_of_one_statement_is_untouched():
-    """…and never a run longer than a statement's continuation runs (`_CONTINUATION_PAGES`)."""
+    """…and never a run whose pages print no figures: what tells a statement's continuation from
+    a notes section is the pages, not how many there are. These print only the folio, the running
+    header and the column band (`_figure_share` counts neither the folio nor the years)."""
     pages = _pages("face", *["notes"] * 8, "face")
     n, _logs = _run(pages, [_Feat()] * 10)
 

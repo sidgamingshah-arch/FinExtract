@@ -151,6 +151,9 @@ def test_the_notes_end_where_their_header_ends_and_run_on_into_the_attachments_t
 
 
 def test_attachments_the_notes_do_not_cite_stay_out_of_the_notes():
+    # The guard of the rule above, on the same pages with the citing page (121) left out: what
+    # brings the attachments back into the notes is the notes' citation, not their place. MediaTek
+    # itself cites them, and its attachments are notes (the test above).
     feats = _feats([("mediatek_sheet_123", 123)] * 10
                    + [("mediatek_sheet_124", 124), ("mediatek_sheet_125", 125)])
     cut = C._notes_end_where_their_header_ends([N] * len(feats), feats)
@@ -220,3 +223,124 @@ def test_a_section_after_the_notes_ends_them_but_the_notes_banner_comes_first():
              _feat("cez_sheet_303", 303), annex, _feat("eni_sheet_423", 423)]
     path = [C._FACE, N, N, N, N, N]
     assert C._late_backmatter_ends_the_notes(path, feats) == [C._FACE, N, Q, Q, N, N]
+
+
+# ── review fixes: a CAS equity statement's pages, the banner's place, a stacked page ───────────
+
+def _stage_pages(specs):
+    """Page records as the stage holds them before the reclaim: (fixture, index, kind, statement,
+    scope, title). A page repeated in a path is given the next index, so the run is one stretch of
+    the document."""
+    from app.core.models import PageKind
+    from app.core.models.document import PageSource
+    pages, feats, cache = [], [], []
+    for name, sheet, kind, statement, scope, title in specs:
+        lines, h, _t = _page(name)
+        page = PageSource(index=sheet, kind=PageKind[kind.upper()])
+        page.statement, page.scope = statement, scope
+        page.evidence = {"matched_title": title}
+        pages.append(page)
+        feats.append(_feat(name, sheet))
+        cache.append((lines, h))
+    return pages, feats, cache
+
+
+def _reclaim(specs):
+    from app.core.stage import PipelineContext
+    from app.stages.classify import ClassifyStage
+    pages, feats, cache = _stage_pages(specs)
+    n = ClassifyStage._reclaim_statement_continuations(pages, feats, cache,
+                                                       PipelineContext(raw_bytes=b""))
+    return n, [(p.kind.value, p.statement, p.scope) for p in pages]
+
+
+def test_every_page_of_a_long_equity_statement_between_its_title_and_the_next_is_reclaimed():
+    # Chengzhi: the consolidated equity statement's title (110), seven untitled pages of its rows
+    # (111-117; 117 prints only row captions), the parent's title (118). Seven pages is more than
+    # a count sized on one filing allowed.
+    specs = ([("chengzhi_sheet_110", 110, "face", "changes_in_equity", "consolidated", "t")]
+             + [(f"chengzhi_sheet_{s}", s, "notes", None, None, None) for s in range(111, 118)]
+             + [("chengzhi_sheet_118", 118, "face", "changes_in_equity", "company", "t")])
+    n, out = _reclaim(specs)
+    assert n == 7
+    assert out[1:8] == [("face", "changes_in_equity", "consolidated")] * 7
+
+
+def test_an_equity_statement_page_of_nil_cells_prints_figures():
+    # Hyperstrong 146 and 151: nearly every cell is "-"; counted as figures the page is a table
+    for name in ("hyperstrong_sheet_146", "hyperstrong_sheet_151"):
+        lines, h, _t = _page(name)
+        assert C._figure_share(lines, h) >= C._CONTINUATION_DENSITY
+        assert C._table_not_prose(lines, h)
+    specs = ([("hyperstrong_sheet_144", 144, "face", "changes_in_equity", "consolidated", "t")]
+             + [("hyperstrong_sheet_146", s, "notes", None, None, None) for s in (145, 146, 147)]
+             + [("hyperstrong_sheet_151", s, "notes", None, None, None) for s in (148, 149, 150)]
+             + [("hyperstrong_sheet_152", 151, "face", "changes_in_equity", "company", "t")])
+    n, out = _reclaim(specs)
+    assert n == 6
+    assert out[1:7] == [("face", "changes_in_equity", "consolidated")] * 6
+
+
+def test_the_parents_equity_statement_runs_on_past_a_page_of_captions_to_the_notes():
+    # Changjiang: the parent's statement (146), its rows (147), a page of row captions only (148),
+    # its last rows (149), then the notes' first page (150, "三、公司基本情况", prose)
+    specs = ([("changjiang_sheet_146", 146, "face", "changes_in_equity", "company", None)]
+             + [(f"changjiang_sheet_{s}", s, "notes", None, None, None) for s in (147, 148, 149, 150)])
+    n, out = _reclaim(specs)
+    assert n == 3
+    assert out[4] == ("notes", None, None)
+
+
+def test_policy_prose_between_two_cash_flows_is_not_reclaimed():
+    # Singtel's cash flow (152) as the Group's, Repsol's accounting-policy pages (31, 30) as notes,
+    # the same page again as the Company's cash flow: the pages are paragraphs, not a table
+    specs = ([("singtel_sheet_152", 1, "face", "cash_flow", "consolidated", "t")]
+             + [("repsol_sheet_31", 2, "notes", None, None, None),
+                ("repsol_sheet_30", 3, "notes", None, None, None),
+                ("repsol_sheet_31", 4, "notes", None, None, None)]
+             + [("singtel_sheet_152", 5, "face", "cash_flow", "company", "t")])
+    n, out = _reclaim(specs)
+    assert n == 0
+    assert [k for k, _s, _sc in out[1:4]] == ["notes"] * 3
+
+
+def test_the_group_and_the_company_stacked_on_one_page_are_both_read():
+    # Moroil 68: "THE GROUP" over the top block, "THE COMPANY" half-way down over the second
+    f = _feat("moroil_sheet_68", 68)
+    assert (f.statement, f.scope, f.scope_columns) == (
+        "changes_in_equity", "mixed", ["consolidated", "company"])
+
+
+def test_an_auditors_report_that_quotes_the_notes_ends_them():
+    # BHP: the notes (Novo 82 as the face, ČEZ 300 as the notes), then the auditor's report
+    # (195-197). Its opinion paragraph says "… and notes to the financial statements", under its
+    # own heading; the report is not the notes.
+    first = _feat("bhp_sheet_195", 195)
+    assert first.notes_banner and first.late_backmatter and not first.banner_first
+    feats = [_feat("novo_sheet_82", 82), _feat("cez_sheet_300", 300), _feat("cez_sheet_300", 300),
+             first, _feat("bhp_sheet_196", 196), _feat("bhp_sheet_197", 197)]
+    path = [C._FACE, N, N, N, N, N]
+    assert C._late_backmatter_ends_the_notes(path, feats) == [C._FACE, N, N, Q, Q, Q]
+
+
+def test_the_notes_resuming_and_back_matter_reopening_them_in_the_stages_order():
+    # The stage fills a gap walled in by notes before it asks whether a later run reopens them.
+    # A gap that opens with the auditors' report (LVMH 451) is not filled, and the run after it
+    # is back matter; a gap of policy pages (Repsol 31) is filled.
+    def stage(path, feats):
+        path = C._late_backmatter_ends_the_notes(path, feats)
+        path = C._notes_resume_after_a_gap(path, feats)
+        path = C._notes_end_where_their_header_ends(path, feats)
+        return C._back_matter_does_not_reopen_the_notes(path, feats)
+    after = [_feat("cez_sheet_303", 303)] * 3
+    feats = ([_feat("novo_sheet_82", 82)] + [_feat("cez_sheet_300", 300)] * 6
+             + [_feat("lvmh_sheet_451", 451)] + after)
+    path = [C._FACE] + [N] * 6 + [P] + [N] * 3
+    assert stage(path, feats) == [C._FACE] + [N] * 6 + [P] + [Q] * 3
+    feats[7] = _feat("repsol_sheet_31", 31)
+    assert stage(path, feats) == [C._FACE] + [N] * 10
+
+
+def test_report_of_independent_registered_public_accounting_firm_names_a_section_after_the_notes():
+    assert C._AFTER_THE_NOTES.search("Report of Independent Registered Public Accounting Firm")
+    assert C._AFTER_THE_NOTES.search("REPORT OF THE INDEPENDENT AUDITORS")

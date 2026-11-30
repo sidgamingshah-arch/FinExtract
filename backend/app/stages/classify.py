@@ -315,7 +315,7 @@ _LATE_BACKMATTER = re.compile(
 # (`late_backmatter`; kept apart from `_LATE_BACKMATTER`, which also tells a navigation tab):
 # the supplementary oil and gas information, which says it is unaudited (Petrobras sheet 124, CNQ
 # 103, Eni 401, OMV 484; a note's "Supplemental information on statement of cash flows" does not), the
-# auditors' reports (LVMH 451), the statement of value added (Dangote 230), the pattern of
+# auditors' reports (LVMH 451, CNQ 57), the statement of value added (Dangote 230), the pattern of
 # shareholding (Pakistan, sheet 362), the list of properties and the proxy form (Press Metal 412,
 # 432), the four-, five- and ten-year summaries (Atlas Copco 171, LVMH 445, CLP 243), the
 # exhibits of a 20-F (Toyota 246), the sustainability notes and climate disclosures (Ahold
@@ -328,6 +328,9 @@ _LATE_BACKMATTER = re.compile(
 _AFTER_THE_NOTES = re.compile(
     r"\b(?:supplement(?:al|ary)|oil\s*(?:and|&)\s*gas)\b[^\n]{0,80}\(unaudited\)"
     r"|\b(?:independent\s+)?(?:statutory\s+)?auditors?[’'`]?s?[’'`]?\s+(?:special\s+)?report\b"
+    # …and the report's title the other way round: "Report of Independent Registered Public
+    # Accounting Firm" (CNQ sheet 57), "Report of the Independent Auditor(s)".
+    r"|\breport\s+of\s+(?:the\s+)?independent\s+(?:auditors?|registered\s+public)\b"
     r"|\bstatements?\s+of\s+(?:added\s+value|value\s+added)\b|\bvalue\s+added\s+statement\b"
     r"|\bpattern\s+of\s+shareholding\b|\banalysis\s+of\s+shareholdings?\b|\bform\s+aoc[\s-]?1\b"
     r"|\blist\s+of\s+(?:group\s+|major\s+)?properties\b|\bproxy\s+form\b"
@@ -742,8 +745,9 @@ def _a_run_ends_where_its_figures_end(pages: list, cache: list, spreads: dict | 
     (AstraZeneca 200-201), the "general information" note (Repsol 18), the footnotes printed under
     a repeated title (Singtel 153-154). A continuation prints figures; these print none, or only
     running text. Read from the end of the run backwards, so a run is cut only at its tail: a
-    titled page without figures whose figures are overleaf (Changjiang 127) keeps them. A blank
-    page becomes other; a prose page the notes when the notes follow it, other when they do not."""
+    titled page without figures whose figures are overleaf (Changjiang 127) keeps them, and a
+    page that prints its title is never blank. A blank page becomes other; a prose page the notes
+    when the notes follow it, other when they do not."""
     spreads = spreads or {}
     cut = 0
     i, n = 0, len(pages)
@@ -762,6 +766,14 @@ def _a_run_ends_where_its_figures_end(pages: list, cache: list, spreads: dict | 
             if how is None:
                 break
             page = pages[k]
+            # A PAGE THAT PRINTS THE STATEMENT'S OWN TITLE IS ITS PAGE, however little is on it: a
+            # "Balance Sheet (continued)" page with one row "Sundry widgets held pending resale 560"
+            # is that statement's last page, not a blank one. A blank page, a back cover and the
+            # prose after a statement print no title. (Prose under a repeated title is still cut:
+            # Singtel's footnotes, sheets 153-154, print the cash flow's title over them.)
+            if how == "blank" and isinstance(page.evidence, dict) \
+                    and page.evidence.get("matched_title"):
+                break
             follows = pages[k + 1] if k + 1 < n else None
             notes_next = (follows is not None and follows.kind is PageKind.NOTES
                           and follows.index == page.index + 1)
@@ -815,6 +827,9 @@ class PageFeat:
     late_backmatter: bool = False
     # The notes' running header is printed on this page (`_NOTES_HEADER`).
     notes_header: bool = False
+    # Whether the notes' banner is printed above a later section's heading on a page that prints
+    # both (`_late_backmatter_ends_the_notes`).
+    banner_first: bool = True
     # The numbers of the note headings printed on this page, in reading order (`_note_numbers`).
     note_numbers: list[int] = field(default_factory=list)
     # The appendix this page is headed by ("appendix i", "attachment 1"), and the appendices its
@@ -1092,8 +1107,13 @@ def _under_a_note_heading(zone: list[dict], title: str | None, printed_as: dict)
         # continued", BHP) is not a note's, and a date ("31 December 2025") is no numbered heading.
         # The notes' banner is not asked: a mainland filing prints 财务附注中报表的单位为：元 ("the
         # unit of the statements in the notes is the yuan") over its first statement's title.
+        # A HEADING, and not the page's running header: "12 Integrated Report 2025" is a folio and
+        # the report's name, "31 Desember 2025" and "31 de diciembre de 2025" a date in another
+        # language — each prints two numbers, which a note's heading does not
+        # (`_looks_like_heading`).
         if (_NUMBERED_HEADING.match(text) and not _STATEMENTS_CHAPTER.search(text)
                 and not re.match(rf"^\s*\d{{1,2}}\s+{_MONTH}\b", text, re.I)
+                and _looks_like_heading(text) and not _RUNNING_HEADER.search(text)
                 and not _statement_names([{"text": text}])):
             return True
     return False
@@ -1158,9 +1178,31 @@ def _a_column_heading(line: dict, lines: list[dict], tol: float = 1.5) -> bool:
     if not above or not below:
         return False
     band, nxt = row_at(max(above)), row_at(min(below))
-    return (len(band) >= 2 and y - max(above) <= 3.0 * max(float(line.get("size") or 0.0), 6.0)
+    # A TITLE THAT ENDS THE STATEMENT BEFORE IT on the same page follows that statement's last row,
+    # which may print figures `_AMOUNT_LINE` does not see — the earnings per share ("Basic earnings
+    # per share (cents) | 45.2 | 41.0") — and is set larger than the rows under it. Both together
+    # make it a title: a heading band prints no figure (Sasol's joint-venture note sets its
+    # "Statement of financial position" larger under "for the year ended 30 June | Rm | Rm", sheet
+    # 76), and a row heading in a note's table is set in the table's size (BHP's lease note heads
+    # its "Cash flow statement" rows under "Interest on lease liabilities | 194 | 169 | 181",
+    # sheet 168).
+    size = float(line.get("size") or 0.0)
+    larger = bool(size) and all(size > float(o.get("size") or size) + 0.5 for o in nxt)
+    if larger and any(_a_figure_cell(o["text"]) for o in band):
+        return False
+    return (len(band) >= 2 and y - max(above) <= 3.0 * max(size, 6.0)
             and not any(_AMOUNT_LINE.search(o["text"]) for o in band)
             and any(_prints_a_figure(o["text"]) for o in nxt))
+
+
+_FIGURE_CELL = re.compile(r"\(?[-–]?\d+(?:[.,]\d+)*\)?%?")
+
+
+def _a_figure_cell(text: str) -> bool:
+    """Whether a cell prints figures and nothing else, a year apart: "45.2", "(12) 7"."""
+    tokens = (text or "").split()
+    return bool(tokens) and all(_FIGURE_CELL.fullmatch(t) for t in tokens) and not all(
+        re.fullmatch(r"(?:19|20)\d\d", t) for t in tokens)
 
 
 def _closing_statement(lines: list[dict], title_zone: list[dict], title_y: float | None, *,
@@ -1776,6 +1818,16 @@ def _scope_of(title: str | None, lines: list[dict], page_h: float,
         # own or heading its row: "Tax No. | Company | Assets | Liabilities" heads a table of
         # subsidiaries (LATAM note 1, sheet 12), and its "Company" is the column of their names.
         scope, rule = cols[0], "entity_head"
+        # …UNLESS THE OTHER ENTITY HEADS A BLOCK LOWER ON THE SAME PAGE: Moroil prints the Group's
+        # equity statement and the Company's one above the other, "THE GROUP" at the top and "THE
+        # COMPANY" half-way down (sheet 68), below the band this reads. The page is both.
+        other = "company" if scope == "consolidated" else "consolidated"
+        if any(l.get("y", 0.0) > 0.42 * (page_h or 1.0)
+               and _ENTITY_HEAD.fullmatch((l.get("text") or "").strip())
+               and _entity_kind(l.get("text") or "") == other and _heads_its_row(l, lines)
+               and not _on_a_figure_row(l, lines) for l in lines):
+            _why(why, "band")
+            return "mixed", ["consolidated", "company"]
     if scope is None and title:
         # …or a block heading with its year ANYWHERE on the page: Singtel turns its Group equity
         # statement sideways and heads each year's block "Group - 2026" (sheets 147-148), which the
@@ -1975,6 +2027,12 @@ _PARENT_HEADING = re.compile(
 _ENTITY_HEAD = re.compile(
     r"(?:(?:the\s+)?(?:group|company|bank|parent(?:\s+company)?)|[本][集][團团]|[本][公][司])"
     r"(?:\s*[-–—]\s*(?:19|20)\d{2})?", re.I)
+
+
+def _entity_kind(text: str) -> str:
+    """"consolidated" for a heading naming the Group, else "company" (`_ENTITY_HEAD`'s words)."""
+    return "consolidated" if re.match(r"\s*(?:the\s+)?group\b|\s*[本][集][團团]", text, re.I) \
+        else "company"
 
 
 def _side_by_side(top: list[dict], tol: float = 3.0) -> bool:
@@ -2634,6 +2692,15 @@ def _features(index: int, lines: list[dict], page_h: float, text: str, *,
     f.notes_header = any(re.search(p, t, re.I) for p in _NOTES_HEADER
                          for t in [joined] + [c["text"] for c in
                                               _block_title_candidates(zone, lines, page_h)])
+    # WHICH IS PRINTED FIRST, the notes' banner or a later section's heading, when the title zone
+    # prints both. The page's own heading comes first: Eni's "Annex to the notes on consolidated
+    # financial statements" (sheet 422) lists the auditor's report among its contents below it,
+    # and BHP's "Independent auditor's report to the members" (sheet 195) quotes "… and notes to
+    # the financial statements" in its opinion paragraph below it.
+    if f.notes_banner and f.late_backmatter:
+        banner_at = _first_zone_line(f.title_lines, [re.compile(p, re.I) for p in _NOTES_BANNER])
+        late_at = _first_zone_line(f.title_lines, [_LATE_BACKMATTER, _AFTER_THE_NOTES])
+        f.banner_first = banner_at is None or late_at is None or banner_at <= late_at
 
     tokens = text.split()
     f.numeric_density = (sum(1 for t in tokens if _NUM_TOKEN.fullmatch(t)) / len(tokens)
@@ -3317,8 +3384,14 @@ def _another_entitys_set_is_not_a_face(path: list[str], feats: list, *, log=None
         names = {_STATEMENT_ALIAS.get(feats[m].statement, feats[m].statement) for m in titled}
         if not names:
             continue
+        # A page names its entity by its title, a heading or a column heading — not by what the
+        # page prints around the title (`_OUTSIDE_RULES`): a subsidiary's own set says "… LTD. AND
+        # ITS SUBSIDIARIES" in its name line as much as the parent's does, and past the notes the
+        # stage does not take those rules either.
         if (all(shown.get(nm, 0) >= 2 for nm in names)
-                and not any(getattr(feats[m], "scope", None) for m in titled)):
+                and not any(getattr(feats[m], "scope", None)
+                            and getattr(feats[m], "scope_rule", None) not in _OUTSIDE_RULES
+                            for m in titled)):
             to = path[a - 1] if a > 0 and path[a - 1] != _FACE else _POST
             for m in range(a, b + 1):
                 if out[m] == _FACE:
@@ -3334,6 +3407,19 @@ def _another_entitys_set_is_not_a_face(path: list[str], feats: list, *, log=None
             log(f"classify:another_entitys_set={labels[a]}-{labels[b]}->{to}"
                 "(its statements were presented twice before; no entity named)")
     return out
+
+
+def _first_zone_line(title_lines: list[str], patterns: list) -> int | None:
+    """The first title-zone line a pattern matches, alone or wrapped onto the next line."""
+    for k, text in enumerate(title_lines):
+        if any(rx.search(text) for rx in patterns):
+            return k
+        if k + 1 < len(title_lines):
+            nxt = title_lines[k + 1]
+            if any(rx.search(f"{text} {nxt}") for rx in patterns) \
+                    and not any(rx.search(nxt) for rx in patterns):
+                return k
+    return None
 
 
 def _late_backmatter_ends_the_notes(path: list[str], feats: list, *, log=None) -> list[str]:
@@ -3352,8 +3438,10 @@ def _late_backmatter_ends_the_notes(path: list[str], feats: list, *, log=None) -
             continue
         # The notes' own banner first: Eni's "Annex to the notes on consolidated financial
         # statements" (sheet 422) lists the auditor's report among the annex's contents, and is
-        # the annex's first page, not the report's.
-        if getattr(feats[k], "notes_banner", False):
+        # the annex's first page, not the report's. But only a banner printed ABOVE the section's
+        # heading: the first page of an auditor's report quotes "… and notes to the financial
+        # statements" in its opinion paragraph (BHP sheet 195), under its own heading.
+        if getattr(feats[k], "notes_banner", False) and getattr(feats[k], "banner_first", True):
             inside = False
         elif getattr(feats[k], "late_backmatter", False):
             inside = True
@@ -3794,13 +3882,31 @@ def dump_review(doc: DocumentModel) -> str:
     return "\n".join(rows)
 
 
-# How many notes-decoded pages between two pages of one statement may be its continuation: a CAS
-# equity statement set in narrow wrapped columns runs over many pages (Meixin's consolidated one,
-# sheets 118-123).
-_CONTINUATION_PAGES = 6
-# The share of a page's words that are figures for it to continue a table (`_features`'
-# numeric_density): Hyperstrong's equity statement ends on a page at 0.12 (sheet 145).
+# The share of a page's words that are figures for it to continue a table (`_figure_share`). A
+# page of policy prose is under it (Repsol's note 5, sheets 30-31: 0.11-0.21 by figures alone, but
+# 0.58-0.74 of it running text); a CAS equity statement's pages are over it once their nil cells
+# count (Hyperstrong 146: 0.02 by figures alone, 0.72 with its 92 dash cells).
 _CONTINUATION_DENSITY = 0.10
+_NIL_CELL = frozenset({"-", "–", "—"})
+
+
+def _figure_share(lines: list[dict], page_h: float) -> float:
+    """The share of a page's words that are figures, a nil cell ("-") counted as one: a CAS equity
+    statement prints most of its cells as "-" (Hyperstrong sheets 146-151). The folio and the
+    years of the column headings are not a table's figures and are not counted as figures."""
+    tokens = " ".join(line.get("text") or "" for line in lines
+                      if _folio_line(line, page_h) is None).split()
+    if not tokens:
+        return 0.0
+    return sum(1 for t in tokens if t in _NIL_CELL or (
+        _NUM_TOKEN.fullmatch(t) and not _YEAR_AT_END.fullmatch(t))) / len(tokens)
+
+
+def _table_not_prose(lines: list[dict], page_h: float) -> bool:
+    """Whether a page reads as a table's rows and not as running text: what an untitled page must
+    be to continue a statement. A page of row captions with no figure (a CAS equity statement's
+    caption column, Chengzhi sheet 117) is a table; a page of policy paragraphs is not."""
+    return _blank_or_prose(lines, page_h) is None and _running_text_share(lines) < 0.5
 
 
 class ClassifyStage:
@@ -3912,8 +4018,7 @@ class ClassifyStage:
                 pos += 1
                 continue
             end = pos
-            while end + 1 < len(pages) and pages[end + 1].kind is PageKind.NOTES \
-                    and end + 1 - pos < _CONTINUATION_PAGES:
+            while end + 1 < len(pages) and pages[end + 1].kind is PageKind.NOTES:
                 end += 1
             nxt = pages[end + 1] if end + 1 < len(pages) else None
             if nxt is None or nxt.kind is not PageKind.FACE or not consecutive(pos - 1, end + 1):
@@ -3925,9 +4030,27 @@ class ClassifyStage:
             # untitled pages 89-90 between its title and its "(continued)" page are its 2025 rows.
             # Several pages between two different statements are the notes between the Group's
             # statements and the Company's own (the HK house style), and are left.
+            #
+            # HOWEVER MANY THERE ARE: a CAS equity statement set in narrow columns runs over seven
+            # pages and more between its title and the next one's (Chengzhi sheets 111-117,
+            # Hyperstrong 145-151, Maijie 109-116) — a count sized on one filing cut the others
+            # short. What keeps a real note out is evidence, not a count: no page of the run opens
+            # as a note or carries the notes' banner (below), each reads as a table and not as
+            # running text, and the run prints figures. The scope is not compared: the Group's
+            # equity statement runs on to the parent's title, the same statement for another
+            # entity (Chengzhi 118).
             same = bool(prev.statement) and (
                 (prev.evidence or {}).get("closing_statement") or prev.statement) == nxt.statement
             if end > pos and not same:
+                pos = end + 1
+                continue
+            if end > pos and not (
+                    all(_table_not_prose(*cache[k]) and not getattr(feats[k], "narrative", False)
+                        for k in range(pos, end + 1))
+                    and any(_figure_share(*cache[k]) >= _CONTINUATION_DENSITY
+                            for k in range(pos, end + 1))):
+                for k in range(pos, end + 1):
+                    ctx.log(f"classify:page={pages[k].index}:sandwiched_note_kept (not a table)")
                 pos = end + 1
                 continue
             vetoes = [(k, opens_as_a_note(k)) for k in range(pos, end + 1)]
@@ -3948,17 +4071,26 @@ class ClassifyStage:
         # sheet 96, whose rows "4. Changes in defined benefit plan …" / "5. …" read as note
         # headings. Only before any notes page: past the notes, a note's own table can follow a
         # statement printed among them.
+        # A page of the statement's row captions with no figure of its own (Changjiang 148, a CAS
+        # equity statement's caption column) does not end it when a page of its figures follows:
+        # the run is read to the first page that is not a table, and taken up to its last page that
+        # prints figures.
         first_notes = next((k for k, p in enumerate(pages) if p.kind is PageKind.NOTES), None)
+        last = None
         k = first_notes
         while (k is not None and 0 < k < len(pages) and pages[k].kind is PageKind.NOTES
-               and pages[k - 1].kind is PageKind.FACE and consecutive(k - 1, k)
+               and pages[k - 1].kind in (PageKind.FACE, PageKind.NOTES)
+               and consecutive(first_notes - 1, k)
                and not getattr(feats[k], "matched_title", None)
                and not getattr(feats[k], "narrative", False)
-               and getattr(feats[k], "numeric_density", 0.0) >= _CONTINUATION_DENSITY
-               and _blank_or_prose(*cache[k]) is None and _running_text_share(cache[k][0]) < 0.5
-               and opens_as_a_note(k) is None):
-            take(k, pages[k - 1], f"after {pages[k - 1].index}, before the notes open")
+               and _table_not_prose(*cache[k]) and opens_as_a_note(k) is None):
+            if _figure_share(*cache[k]) >= _CONTINUATION_DENSITY:
+                last = k
             k += 1
+        if first_notes is not None and first_notes > 0 \
+                and pages[first_notes - 1].kind is PageKind.FACE and last is not None:
+            for k in range(first_notes, last + 1):
+                take(k, pages[k - 1], f"after {pages[k - 1].index}, before the notes open")
         if reclaimed:
             ctx.log(f"classify:reclaimed_statement_continuations={reclaimed}")
         return reclaimed

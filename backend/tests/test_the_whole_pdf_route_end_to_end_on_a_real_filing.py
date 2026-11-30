@@ -74,9 +74,9 @@ def test_every_part_carries_the_faces_and_every_page_is_sent(run):
     assert ctx.whole_pdf["pages_sent"] == list(range(1, 257))
     assert set().union(*(held[n] for n in (1, 2, 3))) == set(range(256))
     assert {146, 147, 148} <= set().union(*(held[n] for n in (1, 2, 3)))
-    # The statements alone: the 17 faces and the report's pages 145-149, which 688008's classifier
-    # calls faces of no statement.
-    assert held[4] == faces | {144, 145, 146, 147, 148}
+    # The statements alone: the 17 faces. The auditor's report's pages 145-149 were once read as
+    # faces of no statement and sent here too; they are other pages now, in the parts above.
+    assert held[4] == faces
     assert not ctx.whole_pdf["pages_not_sent"]
 
 
@@ -116,7 +116,7 @@ def test_at_the_shipped_600_pages_the_window_cuts_the_notes_in_two(tmp_path):
         doc, ctx, rec = run_whole_pdf(mp, tmp_path, STEM, script,
                                       extraction={"whole_pdf_pages_per_request": shipped})
     asked = _asked(rec)
-    assert ctx.whole_pdf["pages_per_part"] == [136, 137, 22] and len(asked) == 13
+    assert ctx.whole_pdf["pages_per_part"] == [136, 137, 17] and len(asked) == 13
     sizes = [len(c["line_keys"]) for c in asked]
     assert sizes[0] == min(sizes) and ctx.whole_pdf["first_request"]["statement"] == (
         "statement_setup")

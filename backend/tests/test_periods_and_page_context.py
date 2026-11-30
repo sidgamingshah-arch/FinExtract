@@ -327,7 +327,11 @@ def test_a_band_under_a_title_that_names_no_entity_is_not_a_conflict():
     from tests.fixtures import generate as g
 
     pages = _classified(g.make_company_limited_header_pdf())
-    assert _reason(pages[0])["rule"] == "band"
+    # The running header is the filer's name, "… Group Holdings Limited" and "… Company Limited":
+    # a corporate suffix after the word makes it a name and not an entity column, so the band
+    # names no entity and the page is left unresolved — one basis, as the fixture says.
+    assert _reason(pages[0])["rule"] == "unresolved"
+    assert pages[0].scope is None
     assert "scope_conflict" not in pages[0].evidence
     assert "scope_conflict" not in pages[0].classification_evidence
 
