@@ -48,9 +48,15 @@ AUDITOR = {"688008_montage_2024_prc": range(147, 150), "000709_hesteel_2024_prc"
 #: sheet 80 (printed 79, "五、管理层和治理层对财务报表的责任") and 300319's sheet 96 (printed 97,
 #: the auditor's responsibilities), so their faces-alone part is one page shorter (22 -> 21,
 #: 20 -> 19). The page is still sent: every page is.
-PARTS = {"688008_montage_2024_prc": ([97, 97, 96], 17, 22),
-         "000709_hesteel_2024_prc": ([81, 81, 80], 17, 21),
-         "300319_maijie_2024_prc": ([76, 76, 74], 19, 19), "hkex_1966_ar": ([98, 98, 96], 11, 11),
+#: Then the pages taken for statements that are not were put right, and the face pages fell again:
+#: a face page printed before every title has no statement to continue (688008's sheets 144-148,
+#: a share buy-back table, the bonds section and the auditor's report; 000709's 6-8 in the front
+#: matter), and a run ends where its figures end (000709's 96-97 and 300319's 122, the prose of
+#: 三、公司基本情况 that opens the notes, were the parent's equity statement). So 22 -> 17,
+#: 21 -> 16 and 19 -> 18 faces alone, and the parts that carry them are smaller.
+PARTS = {"688008_montage_2024_prc": ([97, 97, 96], 17, 17),
+         "000709_hesteel_2024_prc": ([80, 80, 78], 15, 16),
+         "300319_maijie_2024_prc": ([75, 75, 74], 18, 18), "hkex_1966_ar": ([98, 98, 96], 11, 11),
          "hkex_kaming_2025_26": ([85, 84], 7, 7)}
 #: What one page costs a request as a picture, as the audit estimated it (the text is counted by
 #: the app's own estimator); the window the requests are measured against.
