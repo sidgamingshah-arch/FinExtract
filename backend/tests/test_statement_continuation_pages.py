@@ -163,14 +163,24 @@ def test_a_note_reference_deep_in_a_continuation_page_does_not_veto():
 def test_a_real_notes_section_is_untouched():
     """The conservative half, and it is what keeps the rule safe. A filing's notes section is also
     bounded by face pages — the last statement page before it and whatever face page follows —
-    so the test is on the IMMEDIATE neighbours. A run of two or more notes pages is left alone,
-    which means a two-page statement continuation is not reclaimed either; that is the accepted
-    cost of not converting a 154-page notes section."""
+    so a run of two or more notes pages between two DIFFERENT statements is left alone: the
+    Group's cash flow, the notes, the Company's statement of financial position (the HK house
+    style). Only between two pages of the SAME statement may several pages be its continuation
+    (`test_the_pages_between_two_pages_of_one_statement_continue_it`)."""
     pages = _pages("face", "notes", "notes", "notes", "face")
+    pages[4].statement = "balance_sheet"
     n, _logs = _run(pages, [_Feat()] * 5)
 
     assert n == 0
     assert [p.kind for p in pages[1:4]] == [PageKind.NOTES] * 3
+
+
+def test_a_long_notes_section_between_two_pages_of_one_statement_is_untouched():
+    """…and never a run longer than a statement's continuation runs (`_CONTINUATION_PAGES`)."""
+    pages = _pages("face", *["notes"] * 8, "face")
+    n, _logs = _run(pages, [_Feat()] * 10)
+
+    assert n == 0
 
 
 def test_pages_must_be_neighbours_in_the_document_not_just_in_the_list():

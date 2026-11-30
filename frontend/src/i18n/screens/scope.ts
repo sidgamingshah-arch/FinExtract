@@ -96,6 +96,8 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.why.supplementUnread":
       "Read as {entity}: a supplement printed in the notes whose chapter names no entity, so it is read as the Group's.",
     "sc.why.reclaimed": "Read as {entity}: taken from {page}, the statement page before it.",
+    "sc.why.page":
+      "Read as {entity}: the title “{title}” names no entity, and the page’s heading, column heading or footer does.",
     "sc.why.corrected": "Read as {entity}: set by a correction on this screen.",
     "sc.why.correctedAuto":
       "The correction names no entity: the reader decides from the page's column headings and rows.",
@@ -226,6 +228,7 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.why.supplement": "读作{entity}：附注中的补充资料，按其所在附注章节的主体读取。",
     "sc.why.supplementUnread": "读作{entity}：附注中的补充资料，其所在章节未注明主体，因此按合并读取。",
     "sc.why.reclaimed": "读作{entity}：沿用前一张报表页{page}。",
+    "sc.why.page": "读作{entity}：标题“{title}”未注明主体，该页的标题栏、列标题或页脚注明了主体。",
     "sc.why.corrected": "读作{entity}：由本页面上的更正设定。",
     "sc.why.correctedAuto": "该更正未指定主体：由读取程序根据该页的列标题和行项目判断。",
     "sc.why.correctedCarried": "读作{entity}：沿用{page}上的更正。",
@@ -355,6 +358,8 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.why.supplementUnread":
       "تُقرأ على أنها {entity}: ملحق مطبوع في الإيضاحات لا يذكر فصله أي جهة، فيُقرأ على أنه للمجموعة.",
     "sc.why.reclaimed": "تُقرأ على أنها {entity}: مأخوذة من {page}، صفحة البيان التي قبلها.",
+    "sc.why.page":
+      "تُقرأ على أنها {entity}: العنوان «{title}» لا يذكر جهة، وعنوان الصفحة أو عنوان العمود أو تذييلها يذكرها.",
     "sc.why.corrected": "تُقرأ على أنها {entity}: حددها تصحيح على هذه الشاشة.",
     "sc.why.correctedAuto": "التصحيح لا يحدد أي جهة: يقرر القارئ من عناوين أعمدة الصفحة وبنودها.",
     "sc.why.correctedCarried": "تُقرأ على أنها {entity}: منقولة من التصحيح على {page}.",
@@ -497,6 +502,8 @@ export const scope: Record<Locale, Record<string, string>> = {
     "sc.why.supplementUnread":
       "Lu comme {entity} : un complément imprimé dans les notes dont le chapitre ne nomme aucune entité ; il est donc lu comme celui du Groupe.",
     "sc.why.reclaimed": "Lu comme {entity} : repris de {page}, la page d'état qui la précède.",
+    "sc.why.page":
+      "Lu comme {entity} : le titre « {title} » ne nomme aucune entité ; l'en-tête, un titre de colonne ou le pied de page la nomme.",
     "sc.why.corrected": "Lu comme {entity} : fixé par une correction sur cet écran.",
     "sc.why.correctedAuto":
       "La correction ne fixe aucune entité : le lecteur décide d'après les en-têtes de colonnes et les lignes de la page.",

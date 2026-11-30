@@ -111,6 +111,11 @@ export function scopeWhy(t: T, card: PageCard, cards: PageCard[]):
       text = fill(r.chapter ? t("sc.why.supplement") : t("sc.why.supplementUnread"), vars);
       break;
     case "reclaimed": text = fill(t("sc.why.reclaimed"), vars); break;
+    case "heading":
+    case "entity_head":
+    case "title_block":
+    case "header":
+    case "footer": text = fill(t("sc.why.page"), vars); break;
     case "corrected":
       text = r.entity ? fill(t("sc.why.corrected"), vars) : t("sc.why.correctedAuto");
       break;

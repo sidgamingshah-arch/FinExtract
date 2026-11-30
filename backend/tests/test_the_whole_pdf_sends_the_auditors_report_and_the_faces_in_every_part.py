@@ -54,9 +54,12 @@ AUDITOR = {"688008_montage_2024_prc": range(147, 150), "000709_hesteel_2024_prc"
 #: matter), and a run ends where its figures end (000709's 96-97 and 300319's 122, the prose of
 #: 三、公司基本情况 that opens the notes, were the parent's equity statement). So 22 -> 17,
 #: 21 -> 16 and 19 -> 18 faces alone, and the parts that carry them are smaller.
+#: Then the untitled pages of 300319's consolidated equity statement between its title and its
+#: next page (sheets 109-110, the 2024 rows) were read as its continuation rather than as notes:
+#: 18 -> 20 faces alone, and each notes part carries them (75, 75, 74 -> 76, 76, 76).
 PARTS = {"688008_montage_2024_prc": ([97, 97, 96], 17, 17),
          "000709_hesteel_2024_prc": ([80, 80, 78], 15, 16),
-         "300319_maijie_2024_prc": ([75, 75, 74], 18, 18), "hkex_1966_ar": ([98, 98, 96], 11, 11),
+         "300319_maijie_2024_prc": ([76, 76, 76], 20, 20), "hkex_1966_ar": ([98, 98, 96], 11, 11),
          "hkex_kaming_2025_26": ([85, 84], 7, 7)}
 #: What one page costs a request as a picture, as the audit estimated it (the text is counted by
 #: the app's own estimator); the window the requests are measured against.

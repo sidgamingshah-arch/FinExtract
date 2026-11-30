@@ -1342,8 +1342,10 @@ export interface ScopeReason {
   entity: "consolidated" | "company" | "mixed" | null;
   rule: "title" | "band" | "carried" | "repeat_after_notes" | "indian_title_without_consolidated"
     | "supplement_in_notes" | "reclaimed" | "corrected" | "corrected_carried" | "company_marker"
-    | "unresolved";
-  /** The statement title read, for `title`, `band`, `repeat_after_notes` and the Indian rule. */
+    | "heading" | "entity_head" | "title_block" | "header" | "footer" | "unresolved";
+  /** The statement title read, for `title`, `band`, `repeat_after_notes`, the Indian rule and the
+   *  rules that read the entity off the page outside the title (`heading`, `entity_head`,
+   *  `title_block`, `header`, `footer`). */
   title?: string | null;
   /** The 0-based page the entity was carried or taken from. */
   from_page?: number | null;
