@@ -10323,7 +10323,7 @@
    "route": "face",
    "exclude_hints": [
     "^\\s*total\\b",
-    "^\\s*(?:\\(?(?:profit|loss)\\)?(?:\\s*/\\s*\\(?(?:profit|loss)\\)?)?)\\s+(?:before|from|for|after)\\b",
+    "^\\s*(?:\\(?(?:profit|loss)\\)?(?:\\s*/\\s*\\(?(?:profit|loss)\\)?)?)\\s+(?:before|from|for|after)\\b(?!\\s+(?:the\\s+)?(?:sale|disposal|acquisition)s?\\b)",
     "^\\s*(?:gross|operating|net)\\s+(?:profit|loss)\\b",
     "^\\s*(?:合计|合計|总计|總計|小计|小計)",
     "营业利润",
@@ -12912,13 +12912,19 @@
   {
    "key": "is_pl__extraordinary_income_exp",
    "label": "Extraordinary Income(Exp)",
-   "definition": "Extraordinary income or expense: items the filing itself presents as extraordinary, below profit after tax. HKFRS and CAS do not permit extraordinary items, so a statement prepared under either prints none, and this line is normally empty: answer with an empty sources list. It is not an exceptional or one-off item printed within profit before tax, not 营业外收入 or 营业外支出 (Other Non-Operating Inc(Exp)), and not the share of profit attributable to non-controlling interests (Minority Interests(PL)). Its peer by label is Extraordinary Income(Exp)(NC), the non-cash extraordinary item. It is one of the lines this template's rollup adds into Profit for the year.",
+   "definition": "Extraordinary income or expense: items the filing itself presents as extraordinary, below profit after tax. HKFRS and CAS do not permit extraordinary items, so a statement prepared under either prints none of them. The one row of that kind an IFRS or US GAAP statement prints is the profit or loss from discontinued operations, net of tax, below the profit from continuing operations ('Income from discontinued operations, net of income taxes', 'Profit/(loss) from discontinued operations'): that row is this line. Otherwise answer with an empty sources list. It is not an exceptional or one-off item printed within profit before tax, not 营业外收入 or 营业外支出 (Other Non-Operating Inc(Exp)), and not the share of profit attributable to non-controlling interests (Minority Interests(PL)). Its peer by label is Extraordinary Income(Exp)(NC), the non-cash extraordinary item. It is one of the lines this template's rollup adds into Profit for the year.",
    "aliases": [
-    "Extraordinary Income(Exp)"
+    "Extraordinary Income(Exp)",
+    "Income from discontinued operations, net of income taxes",
+    "Net income from discontinued operations",
+    "Profit/(loss) from discontinued operations"
    ],
    "aliases_i18n": {
     "en": [
-     "Extraordinary Income(Exp)"
+     "Extraordinary Income(Exp)",
+     "Income from discontinued operations, net of income taxes",
+     "Net income from discontinued operations",
+     "Profit/(loss) from discontinued operations"
     ]
    },
    "keyword_hints": [

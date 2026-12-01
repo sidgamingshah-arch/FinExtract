@@ -46,9 +46,23 @@ _VERB_MIN_LEN = 60
 # prose, JSW Steel 2024-25's two OCI tax lines (-145 / -344, -141 / 37 consolidated) were refused as
 # narrative rows and the OCI items line missed them. Only the verb test is told: the phrase is
 # taken out before it looks, and every other test sees the caption whole.
+# fix-all S4 (S4-01): …and the other IAS 1 wordings of the same name — "components of other
+# comprehensive income to be reclassified to profit or loss in subsequent periods" and "not to be
+# reclassified" (UCB 2025 sheet 191, two OCI tax lines (50) / 30 and (10) refused on 'be'), "those
+# items not to be reclassified" (MediaTek 2025 sheet 9).
 _OCI_BLOCK_NAME = re.compile(
     r"\bitems?\s+that\s+(?:will|may|would)\s+(?:not\s+)?(?:subsequently\s+)?(?:be\s+)?"
-    r"(?:subsequently\s+)?reclassified\b", re.IGNORECASE)
+    r"(?:subsequently\s+)?reclassified\b"
+    r"|\b(?:not\s+)?to\s+be\s+(?:subsequently\s+)?reclassified\b", re.IGNORECASE)
+# fix-all S4 (S4-01) — A VERB INSIDE A RESTRICTIVE RELATIVE CLAUSE OF A CAPTION NAMES THE THING, it does
+# not make a sentence: 'Gains/(losses) on hedges that are subsequently transferred to the carrying
+# amount of the hedged item' (OMV Petrom 2025 sheet 214, 4.64 refused on 'are'), 'Income tax relating
+# to other comprehensive income that will not be reclassified to income' (LATAM 2025 sheet 6). Only
+# 'that' — a clause opened by 'which' ('... which are recognised in the period') reads as the
+# sentence it is — and only inside a caption of caption length (`_LATIN_MAX`); a span longer than
+# that is judged whole.
+_AUX = r"(?:is|are|was|were|has|have|had|been|be|will|would|shall|may|might|could|can|not|subsequently)"
+_RELATIVE_VERB = re.compile(rf"\bthat(?:\s+{_AUX}\b)+", re.IGNORECASE)
 
 
 def prose_reasons(label: str) -> list[str]:
@@ -65,7 +79,10 @@ def prose_reasons(label: str) -> list[str]:
             out.append(f"cjk_chars={cjk}>{_CJK_MAX}")
     elif len(text) > _LATIN_MAX:
         out.append(f"latin_chars={len(text)}>{_LATIN_MAX}")
-    if len(text) > _VERB_MIN_LEN and _VERB.search(_OCI_BLOCK_NAME.sub(" ", text)):
+    told = _OCI_BLOCK_NAME.sub(" ", text)
+    if len(text) <= _LATIN_MAX:
+        told = _RELATIVE_VERB.sub(" ", told)
+    if len(text) > _VERB_MIN_LEN and _VERB.search(told):
         out.append("finite_verb")
     if _XREF.search(text):
         out.append("cross_reference")
