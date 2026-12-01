@@ -6191,6 +6191,55 @@ def _measure_slug(text: str) -> str | None:
     for caption, slug in _MEASURE_CAPTIONS:
         if caption in text:
             return slug
+    # …AND THE ENGLISH TWO-LEVEL HEADER a mainland filing prints in its English edition: '2025 /
+    # Revenue | Cost' (Moutai 2025 note 44). Only the whole caption, so a longer heading that
+    # merely contains the word names no measure.
+    return _ENGLISH_MEASURES.get(" ".join(text.split()).casefold())
+
+
+#: English measure captions, whole: the primary amount and its cost.
+_ENGLISH_MEASURES = {"revenue": "", "revenues": "", "income": "", "amount": "",
+                     "cost": "cost", "costs": "cost", "cost of sales": "cost"}
+_YEAR_CAPTION = re.compile(r"^(?:FY\s*)?((?:19|20)\d{2})$")
+#: …or the period IN WORDS, as the English edition of a mainland note prints it: "Amount in the
+#: current period" / "Amount in the prior period".
+_ENGLISH_PERIOD = ((re.compile(r"(?i)\b(?:current|this)\s+(?:period|year)\b"), 0),
+                   (re.compile(r"(?i)\b(?:prior|previous|last|preceding)\s+(?:period|year)\b"), 1))
+
+
+def _year_period_row(rows: list[list[Word]], value_bands: list[float],
+                     area: tuple[float, float] | None, fmt=None
+                     ) -> tuple[int, list[tuple[str, int, float]]] | None:
+    """The header row that captions the value columns with TWO YEARS, as `_prc_period_row` returns
+    its dateless captions: the later year is the reported period (slot 0), the earlier the
+    comparative. Read only for a two-level header (see `_period_measure_grid`)."""
+    region = _header_region(rows, fmt)
+    half_pitch = _pitch(sorted(value_bands)) / 2 if len(value_bands) >= 2 else 0.0
+    for idx, row in enumerate(region):
+        hits: list[tuple[str, int, float]] = []
+        for run in _x_runs(row, _CAPTION_GAP):
+            xc = sum(_xc(w) for w in run) / len(run)
+            if not (_over_value_columns(xc, area)
+                    or (half_pitch and min(abs(b - xc) for b in value_bands) <= half_pitch)):
+                continue
+            text = _caption_text(run)
+            m = _YEAR_CAPTION.match(text)
+            if m:
+                hits.append((m.group(1), int(m.group(1)), xc))
+                continue
+            # `_caption_text` joins a run's words with nothing between them (a CJK caption has no
+            # spaces); English words are matched with theirs.
+            text = " ".join(w.text for w in run).strip()
+            for pattern, slot in _ENGLISH_PERIOD:
+                if pattern.search(text):
+                    # Ranked as a year would be: the reported period sorts as the later one.
+                    hits.append((text, 1 - slot, xc))
+                    break
+        if len(hits) == 2 and hits[0][1] != hits[1][1]:
+            newest = max(h[1] for h in hits)
+            return idx, [(t, 0 if y == newest else 1, x) for t, y, x in hits]
+        if hits:
+            return None
     return None
 
 
@@ -6370,6 +6419,12 @@ def _period_measure_grid(rows: list[list[Word]], value_bands: list[float],
     if not value_bands:
         return None
     found = _prc_period_row(rows, value_bands, area, fmt)
+    by_year = False
+    if found is None:
+        # A header of two YEARS, each over a band of measures (fix-all S6-05). Only as a two-level
+        # grid: a plain 'year | year' comparative keeps the positional reading it has today.
+        found = _year_period_row(rows, value_bands, area, fmt)
+        by_year = True
     if found is None:
         return None
     idx, hits = found
@@ -6380,6 +6435,8 @@ def _period_measure_grid(rows: list[list[Word]], value_bands: list[float],
     spans: dict[int, list[int]] = {}
     for col, which in slot_by_caption.items():
         spans.setdefault(which, []).append(col)
+    if by_year and not all(len(cols) > 1 for cols in spans.values()):
+        return None
     if not any(len(cols) > 1 for cols in spans.values()):
         # One column per period caption: a plain comparative. Order from the captions, no measures.
         return ColumnGrid(
@@ -9210,6 +9267,18 @@ def _sub_table_cut(m: _Matrix, fmt=None) -> int | None:
     return None
 
 
+def _new_header_below(m: _Matrix, cut: int, fmt=None) -> bool:
+    """Whether a header row (captions over two or more of the matrix's columns, no figures) is
+    printed under the cut row before the next row with figures."""
+    for row in m.rows[cut + 1:]:
+        if _matrix_cells(row, fmt):
+            return False
+        over = {b for w in row if (b := _band_of(w, m.bands)) is not None}
+        if len(over) >= 2:
+            return True
+    return False
+
+
 def _maybe_matrix(words: list[Word], *, statement: str | None,
                   fmt=None, page_fold=DETECT_FOLD) -> tuple[_Matrix | None, list[str] | None]:
     """Matrix geometry + column names for a matrix page, else (None, None).
@@ -10240,6 +10309,17 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                          for n, (lo, hi) in zip(names, matrix.bands)],
                 groups=[], anchors={j: hi for j, (_lo, hi) in enumerate(matrix.bands)}))
         cut = _sub_table_cut(matrix, number_format)
+        if (cut is not None and on_face and statement in ("changes_in_equity", "equity_changes")
+                and not _new_header_below(matrix, cut, number_format)):
+            # A CAS STATEMENT OF CHANGES IN EQUITY NUMBERS ITS MOVEMENTS — （三）利润分配, 1．提取
+            # 盈余公积 — and a numbered caption is not a second table: the movement rows under it
+            # print their figures in the same component columns. 澜起科技 688008 p158 was cut at
+            # its 25th row and the rest, 提取盈余公积 and 对所有者的分配 among them, read by position
+            # as current / prior. A cut on an equity statement needs a new header row under the
+            # heading (fix-all S6-06).
+            if log:
+                log(f"extract:page={page_index}:matrix_cut_refused(numbered movement row {cut})")
+            cut = None
         # …ONLY WHEN THE READ AGAIN IS SHORTER. A cut at a row that starts no lower than every word
         # handed in (a matrix whose header band the words begin under) re-reads the same words and
         # finds the same cut, without end: a half of a 2-up spread page read by the notes reader

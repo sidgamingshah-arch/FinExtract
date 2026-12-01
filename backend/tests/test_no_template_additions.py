@@ -40,6 +40,8 @@ import json
 import uuid
 from pathlib import Path
 
+import pytest
+
 from app.api.routes.documents import (
     _build_review, _build_statement, _row_ref, _t)
 
@@ -448,6 +450,29 @@ def _session():
 
     init_db()
     return SessionLocal()
+
+
+@pytest.fixture(autouse=True)
+def _remove_the_mini_templates_this_module_stores():
+    """Leave the shared database as this module found it.
+
+    The tests below store ``MINI`` as a template version (one at version 3). Left behind, those rows
+    are what a later test's default call picks up as "a stored template", so a test elsewhere passed
+    or failed by the order the suite ran in. Every template row a test here adds is removed after it.
+    """
+    from sqlalchemy import select
+
+    from app.db.models import TemplateVersion
+
+    with _session() as s:
+        before = set(s.execute(select(TemplateVersion.id)).scalars())
+    yield
+    with _session() as s:
+        added = [row for row in s.execute(select(TemplateVersion)).scalars()
+                 if row.id not in before]
+        for row in added:
+            s.delete(row)
+        s.commit()
 
 
 def _seed(session, rows, template_def=None, *, template_key=None, version=1):

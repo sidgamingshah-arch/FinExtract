@@ -241,29 +241,99 @@ def route(provider, line_item_set, notes, *, focus=None) -> tuple[dict[str, list
         summary["skipped"] = "no numbered note"
         return {}, summary
     try:
-        # CALLED HERE, NOT THROUGH `line_item_llm.ask`: the call is this module's, and a reader of
-        # the provider's calls (`scripts/llm_standin.py`) names a call by the module that made it.
-        reply, meta = provider.complete_structured(
-            system=SYSTEM,
-            # A LONG READ (`ports.llm.LlmMessage.long_read`): one reply names notes for every
-            # line asked about — about five hundred on the HK set — and measured on 湖北能源 2024
-            # it failed with ReadTimeout at the 120-second question timeout, so every line kept
-            # only its configured notes. It waits `llm.document_timeout_seconds` instead.
-            messages=[{"role": "user",
-                       "content": json.dumps(request, ensure_ascii=False, indent=1),
-                       "long_read": True}],
-            response_schema=NoteRouterReply,
-            max_tokens=max_tokens(len(lines)),
-        )
+        reply, meta = _ask(provider, request)
     except Exception as exc:  # noqa: BLE001 — the call is optional; its failure is reported
         summary["error"] = f"{type(exc).__name__}: {str(exc)[:160]}"
-        return {}, summary
+        if not _worth_splitting(exc) or len(lines) < 2:
+            return {}, summary
+        # A TIMEOUT OR A CUT-OFF REPLY IS ABOUT SIZE, NOT ABOUT THE QUESTION: one reply names notes
+        # for every line asked about, and on 湖北能源 2024 (about five hundred lines) it did not come
+        # back in time, so every line lost its routes. Asked once more in two halves (one level, no
+        # further splitting), each half with the same headings; what comes back is kept, and a half
+        # that fails again is named in the summary. Picks still only ADD in `note_sets`.
+        return _in_halves(provider, request, lines, notes, summary)
     routed, refused = routes_from(reply, lines, notes)
     summary.update(refused)
     summary["picks"] = sum(len(v) for v in routed.values())
-    summary["usage"] = {k: int((meta or {}).get(k) or 0)
-                        for k in ("input_tokens", "cached_input_tokens", "cache_write_tokens",
-                                  "output_tokens")}
+    summary["usage"] = _usage(meta)
     if (meta or {}).get("model"):
         summary["model"] = meta["model"]
+    return routed, summary
+
+
+def _ask(provider, request):
+    # CALLED HERE, NOT THROUGH `line_item_llm.ask`: the call is this module's, and a reader of
+    # the provider's calls (`scripts/llm_standin.py`) names a call by the module that made it.
+    return provider.complete_structured(
+        system=SYSTEM,
+        # A LONG READ (`ports.llm.LlmMessage.long_read`): one reply names notes for every
+        # line asked about — about five hundred on the HK set — and measured on 湖北能源 2024
+        # it failed with ReadTimeout at the 120-second question timeout, so every line kept
+        # only its configured notes. It waits `llm.document_timeout_seconds` instead.
+        messages=[{"role": "user",
+                   "content": json.dumps(request, ensure_ascii=False, indent=1),
+                   "long_read": True}],
+        response_schema=NoteRouterReply,
+        max_tokens=max_tokens(len(request["line_items"])),
+    )
+
+
+def _worth_splitting(exc: BaseException) -> bool:
+    """A failure that a smaller request can avoid: a timeout (httpx's, the standard library's, or a
+    provider's own exception named for one) or a reply cut off at its budget. A refused key, a bad
+    schema or a provider that is down fails the same way for half the lines, so it is not retried."""
+    from app.ports.llm import cut_off
+    if isinstance(exc, TimeoutError) or cut_off(exc):
+        return True
+    try:
+        import httpx
+        if isinstance(exc, httpx.TimeoutException):
+            return True
+    except ImportError:  # pragma: no cover - httpx ships with the backend
+        pass
+    return any("timeout" in cls.__name__.lower() for cls in type(exc).__mro__)
+
+
+def _usage(meta) -> dict:
+    return {k: int((meta or {}).get(k) or 0)
+            for k in ("input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens")}
+
+
+def _in_halves(provider, request, lines, notes, summary):
+    """The request asked again as two halves of its lines; the merged routes and the summary."""
+    middle = (len(lines) + 1) // 2
+    halves = [lines[:middle], lines[middle:]]
+    routed: dict[str, list[str]] = {}
+    usage = {k: 0 for k in ("input_tokens", "cached_input_tokens", "cache_write_tokens",
+                            "output_tokens")}
+    refused_total = {"unknown_keys": 0, "duplicate_keys": 0, "unknown_notes": 0}
+    failed: list[dict] = []
+    for number, half in enumerate(halves, start=1):
+        part = {"notes": request["notes"], "line_items": [line_entry(i) for i in half]}
+        try:
+            reply, meta = _ask(provider, part)
+        except Exception as exc:  # noqa: BLE001 — a half that fails again is reported
+            failed.append({"half": number, "lines": len(half),
+                           "first_key": half[0].key, "last_key": half[-1].key,
+                           "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
+            continue
+        got, refused = routes_from(reply, half, notes)
+        for key, picks in got.items():
+            routed.setdefault(key, picks)
+        for k, v in refused.items():
+            refused_total[k] += v
+        for k, v in _usage(meta).items():
+            usage[k] += v
+        if (meta or {}).get("model"):
+            summary["model"] = meta["model"]
+    summary.update(refused_total)
+    summary["split"] = {"halves": len(halves), "answered": len(halves) - len(failed),
+                        "failed": failed}
+    summary["picks"] = sum(len(v) for v in routed.values())
+    summary["usage"] = usage
+    if len(failed) == len(halves):
+        return {}, summary
+    # The first call's failure is not the outcome once a half answered: its routes are kept, and a
+    # half that failed again is named in `split.failed`.
+    summary["first_call_error"] = summary.pop("error")
     return routed, summary

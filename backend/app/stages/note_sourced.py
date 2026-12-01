@@ -362,7 +362,9 @@ class NoteSourcedStage(Stage):
                              (i.get("provenance") or {}).get("page_index"))
                             for i in inputs if i.get("counted")), row,
                         len({id(h.table) for h in counted if getattr(h, "table", None) is not None}),
-                        any(_not_a_component(h) for h in counted))
+                        any(_not_a_component(h) for h in counted),
+                        frozenset(str(h.note_number) for h in counted
+                                  if str(getattr(h, "note_number", "") or "")))
                 row.derivation = note_sourced.derivation.record(
                     row.derivation, basis=basis, period_label=period,
                     derivation=note_sourced.trail(
@@ -413,7 +415,8 @@ class NoteSourcedStage(Stage):
         # standalone ones. The identity guard below is what keeps a row the note walk already
         # added from joining twice.
         def _enrol_children_filled_elsewhere() -> None:
-            for parent_key, kid_keys in _children_by_parent(all_items).items():
+            for parent_key, kid_keys in _with_face_terms(_children_by_parent(all_items),
+                                                         all_items).items():
                 for kid in kid_keys:
                     item = next((i for i in all_items if i.key == kid), None)
                     if item is None:
@@ -1016,7 +1019,7 @@ def _guard_whole_note_sums(doc: DocumentModel, ctx: PipelineContext, whole_note:
             pb = str(getattr(defs.get(b), "parent", "") or "")
             if not pa or pa == pb:
                 continue
-            for slot, (amt_a, rows_a, _row, _t, _j) in whole_note[a].items():
+            for slot, (amt_a, rows_a, _row, _t, _j, *_n) in whole_note[a].items():
                 got = whole_note[b].get(slot)
                 if got is None or len(rows_a) < 2:
                     continue
@@ -1038,7 +1041,7 @@ def _guard_whole_note_sums(doc: DocumentModel, ctx: PipelineContext, whole_note:
         total_key = _SECTION_TOTALS.get(section)
         if not total_key:
             continue
-        for slot, (amount, _rows, _row, _t, _j) in slots.items():
+        for slot, (amount, _rows, _row, _t, _j, *_n) in slots.items():
             cap = totals.get((total_key, slot[0], slot[1]))
             if cap is not None and abs(Decimal(str(amount))) > cap:
                 cleared.add((key, slot))
@@ -1052,7 +1055,7 @@ def _guard_whole_note_sums(doc: DocumentModel, ctx: PipelineContext, whole_note:
     #   the credit-risk, the financial-asset and the allowance tables gave 11,723.49 against the
     #   2,361.85 the face prints.
     for key, slots in whole_note.items():
-        for slot, (amount, rows, _row, tables, junk) in slots.items():
+        for slot, (amount, rows, _row, tables, junk, *_n) in slots.items():
             # Three tables or more, or two with a row that is no component at all (a balance
             # brought or carried forward, a column heading's year): China SCE 1966 note 41
             # prints its two guarantees in two tables of one note (p247, p249) and they add.
@@ -1060,6 +1063,7 @@ def _guard_whole_note_sums(doc: DocumentModel, ctx: PipelineContext, whole_note:
                 cleared.add((key, slot))
                 ctx.log(f"note_sourced:whole_note_sum_across_tables({key})[{slot[0]}:{slot[1]}]:"
                         f" {amount} from {len(rows)} rows of {tables} tables — not written")
+    cleared |= _larger_than_the_face_row_citing_it(doc, ctx, whole_note, defs)
     for key, slot in sorted(cleared, key=str):
         row = whole_note[key][slot][2]
         ev = _slot(row, slot[0], slot[1])
@@ -1067,6 +1071,136 @@ def _guard_whole_note_sums(doc: DocumentModel, ctx: PipelineContext, whole_note:
             continue
         ev.value = None
         row.confidence.flags.append(f"whole_note_sum_refused:{slot[0]}/{slot[1]}")
+        _clear_the_same_notes_other_reading(doc, ctx, defs, key, slot, _notes_of(whole_note[key][slot]))
+
+
+def _notes_of(entry) -> frozenset:
+    """The notes a whole-note sum was read from (its sixth field; none on an older record)."""
+    return frozenset(entry[5]) if len(entry) > 5 else frozenset()
+
+
+def _clear_the_same_notes_other_reading(doc: DocumentModel, ctx: PipelineContext, defs: dict,
+                                        key: str, slot: tuple, notes) -> None:
+    """A note whose sum was refused is not read for its SIBLING part either.
+
+    `sub__fa_cp_fvtpl_note_derivatives` reads the derivative rows of the note
+    `sub__fa_cp_fvtpl_note_total` adds up (the same `note_terms`), so the two split one note between
+    two lines. Where the sum is refused, Securities (CP) falls to the face row, which prints the
+    whole note — derivatives included — and the derivatives read off the same note would be counted
+    a second time. The sibling's slot is cleared the same way, for the notes the sum read."""
+    src = getattr(defs.get(key), "note_source", None)
+    terms = list(getattr(src, "note_terms", None) or ())
+    if not terms or not notes:
+        return
+    for other, item in defs.items():
+        if other == key:
+            continue
+        osrc = getattr(item, "note_source", None)
+        if osrc is None or list(getattr(osrc, "note_terms", None) or ()) != terms:
+            continue
+        for row in doc.line_items:
+            if row.canonical_key != other:
+                continue
+            ev = _slot(row, slot[0], slot[1])
+            trail = (row.derivation or {}).get(f"{slot[0]}:{slot[1]}") or {}
+            read = {str(i.get("note")) for i in trail.get("inputs") or () if i.get("counted")}
+            if ev is None or ev.value is None or not (read & set(notes)):
+                continue
+            ev.value = None
+            row.confidence.flags.append(f"whole_note_sum_refused:{slot[0]}/{slot[1]}")
+            ctx.log(f"note_sourced:{other}[{slot[0]}:{slot[1]}]: not written — it reads note(s) "
+                    f"{sorted(read & set(notes))}, whose sum {key} was refused")
+
+
+def _bs_section_of(key: str, defs: dict) -> str:
+    """The balance-sheet section a key is filed in ("bs_ca", "bs_nca", ...): its own prefix, or its
+    nearest template ancestor's."""
+    seen: set[str] = set()
+    while key and key not in seen:
+        seen.add(key)
+        if key.startswith("bs_"):
+            return key.split("__", 1)[0]
+        key = str(getattr(defs.get(key), "parent", "") or "")
+    return ""
+
+
+def _larger_than_the_face_row_citing_it(doc: DocumentModel, ctx: PipelineContext,
+                                        whole_note: dict, defs: dict) -> set[tuple[str, tuple]]:
+    """lane C2, fix-all S6-01 — A SUM OF A WHOLE NOTE THAT THE FACE PRINTS SMALLER.
+
+    The balance sheet prints the line beside its note reference. Where the face rows of the part's
+    own section that CITE the note the part added up print less than the part's sum, in every year
+    compared (two at least), the note holds more than this line — other portions, other classes,
+    roll-forwards, an unrelated table — and its sum is not the line's figure. Measured on Eni 2025:
+    note 7 summed to 20,908 / 20,585 (37 rows) while the face prints 'Financial assets at fair value
+    through profit or loss (7)' 6,991 / 6,797; UCB 2025 note 23 399 / 362 against 308 / 268.
+
+    And WHERE THE FACE PRINTS THE LINE'S OWN PART (a face row bound to a part of the same parent)
+    beside a reference to the note, and the note's sum differs from it in every year compared, the
+    face figure is the part's and the sum is refused: Moutai 2025 'Debt investments'
+    1,113,032,405.66 (note 15) against a 33,064,416.41 sum of bank names.
+
+    The slot is cleared as the other guards clear it; the parent falls to its next rung, or to the
+    face. No printed figure is written anywhere.
+    """
+    from app.core.models.enums import PrintedIn
+
+    out: set[tuple[str, tuple]] = set()
+    citing: list[tuple[LineItem, set[str]]] = []
+    for li in doc.line_items:
+        if li.printed_in is not PrintedIn.FACE or not li.canonical_key:
+            continue
+        notes = set(li.cited_notes())
+        notes |= {b for b in (base_note_number(t) for t in notes) if b}
+        if notes:
+            citing.append((li, notes))
+    if not citing:
+        return out
+
+    def cites(notes_a: set[str], notes_b) -> bool:
+        return any(note_sourced.same_note(a, b) for a in notes_a for b in notes_b)
+
+    for key, slots in whole_note.items():
+        parent = str(getattr(defs.get(key), "parent", "") or "")
+        home = _bs_section_of(parent, defs)
+        if home not in ("bs_ca", "bs_nca", "bs_cl", "bs_ncl"):
+            continue
+        by_basis: dict[str, list[tuple[str, Decimal, frozenset]]] = {}
+        for (basis, period), entry in slots.items():
+            by_basis.setdefault(basis, []).append((period, Decimal(str(entry[0])), _notes_of(entry)))
+        for basis, periods in by_basis.items():
+            notes = set().union(*(n for _p, _a, n in periods))
+            if not notes:
+                continue
+            rows = [li for li, cited in citing
+                    if cites(cited, notes) and _bs_section_of(li.canonical_key, defs) == home]
+            if not rows:
+                continue
+            own = [li for li in rows
+                   if str(getattr(defs.get(li.canonical_key), "parent", "") or "") == parent]
+            larger = differs = compared = 0
+            for period, amount, _n in periods:
+                face = [abs(Decimal(str(ev.value))) for li in rows
+                        if (ev := _slot(li, basis, period)) is not None and ev.value is not None]
+                if not face:
+                    continue
+                compared += 1
+                if abs(amount) > sum(face, Decimal(0)):
+                    larger += 1
+                mine = [abs(Decimal(str(ev.value))) for li in own
+                        if (ev := _slot(li, basis, period)) is not None and ev.value is not None]
+                if mine and abs(amount) != sum(mine, Decimal(0)):
+                    differs += 1
+            if compared < 2 or (larger < compared and (not own or differs < compared)):
+                continue
+            why = ("larger than" if larger == compared else "different from")
+            for period, amount, _n in periods:
+                out.add((key, (basis, period)))
+                ctx.log(f"note_sourced:whole_note_sum_vs_citing_face_row({key})[{basis}:{period}]:"
+                        f" {amount} {why} the face row(s) citing note(s) {sorted(notes)} "
+                        f"({', '.join(sorted({str(li.canonical_key) for li in rows}))}) in every "
+                        f"year — not written")
+    return out
 
 
 def _in_dependency_order(children_of: dict[str, list], defs: dict) -> list[tuple[str, list]]:
@@ -2552,6 +2686,38 @@ def _children_by_parent(all_items) -> dict[str, list[str]]:
     return out
 
 
+def _with_face_terms(children: dict[str, list[str]], all_items) -> dict[str, list[str]]:
+    """``children`` plus, for a TEMPLATE line with a cascade, every template line one of its rungs
+    reads (a face line, or another derived template line).
+
+    WHY: `_fill_parents` visits a parent only once something is enrolled under it, and a parent's
+    configured children are its internal parts. A cascade whose LAST rung reads a face line — CNQ's
+    depreciation in operating expenses, whose P6 rung is the cash flow statement's own depreciation
+    line 9,384 / 6,681 — was therefore never evaluated on a filing where no note part resolved, and
+    the line stayed empty although its rung's figure was printed. Enrolling the face line lets the
+    cascade run and fall to that rung. Enrolment writes no figure: it only says in which columns the
+    cascade is tried, and each rung still needs its own required terms.
+
+    Only for a template parent: an internal arithmetic line that reads face lines (`sub__rp_find_1`)
+    is computed by `_fill_childless_internal`, which must keep seeing it as childless.
+    """
+    defs = {i.key: i for i in all_items or ()}
+    out = {k: list(v) for k, v in children.items()}
+    for item in all_items or ():
+        if str(getattr(item, "namespace", "") or "") != "template":
+            continue
+        for rung in getattr(item, "cascade", None) or ():
+            for term in getattr(rung, "terms", None) or ():
+                ref = str(getattr(term, "ref", "") or "")
+                target = defs.get(ref)
+                if (target is None or ref == item.key
+                        or str(getattr(target, "namespace", "") or "") != "template"):
+                    continue
+                if ref not in out.setdefault(item.key, []):
+                    out[item.key].append(ref)
+    return out
+
+
 def _received_terms(all_items) -> list[tuple[str, str]]:
     """(receiving line, received key) for every `received` term of a cascade in the set."""
     out = []
@@ -3222,7 +3388,8 @@ def _settle_against_the_face(doc: DocumentModel, ctx: PipelineContext, all_items
         return out
 
     def relation(amount: Decimal, piece: _Piece, basis: str, period: str,
-                 side: str | None = None, face_row: LineItem | None = None) -> str | None:
+                 side: str | None = None, face_row: LineItem | None = None,
+                 line_key: str = "") -> str | None:
         if amount == piece.amount:
             return "identity"
         if piece.level == "row" and piece.cell in cells:
@@ -3232,7 +3399,36 @@ def _settle_against_the_face(doc: DocumentModel, ctx: PipelineContext, all_items
             if face_row is not None and abs(amount) in less_printed(table, note_row, face_row,
                                                                     basis, period, side):
                 return "contains"
+        if cited_residual(face_row, piece, line_key, amount, basis, period):
+            return "cites"
         return None
+
+    def cited_residual(face_row: LineItem | None, piece: _Piece, line_key: str,
+                       amount: Decimal, basis: str, period: str) -> bool:
+        """fix-all S6-01 — THE RESIDUAL ROW THAT CITES THE NOTE THE LINE READ HOLDS ITS MONEY.
+
+        A face row the sweep put into a section's leftover line, printed beside a reference to the
+        note this line's figure was read from, and printing at least that figure, is where the face
+        carries it: Siemens 2025 'Other current financial assets' (note 9) 11,523 swept into other
+        current assets while note 9's rows give Securities (CP) 11,046; Ahold Delhaize 2025 'Other
+        non-current financial assets' (note 16) 1,190 against 537. Counted on both, the section
+        total was the face's plus the note's. The line's figure is carved out of the residual row,
+        so the section total stays the sum of the rows the face prints. Confirmed in the other year
+        the same way (`compared`); a figure larger than the row is not carved."""
+        if (face_row is None or piece.level != "line" or not line_key
+                or scope_of.get(face_row.canonical_key or "") != "exclusive_residual"):
+            return False
+        if not (0 < piece.amount <= abs(amount)):
+            return False
+        # A CASCADE's figure only: the rules route's note rungs, which the face never handed
+        # anything to. A line the model filled from cited rows is settled by the stricter tests
+        # above (`less_printed`, `contains`), which a cited residual alone does not meet.
+        if not any(str(((r.derivation or {}).get(f"{basis}:{period}") or {}).get("method") or "")
+                   .startswith("cascade:") for r in by_key.get(line_key, ())):
+            return False
+        if not section(line_key) or section(face_row.canonical_key or "") != section(line_key):
+            return False                  # the residual of the line's own section only
+        return cites(face_row, notes_read(piece, line_key, basis, period))
 
     def other_period(period: str) -> str | None:
         return {"current": "prior", "prior": "current"}.get(period)
@@ -3290,6 +3486,9 @@ def _settle_against_the_face(doc: DocumentModel, ctx: PipelineContext, all_items
         face_then = was(face_row, basis, other)
         if face_then is None:
             return None
+        if rel == "cites":
+            then = figure_before(line_key, basis, other)
+            return None if then is None else 0 < then <= abs(face_then)
         if piece.level == "line":
             then = figure_before(line_key, basis, other)
         elif piece.level == "part":
@@ -3319,6 +3518,8 @@ def _settle_against_the_face(doc: DocumentModel, ctx: PipelineContext, all_items
         both = compared(face_row, piece, rel, line_key, basis, period)
         if both is not None:
             return both
+        if rel == "cites":
+            return False                  # a carve from a cited residual needs both years
         if rel == "contains" or cites(face_row, notes_read(piece, line_key, basis, period)):
             return True
         ctx.log(f"note_sourced:face_settlement: {line_key}[{basis}:{period}] "
@@ -3326,6 +3527,38 @@ def _settle_against_the_face(doc: DocumentModel, ctx: PipelineContext, all_items
                 f"({str(face_row.source_label)[:60]!r}) in one year only, and the face row cites "
                 f"no note the line read — not settled")
         return False
+
+    def counted_nowhere(face_row: LineItem, basis: str, period: str, amount: Decimal) -> bool:
+        """fix-all S6-08 — A FACE PART ITS PARENT DID NOT READ HOLDS NO MONEY OF ANY LINE.
+
+        An internal face part (`sub__cp_face_trading_fincl_assets`, the printed 交易性金融资产 row)
+        is the face rung of its parent's cascade. Where the parent's figure in this column came
+        from another rung (the note's own rows), the face row's figure is counted on no line, so a
+        line cannot be printing its money twice there: 300319 2023 prints 交易性金融资产
+        181,124,711.32, Securities (CP) read 180,559,509.03 from the note's non-derivative rows,
+        and the note's 远期结售汇 565,202.29 is Deriv & Hedg Assets(CP)'s. Settled against the face
+        row, the derivative was taken out and counted nowhere.
+
+        Only for the money the parent's figure leaves over: where the parent's other rung read the
+        same money (Phoenix 2025, a FVOCI row the non-current note sum also holds), the face row's
+        figure IS counted, through the parent, and the line is settled against it as before."""
+        key = face_row.canonical_key or ""
+        if str(getattr(defs.get(key), "namespace", "") or "") != "internal":
+            return False
+        parent = parent_of.get(key, "")
+        trails = [(r.derivation or {}).get(f"{basis}:{period}") for r in by_key.get(parent, ())]
+        trails = [t for t in trails if isinstance(t, dict)]
+        if not trails or not all(str(t.get("method") or "").startswith("cascade:")
+                                 for t in trails):
+            return False
+        if any(i.get("canonical_key") == key and i.get("counted", True)
+               for t in trails for i in t.get("inputs") or ()):
+            return False
+        printed = was(face_row, basis, period)
+        parent_figure = figure_before(parent, basis, period)
+        if printed is None or parent_figure is None:
+            return False
+        return abs(printed) - abs(parent_figure) >= abs(amount)
 
     def match(piece: _Piece, others: list[LineItem], key: str, home: str, basis: str,
               period: str, absorbed: dict[int, Decimal]):
@@ -3337,7 +3570,10 @@ def _settle_against_the_face(doc: DocumentModel, ctx: PipelineContext, all_items
             printed = was(face_row, basis, period)
             if fev is None or fev.value is None or not printed:
                 continue
-            rel = relation(printed, piece, basis, period, portion_side(face_row, key), face_row)
+            if counted_nowhere(face_row, basis, period, piece.amount):
+                continue
+            rel = relation(printed, piece, basis, period, portion_side(face_row, key), face_row,
+                           key)
             if rel == "contains" and other_portion(home, face_row):
                 continue                  # a total of the other portion's block holds none of it
             if rel is None or not confirmed(face_row, piece, rel, key, basis, period):

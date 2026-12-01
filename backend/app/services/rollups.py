@@ -39,6 +39,9 @@ CARVED_FROM_FACE = "carved_from_face"
 #: added into its section like any other. Without it the money was counted nowhere: taken off the
 #: face row and, still carved, left out of the line's section too.
 SETTLED_FROM_FACE = "settled_from_face"
+#: A figure printed as a 其中 / of-which row under the row of the subtotal it is a part of, as
+#: `f"{OF_WHICH_FLAG}:<subtotal key>"` on the value (`map_ontology._mark_breakdowns_of_their_own_total`).
+OF_WHICH_FLAG = "of_which_of"
 
 #: A CAS face caption's own sign note SAYING A LOSS IS PRINTED WITH A MINUS: 信用减值损失（损失以“-”号填列）,
 #: 资产减值损失（损失以“-” 号填列）. Such a line is printed SIGNED — a loss negative, a reversal positive —
@@ -401,6 +404,19 @@ def _readers(rows: list[dict], basis: str, period: str, netted: dict[str, float]
     return groups, reported, overridden, carved, swept, signed
 
 
+def _of_which_reader(groups: dict[str, list[dict]], basis: str, period: str):
+    """``of_which(part, subtotal)``: every row giving ``part`` its figure in this column is a 其中 /
+    of-which row printed under the row of ``subtotal`` (`OF_WHICH_FLAG`)."""
+    def of_which(part: str, subtotal: str) -> bool:
+        flag = f"{OF_WHICH_FLAG}:{subtotal}"
+        figured = [v for x in groups.get(part, []) for v in x.get("values") or ()
+                   if v.get("basis") == basis and v.get("period_label") == period
+                   and v.get("value") is not None]
+        return bool(figured) and all(flag in ((v.get("confidence") or {}).get("flags") or ())
+                                     for v in figured)
+    return of_which
+
+
 def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, period: str,
                   locale: str = "en",
                   netted: dict[str, float] | None = None) -> dict[str, "Calculated"]:
@@ -415,7 +431,8 @@ def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, perio
     return _assembled_is_read(evaluate(template_def, reported, labels=node_labels(template_def, locale),
                                        overridden=overridden, carved=carved, swept=swept,
                                        signed=signed, nil=_printed_nil(rows, basis, period),
-                                       nil_total=_printed_nil_total(rows, basis, period)),
+                                       nil_total=_printed_nil_total(rows, basis, period),
+                                       of_which=_of_which_reader(groups, basis, period)),
                               groups, basis, period)
 
 
@@ -540,7 +557,8 @@ def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, pe
         evaluate(template_def, reported, labels=node_labels(template_def, locale),
                  overridden=overridden, carved=carved, swept=swept, signed=signed,
                  nil=_printed_nil(rows, basis, period),
-                 nil_total=_printed_nil_total(rows, basis, period)),
+                 nil_total=_printed_nil_total(rows, basis, period),
+                 of_which=_of_which_reader(groups, basis, period)),
         groups, basis, period)
     out: dict[str, float] = {}
     for key in groups:
@@ -678,7 +696,7 @@ def _missing_required(rollup: dict, figure, out: dict, reported, overridden,
 def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | None = None,
              prefer_calculated: bool = True, overridden=None,
              carved=None, swept=None, signed=None, nil=None,
-             nil_total=None) -> dict[str, Calculated]:
+             nil_total=None, of_which=None) -> dict[str, Calculated]:
     """Evaluate every calculated line for one (basis, period).
 
     ``reported(key)`` returns the figure the DOCUMENT gives for a canonical key — the extracted
@@ -943,6 +961,25 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
                                                         for comp in calc.components))):
             own = reported(key)
             if own is not None and abs(float(own)) > _PARTS_TOLERANCE:
+                calc.no_part_read = True
+                calc.computable = False
+                calc.missing_required = []
+        # A SUBTOTAL WHOSE ONLY PARTS READ ARE THE ROWS PRINTED UNDER ITS OWN ROW (fix-all S6-07,
+        # U2). A 其中 block states some of what the row above it holds, not all of it: 688008's
+        # parent company prints 财务费用 42,877,347.66 and under it 其中：利息费用 2,488.81 and 利息收入
+        # 39,890,021.63, and no page breaks out the rest. Where those rows are every part read and
+        # they do not add to the printed row, the formula has read no complete part: the line is
+        # published empty with its printed figure as the check, and its parent reads that printed
+        # figure as this part's (`figure`), as for any total that read no part. Where any part
+        # comes from elsewhere (a note, a line of its own) the formula is unchanged. No plug.
+        if (of_which is not None and nodes[key].get("role") in ("subtotal", "total")
+                and not reported_total_key and calc.value is not None and not calc.no_part_read
+                and not (overridden is not None and overridden(key))):
+            read = [c for c in calc.components if c.value is not None]
+            own = reported(key)
+            if (read and own is not None
+                    and all(of_which(c.canonical_key, key) for c in read)
+                    and abs(float(own) - float(calc.value)) > _PARTS_TOLERANCE):
                 calc.no_part_read = True
                 calc.computable = False
                 calc.missing_required = []

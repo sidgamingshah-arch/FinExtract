@@ -1100,6 +1100,10 @@ def resolve(hits: list[NoteRowHit], rollup: str) -> dict[tuple[str, str], tuple[
             rolled = _inside_a_roll_forward(rows)
             rest = [i for i in range(len(rows)) if i not in rolled]
             restated = {rest[j] for j in _restated([rows[i] for i in rest])}
+            # fix-all S6-01: an "of which" row is inside the row above it, and a later table of
+            # the note whose rows add to a row already counted is that row's breakdown.
+            for i, why in _of_which_and_breakdowns(rows, set(rolled) | restated).items():
+                rolled.setdefault(i, why)
         kept = [r for i, r in enumerate(rows) if i not in restated and i not in rolled]
         amount, counted_kept = take_by_rollup([r.amount for r in kept], rollup)
         flags = iter(counted_kept)
@@ -1191,6 +1195,66 @@ def _inside_a_roll_forward(rows: list[NoteRowHit]) -> dict[int, str]:
                 for j in run + [i]:
                     out[j] = "analysis_of_the_balance"
             run = []
+    return out
+
+
+#: An "of which" row: 'Including: other equity instrument investments', 'of which: ...', 其中：….
+#: Also where a wrapped caption's last line ran into it ('through profit or loss Including: other
+#: equity instrument investments', Moutai 2025 note 17): mid-caption it needs its colon.
+_OF_WHICH_ROW = re.compile(
+    r"^\W*(?:其中|内中|內中)\s*[:：]|^\W*(?:of\s+which|including|thereof|therein|hereof)\b\s*[:：]?"
+    r"|\s(?:其中|内中|內中|of\s+which|including)\s*[:：]",
+    re.IGNORECASE)
+
+
+def _of_which_and_breakdowns(rows: list[NoteRowHit], already: set[int]) -> dict[int, str]:
+    """``{position: reason}`` — rows of one slot that another row of the note already counts.
+
+    * AN "OF WHICH" ROW IS NEVER AN ADDEND. 'Including: other equity instrument investments' (其中：
+      …) states part of the row printed above it, in the same table; added, it counts that money
+      again. Only where a row of its own table that is not one is read before it in this slot, so a
+      part that reads the of-which row alone still reads it.
+    * A LATER TABLE THAT ADDS TO A ROW ALREADY COUNTED IS ITS BREAKDOWN. A note prints its balance,
+      then analyses it in a table of its own (by investee, by class); the analysis's rows add to the
+      balance, and summed with it they count it twice.
+
+    MEASURED on Moutai 2025 note 17 (sheet 116): 'Financial assets measured at fair value'
+    4,105,141,593.22, its 'Including: other equity instrument investments' 4,105,141,593.22 and the
+    next table's 2,025,893,785.78 + 2,079,247,807.44 gave Other financial assets (LTP) 12,315,424,779.66
+    against the 4,105,141,593.22 the face prints.
+    """
+    out: dict[int, str] = {}
+    by_table: dict[int, list[int]] = {}
+    order: list[int] = []
+    for i, r in enumerate(rows):
+        if r.table is None or i in already:
+            continue
+        if id(r.table) not in by_table:
+            order.append(id(r.table))
+        by_table.setdefault(id(r.table), []).append(i)
+    for positions in by_table.values():
+        seen_plain = False
+        for i in positions:
+            if _OF_WHICH_ROW.search(str(rows[i].caption or "")):
+                if seen_plain:
+                    out[i] = "of_which"
+                continue
+            seen_plain = True
+    counted: list[int] = []
+    for tid in order:
+        positions = [i for i in by_table[tid] if i not in out]
+        if counted and positions:
+            total = sum((rows[i].amount for i in positions), Decimal(0))
+            first = rows[positions[0]]
+            if len(positions) >= 2 and any(
+                    rows[c].note_number == first.note_number and rows[c].amount
+                    and abs(rows[c].amount - total) <= _ROLL_TOLERANCE
+                    and _sheets_apart(rows[c], first) <= _RESTATED_WITHIN_SHEETS
+                    for c in counted):
+                for i in positions:
+                    out[i] = "breakdown_of_a_row_counted"
+                continue
+        counted += positions
     return out
 
 

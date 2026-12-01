@@ -73,6 +73,8 @@ _REVENUE_BLOCK_MAX = 6
 REVENUE_BLOCK_FLAG = "revenue_block_part"
 # THE INCOME STATEMENT'S CLOSING TOTAL — see `MapOntologyStage._closing_total_once`.
 _CLOSING_TOTAL = "is_pl__profit_loss_bef_extraord_items"
+#: The share of results a face prints after its tax line (`MapOntologyStage._after_the_tax_line_only`).
+AFTER_TAX_SHARE_KEY = "sub__share_of_results_after_tax"
 # A revenue caption that says it is the total or the net of the rows above it.
 _PRINTED_REVENUE_TOTAL = re.compile(
     r"^(?:total|net)\s+(?:operating\s+)?(?:revenues?|sales|turnover)\b|^(?:revenues?|sales),?\s+net$")
@@ -567,6 +569,20 @@ def separate_oci_statement_rows(doc, matcher) -> set[int]:
                 res = matcher.match(caption, statement="profit_and_loss", section=None)
                 if res is not None and res.canonical_key in (_CLOSING_TOTAL, "is_pl__profit_for_the_year"):
                     opened = True
+                    # THE RESTATED PROFIT IS THE OCI SECTION'S OWN OPENING LINE where the template
+                    # gives it one: a US GAAP statement of comprehensive income opens on "Net
+                    # income", which is `is_oci__net_income` there and never the statement of
+                    # operations' line, or the profit is filed twice and comprehensive income
+                    # (net income plus OCI by its formula) lacks it. Read in the OCI section only
+                    # when the caption matches a line of that section there; a template with no
+                    # such line (the HK set) keeps the row where it was.
+                    oci = matcher.match(caption, statement="profit_and_loss",
+                                        section="Other comprehensive income")
+                    if (oci is not None and oci.canonical_key
+                            and oci.canonical_key.startswith("is_oci__")
+                            and oci.canonical_key not in (_CLOSING_TOTAL,
+                                                          "is_pl__profit_for_the_year")):
+                        out.add(id(li))
                 continue
             own = section_of_banner(li.section_hint or "")
             if own in (None, "income_and_expenses", "total_comprehensive_income_attributable_to",
@@ -2118,7 +2134,9 @@ class MapOntologyStage:
             ctx.log(f"map_line_items:note_matrix_facts={matrix_facts}")
 
         # Whole-document rules, which need every row to have a concept first.
+        mapped -= self._after_the_tax_line_only(doc, ctx)
         mapped -= self._enforce_containment(doc, ontology, ctx)
+        mapped -= self._unfile_equity_statement_lumps(doc, ctx)
         self._check_equivalence(doc, ontology, ctx)
         # Escalating over the same declarations: containment above handled components printed on
         # the FACE; this handles components itemised in a cited DISCLOSURE; sole-components below
@@ -2129,6 +2147,7 @@ class MapOntologyStage:
         mapped += self._infer_sole_components(doc, ontology, ctx)
         self._adopt_template_roles(doc, ctx)
         self._carve_breakdowns_beside_their_total(doc, ctx)
+        self._mark_breakdowns_of_their_own_total(doc, ctx)
 
         # THE MAPPER MAKES NO CALLS, so there is nothing to roll up and `ctx.llm_calls` is left
         # exactly as this stage found it. Reported rather than dropped silently: this stage used to
@@ -2922,6 +2941,115 @@ class MapOntologyStage:
         return ""
 
     @staticmethod
+    def _after_the_tax_line_only(doc: DocumentModel, ctx: PipelineContext) -> int:
+        """fix-all S6-09 — THE POST-TAX SHARE OF RESULTS IS BOUND ONLY AFTER THE TAX LINE.
+
+        `AFTER_TAX_SHARE_KEY` names the share of equity-accounted results (or a parent's income
+        from subsidiaries) that a face prints between its income-tax row and its profit for the year
+        (Ahold Delhaize 2025 sheet 211, Nestle 2025 sheet 5). The same words are printed ABOVE the
+        profit before tax by most IFRS filers, where they are part of the result before tax. A row
+        bound to the part is kept only where, on its own page, a row bound to the income tax is
+        printed above it and a row bound to the profit for the year (or the profit after tax) below
+        it; anywhere else it is unbound. Returns rows unbound."""
+        tax_keys = {"is_pl__total_income_tax", "is_pl__current_income_tax",
+                    "is_pl__deferred_income_tax"}
+        profit_keys = {"is_pl__profit_for_the_year", "is_pl__profit_loss_bef_extraord_items"}
+
+        def page(li):
+            return next((ev.provenance.page_index for ev in li.values.values()
+                         if ev.provenance is not None), None)
+
+        unbound = 0
+        for li in doc.line_items:
+            if li.canonical_key != AFTER_TAX_SHARE_KEY:
+                continue
+            here = page(li)
+            on_page = [x for x in doc.line_items if x is not li and page(x) == here]
+            tax_above = any(x.canonical_key in tax_keys and x.ordinal < li.ordinal
+                            for x in on_page)
+            profit_below = any(x.canonical_key in profit_keys and x.ordinal > li.ordinal
+                               for x in on_page)
+            if tax_above and profit_below:
+                continue
+            li.canonical_key = None
+            li.confidence.flags.append("after_tax_share_refused:not_between_tax_and_profit")
+            ctx.log(f"map_line_items:after_tax_share_refused {(li.source_label or '')[:50]!r} "
+                    f"(page {here}): not printed between the income tax and the profit for the year")
+            unbound += 1
+        return unbound
+
+    @staticmethod
+    def _unfile_equity_statement_lumps(doc: DocumentModel, ctx: PipelineContext) -> int:
+        """fix-all S6-04 — A BALANCE-SHEET ROW THAT IS THE SUM OF THE EQUITY STATEMENT'S COMPONENTS
+        IS THEIR PRINTED LUMP. Returns rows unfiled.
+
+        `equity_matrix.transpose_closing_balances` places the equity statement's closing balances
+        on the equity lines the balance sheet does not print. Where the balance sheet prints them
+        as ONE row (Repsol 2025 'Shareholders' equity' 26,654 / 25,883; Phoenix 2025 'Stated
+        capital' 366,962, which is share capital 164,470 and share premium 202,492), that row and
+        the components were both counted: Repsol's total equity came to 52,376 against a printed
+        27,618. A declared aggregate ('Reserves') is unfiled by `_enforce_containment`; a lump the
+        set declares nothing about was not.
+
+        The proof is arithmetic, per basis: in EVERY year (two at least) a face row of the balance
+        sheet prints the sum of the components the transpose placed for that year — two
+        components at least — within the reconciliation tolerance. That row is then their printed
+        lump, treated as a declared aggregate is: unfiled, a subtotal, kept as evidence. The
+        formula reads the parts; the lump stays the check. A total line of the template (a printed
+        total equity) is never one: it is the check already.
+        """
+        from app.services.equity_matrix import MATCH_STATEMENT_FLAG, TRANSPOSED_FLAG
+
+        placed: dict[tuple[str, str], list[Decimal]] = {}
+        transposed: set[int] = set()
+        for li in doc.line_items:
+            if f"{MATCH_STATEMENT_FLAG}:balance_sheet" not in (li.confidence.flags or ()):
+                continue
+            transposed.add(id(li))
+            for ev in (li.values or {}).values():
+                if ev.value is None or TRANSPOSED_FLAG not in (ev.confidence.flags or ()):
+                    continue
+                placed.setdefault((ev.basis.value, str(ev.period_label or "")), []).append(
+                    Decimal(str(ev.value)))
+        sums = {slot: sum(v, Decimal(0)) for slot, v in placed.items() if len(v) >= 2}
+        if not sums:
+            return 0
+        sheet_pages = {p.index for p in (doc.pages or ())
+                       if str(getattr(p, "statement", "") or "") == "balance_sheet"}
+        tol = max(Decimal("0.5"), Decimal(str(ctx.settings.extraction.recon_abs_tolerance)))
+        template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+        if hasattr(template, "model_dump"):
+            template = template.model_dump(mode="json")
+        from app.services.rollups import calculated_nodes
+        calculated = set(calculated_nodes(template or {}))
+        unfiled = 0
+        for li in doc.line_items:
+            key = li.canonical_key or ""
+            if (id(li) in transposed or li.role is not LineRole.LINE or key in calculated
+                    or (key and not key.startswith("bs_equity__"))):
+                continue
+            by_basis: dict[str, list[bool]] = {}
+            for ev in (li.values or {}).values():
+                if (ev.value is None or ev.provenance is None
+                        or ev.provenance.page_index not in sheet_pages):
+                    continue
+                total = sums.get((ev.basis.value, str(ev.period_label or "")))
+                by_basis.setdefault(ev.basis.value, []).append(
+                    total is not None and abs(Decimal(str(ev.value)) - total) <= tol)
+            if not by_basis or not all(len(v) >= 2 and all(v) for v in by_basis.values()):
+                continue
+            li.canonical_key = None
+            li.role = LineRole.SUBTOTAL
+            li.confidence.flags.append(f"alloc:{AllocationStatus.PARENT_GROSS_EVIDENCE_ONLY.value}")
+            li.confidence.flags.append("contains_mapped_children:equity_statement_components")
+            li.confidence.flags.append(f"equity_statement_lump:{key or '-'}")
+            ctx.log(f"map_line_items:equity_statement_lump {(li.source_label or '')[:50]!r} "
+                    f"({key or 'unbound'}) prints the sum of the equity statement's transposed "
+                    f"components in every year — kept as their check, not added")
+            unfiled += 1 if key else 0
+        return unfiled
+
+    @staticmethod
     def _enforce_containment(doc: DocumentModel, ontology, ctx: PipelineContext) -> int:
         """A gross parent may not be FILED alongside the children it contains. Returns rows unfiled.
 
@@ -3589,6 +3717,48 @@ class MapOntologyStage:
                 ctx.log(f"map_line_items:breakdown_beside_its_total:{key}"
                         f" in {parent.canonical_key} ({li.source_label!r})")
         return carved
+
+    @staticmethod
+    def _mark_breakdowns_of_their_own_total(doc: DocumentModel, ctx: PipelineContext) -> int:
+        """fix-all S6-07 — A 其中 ROW UNDER THE ROW OF ITS OWN SUBTOTAL says so on its figures.
+
+        财务费用 -42,877,347.66 is `is_pl__net_interest_income_expense`, and the rows printed under
+        it, 其中：利息费用 2,488.81 and 利息收入 39,890,021.63, are two of that subtotal's parts. On a
+        parent-company income statement whose notes print no finance-cost note, they are the only
+        parts read, and the formula added them alone: 39,887,532.82 against a printed 42,877,347.66,
+        which moved profit before tax by the FX and bank-charge rows no page breaks out.
+
+        Each such figure is flagged `OF_WHICH_FLAG:<subtotal>` per (basis, period), where the row it
+        is printed under (`LineItem.parent_id`) is bound to a calculated line whose rollup lists the
+        row's own line and has a figure in that column. `rollups.evaluate` reads the flag; nothing
+        here changes a figure."""
+        from app.services.rollups import OF_WHICH_FLAG, calculated_nodes
+
+        template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+        if hasattr(template, "model_dump"):
+            template = template.model_dump(mode="json")
+        nodes = calculated_nodes(template or {})
+        by_id = {li.id: li for li in doc.line_items}
+        marked = 0
+        for li in doc.line_items:
+            parent = by_id.get(getattr(li, "parent_id", None))
+            key = li.canonical_key
+            if parent is None or not key or not parent.canonical_key:
+                continue
+            node = nodes.get(parent.canonical_key)
+            if node is None or key not in ((node.get("rollup") or {}).get("children") or ()):
+                continue
+            columns = {(ev.basis, ev.period_label) for ev in parent.values.values()
+                       if ev.value is not None}
+            flag = f"{OF_WHICH_FLAG}:{parent.canonical_key}"
+            for ev in li.values.values():
+                if ((ev.basis, ev.period_label) in columns and ev.value is not None
+                        and flag not in ev.confidence.flags):
+                    ev.confidence.flags.append(flag)
+                    marked += 1
+        if marked:
+            ctx.log(f"map_line_items:breakdowns_of_their_own_total={marked}")
+        return marked
 
     @staticmethod
     def _infer_sole_components(doc: DocumentModel, ontology, ctx: PipelineContext) -> int:

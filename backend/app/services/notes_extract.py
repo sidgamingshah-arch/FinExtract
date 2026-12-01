@@ -165,6 +165,33 @@ def _follows_open_note(open_note: str | None, number: str, chapter: str | None =
     return 0 < step <= _NOTE_STEP_MAX
 
 
+#: A finite verb: what a sentence has and a note title does not ("Trade receivables", "Events
+#: after the reporting period", "Related party transactions").
+_FINITE_VERB = re.compile(
+    r"\b(?:is|are|was|were|includes?|included|comprises?|represents?|relates|reflects?|consists"
+    r"|amounted|amounts\s+to|has|have|had|arose|arises)\b", re.IGNORECASE)
+
+
+def _footnote_of_the_open_note(row: list[Word], head: tuple[str, str],
+                               open_note: str | None) -> bool:
+    """fix-all S6-02 — A NUMBERED FOOTNOTE INSIDE A NOTE IS NOT A NOTE HEADING.
+
+    Notes are numbered in order, so a heading whose number is LOWER than the note being read, and
+    whose text is a sentence (a finite verb: 'includes', 'is', 'relates'), is that note's footnote
+    and stays its text. MEASURED on AstraZeneca 2025 (sheet 172, inside note 27, Acquisitions):
+    '1 Cash and cash equivalents acquired includes $3m relating to marketable securities' opened a
+    note 1 whose title matched 'marketable securities', and the acquisition's fair-value table was
+    added into Securities (CP) as 4,303. A note numbered afresh in a company section ('1 Basis of
+    preparation') names a subject and has no verb, so it still opens."""
+    if _is_bracketed(row):
+        return False
+    number, title = head
+    current = re.search(r"(\d{1,3})$", str(open_note or ""))
+    if current is None or not str(number).isdigit() or not title:
+        return False
+    return int(number) < int(current.group(1)) and bool(_FINITE_VERB.search(title))
+
+
 def _bare_note_number(row: list[Word]) -> str | None:
     """A note number printed on its own, with no title yet.
 
@@ -761,6 +788,13 @@ def _wrapped_row_caption(rows: list[list[Word]], i: int, section: dict | None) -
     if i + 1 >= len(rows) or _is_folio_row(rows[i + 1]):
         return _caption_at_the_foot(rows, i, section)
     row, nxt = rows[i], rows[i + 1]
+    # A HEADING FOLLOWED BY ITS OWN FIRST SUB-HEADING ("36. Related Party Transactions:" over
+    # "36.1 Transaction with Key Management Personnel:", SPL 2024-25 sheet 132) is a heading: the
+    # sub-number "36.1" is no figure. Read as one, the note before it (35, contingent liabilities)
+    # ran on into note 36's tables (fix-all S6-02).
+    own = _is_heading(row)
+    if own is not None and nxt and re.match(rf"^\s*{re.escape(str(own[0]))}\.\d", nxt[0].text):
+        return False
     # A TABLE CARRIED OPEN FROM THE PREVIOUS PAGE is open before any row of this page: 000883's
     # 固定资产情况 runs onto page 189 with "（1）处" / figures / "置或报废", which opened a note
     # titled "处" and took the impairment block's closing balance and the carrying amounts with it.
@@ -1747,6 +1781,8 @@ def extract_note_tables(words: list[Word], *, page_index: int, document_id: str 
             i += 1
             continue
         if refused:
+            head = None
+        if head is not None and _footnote_of_the_open_note(row, head, open_note):
             head = None
         if head is not None and _wrapped_row_caption(rows, i, current):
             head = None

@@ -136,12 +136,36 @@ def list_languages(
     # No explicit config → evaluate parity against the latest seeded template + the line-item set
     # in force for it, so the default call reports the real supported set (not an all-False collapse
     # that the UI would otherwise have to paper over).
+    #
+    # WHICH STORED TEMPLATE: the one the SHIPPED line-item set targets first, then the newest. The
+    # bare "highest version number of any template" this used to take picked whatever a caller had
+    # stored last at a high version (a test's 'mini' template at version 3 did it), and loaded it
+    # with no guard, so one stored template that will not load took the default call down with a
+    # 500. Each candidate is loaded through a guard that logs and skips a row that will not load,
+    # the same rule the line-item fallback below follows.
     if template is None:
-        row = session.execute(
-            select(TemplateVersion).order_by(TemplateVersion.version.desc())
+        from app.sample.reference import shipped_line_items_key
+
+        seed = session.execute(
+            select(LineItemVersion).where(
+                LineItemVersion.line_items_key == shipped_line_items_key())
+            .order_by(LineItemVersion.version.desc())
         ).scalars().first()
-        if row:
-            template = load_template(row.definition)
+        shipped = seed.target_template_key if seed is not None else None
+        rows = session.execute(
+            select(TemplateVersion).order_by(
+                (TemplateVersion.template_key == shipped).desc(),
+                TemplateVersion.created_at.desc(), TemplateVersion.version.desc(),
+                TemplateVersion.id.desc())
+        ).scalars()
+        for row in rows:
+            try:
+                template = load_template(row.definition)
+                break
+            except Exception as exc:  # noqa: BLE001 — any failure to load is the same answer
+                _LOG.warning(
+                    "language parity: stored template %s v%s will not load, so it is skipped: %s",
+                    row.template_key, row.version, str(exc).strip().splitlines()[0])
     if ontology is None and template is not None:
         from app.services.config_select import select_for_template
 

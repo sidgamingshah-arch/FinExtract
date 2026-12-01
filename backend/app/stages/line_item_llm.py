@@ -840,7 +840,19 @@ class LineItemLlmStage(Stage):
             ctx.log(f"line_item_llm:note_router FAILED {summary['error']} — the note sets are "
                     f"the configuration's own")
             return None
-        ctx.llm_calls += 1
+        split = summary.get("split") or {}
+        if not split:
+            ctx.llm_calls += 1
+        else:
+            # The whole request timed out (or was cut off) and was asked again in two halves:
+            # the first call and any half that failed again are failures, the answered halves calls.
+            ctx.llm_calls += split.get("answered", 0)
+            ctx.llm_failures += 1 + len(split.get("failed") or ())
+            ctx.log(f"line_item_llm:note_router split after {summary.get('first_call_error')}: "
+                    f"{split.get('answered')} of {split.get('halves')} halves answered"
+                    + "".join(f"; half {f['half']} ({f['lines']} lines, {f['first_key']}.."
+                              f"{f['last_key']}) FAILED {f['error']}"
+                              for f in split.get("failed") or ()))
         used = summary.get("usage") or {}
         ctx.llm_input_tokens += used.get("input_tokens", 0)
         ctx.llm_output_tokens += used.get("output_tokens", 0)

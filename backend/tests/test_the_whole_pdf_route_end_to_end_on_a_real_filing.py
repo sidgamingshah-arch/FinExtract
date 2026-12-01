@@ -56,8 +56,10 @@ def test_the_first_request_is_the_smallest(run):
     # the part the TCI check `tci_tie` reads; `whole_pdf.read_by`).
     # 208 -> 209 (stage S8): the balance-sheet request also asks the owners' equity printed as one
     # row (`sub__face_owners_equity`, a face part of Other Equity).
+    # 108 -> 109 (fix-all S6): the P&L request also asks the share of results printed after the
+    # tax line (`sub__share_of_results_after_tax`, a face part of Extraordinary Income(Exp)).
     assert sorted(len(c["line_keys"]) for c in asked if c["documents"][0]["part"] == 4
-                  ) == [81, 108, 209]
+                  ) == [81, 109, 209]
 
 
 def test_every_part_carries_the_faces_and_every_page_is_sent(run):

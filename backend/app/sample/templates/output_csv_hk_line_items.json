@@ -3504,7 +3504,23 @@
    "face_only": false,
    "match_priority": 80,
    "namespace": "template",
-   "route": "face"
+   "route": "face",
+   "cascade": [
+    {
+     "id": "FVTPL_NOTE_DERIVATIVES",
+     "terms_op": "sum",
+     "refuse_negative": true,
+     "outranks_printed": false,
+     "terms": [
+      {
+       "ref": "sub__fa_cp_fvtpl_note_derivatives",
+       "role": "required",
+       "sign": 1
+      }
+     ],
+     "note": "The derivative rows of the current FVTPL note, which Securities (CP) excludes (300319 note 2 远期结售汇 565,202.29 in 2023, inside the face's 交易性金融资产 181,124,711.32). Not outranks_printed: a derivative row the face prints of its own stands."
+    }
+   ]
   },
   {
    "key": "bs_ca__assets_plgd_under_securitization",
@@ -12949,7 +12965,62 @@
    "face_only": false,
    "match_priority": 10,
    "namespace": "template",
-   "route": "face"
+   "route": "face",
+   "cascade": [
+    {
+     "id": "SHARE_OF_RESULTS_AFTER_TAX",
+     "terms_op": "sum",
+     "refuse_negative": false,
+     "outranks_printed": false,
+     "terms": [
+      {
+       "ref": "sub__share_of_results_after_tax",
+       "role": "required",
+       "sign": 1
+      }
+     ],
+     "note": "The share of equity-accounted results (or a parent's income from subsidiaries) printed after the tax line, which the template's profit before extraordinary items (profit before tax plus tax) does not hold: Ahold Delhaize 2025 18 / 23 (2,246 + 18 = 2,264 printed), its parent 2,410 / 2,051, Nestle 2025 1,143 / 1,249. Not outranks_printed: a discontinued-operations row the face prints for this line stands."
+    }
+   ]
+  },
+  {
+   "key": "sub__share_of_results_after_tax",
+   "label": "Share of results of equity-accounted investees (or subsidiaries) printed after the tax line",
+   "definition": "The share of the results of associates and joint ventures, or a parent company's income from subsidiaries, as the face prints it AFTER the income-tax line and before the profit for the year ('Share in income of joint ventures and associates', 'Income from associates and joint ventures', 'Income from subsidiaries ... after income taxes'). Bound only there (map_ontology keeps it only between the bound income-tax row and the bound profit for the year on the same page): a share of results printed above the profit before tax is a line of the operating or financial result, not this part. It reaches the profit for the year through Extraordinary Income(Exp)'s cascade; profit before tax and its tax stay as printed.",
+   "inherits": "is_pl",
+   "parent": "is_pl__extraordinary_income_exp",
+   "namespace": "internal",
+   "sign_rule": {},
+   "route": "face",
+   "in_output": false,
+   "statement": "profit_and_loss",
+   "section_scope": [
+    "is_pl"
+   ],
+   "order": 1,
+   "match_priority": 10,
+   "aliases": [
+    "Share in income of joint ventures and associates",
+    "Share of income of joint ventures and associates",
+    "Income from associates and joint ventures",
+    "Income from joint ventures and associates",
+    "Share of profit of equity-accounted investees, net of tax",
+    "Share of results of associates and joint ventures, net of tax",
+    "Income from subsidiaries and investments in joint ventures after income taxes",
+    "Income from subsidiaries after income taxes"
+   ],
+   "aliases_i18n": {
+    "en": [
+     "Share in income of joint ventures and associates",
+     "Share of income of joint ventures and associates",
+     "Income from associates and joint ventures",
+     "Income from joint ventures and associates",
+     "Share of profit of equity-accounted investees, net of tax",
+     "Share of results of associates and joint ventures, net of tax",
+     "Income from subsidiaries and investments in joint ventures after income taxes",
+     "Income from subsidiaries after income taxes"
+    ]
+   }
   },
   {
    "key": "is_pl__extraordinary_income_exp_nc",
@@ -19622,6 +19693,63 @@
    "route": "note_tables"
   },
   {
+   "key": "sub__fa_cp_fvtpl_note_derivatives",
+   "label": "Current derivative financial assets inside the FVTPL note",
+   "in_output": false,
+   "parent": "bs_ca__deriv_and_hedg_assets_cp",
+   "order": 1,
+   "namespace": "internal",
+   "inherits": "notes",
+   "note_source": {
+    "note_title_any": [],
+    "row_caption_any": [
+     "^(?!.*(?:structured|結構性|结构性)).*(?:derivative|衍生|forward|遠期|远期|swap|掉期|互换|option|期權|期权)"
+    ],
+    "row_caption_none": [
+     "total|sub.?total|合計|合计|總計|总计|小計|小计|總額|总额",
+     "other\\s+receivables?|其他應收|其他应收",
+     "non.?current|^\\s*current\\b|非流[動动]|^\\s*流[動动]|portion"
+    ],
+    "portion_row_any": [
+     "^\\s*(?:less\\s*[:：]?\\s*)?(?:the\\s+)?current\\s+portion\\b",
+     "^\\s*current(?:\\s+assets?)?\\s*[:：]?\\s*$",
+     "^\\s*(?:less\\s*[:：]?\\s*)?(?:the\\s+)?(?:portion|amounts?)\\s+(?:classified|included|shown|presented|reclassified)\\s+(?:as|under|in|to)\\s+current\\b",
+     "^\\s*(?:less\\s*[:：]?\\s*)?(?:amounts?\\s+)?(?:due|receivable|recoverable|realisable|realizable)\\s+within\\s+(?:one|1|twelve|12)\\s+(?:years?|months)\\b",
+     "^\\s*流[動动](?:部分|資產|资产)?\\s*[:：]?\\s*$",
+     "^\\s*(?:[减減]\\s*[:：]?\\s*)?(?:列[為为作於于]|分[類类](?:為|为|至)|[计計]入)\\s*流[動动]",
+     "^\\s*(?:[减減]\\s*[:：]?\\s*)?一年[內内]到期"
+    ],
+    "other_portion_row_any": [
+     "^\\s*(?:less\\s*[:：]?\\s*)?(?:the\\s+)?non.?current\\s+portion\\b",
+     "^\\s*non.?current(?:\\s+assets?)?\\s*[:：]?\\s*$",
+     "^\\s*(?:less\\s*[:：]?\\s*)?(?:the\\s+)?(?:portion|amounts?)\\s+(?:classified|included|shown|presented|reclassified)\\s+(?:as|under|in|to)\\s+non.?current\\b",
+     "^\\s*(?:amounts?\\s+)?(?:due|receivable|recoverable)\\s+after\\s+(?:one|1|twelve|12)\\s+(?:years?|months)\\b",
+     "^\\s*非流[動动](?:部分|資產|资产)?\\s*[:：]?\\s*$",
+     "^\\s*(?:[减減]\\s*[:：]?\\s*)?(?:列[為为作於于]|分[類类](?:為|为|至)|[计計]入)\\s*非流[動动]"
+    ],
+    "prose_any": [],
+    "prose_subject": "",
+    "prose_landed_in": [],
+    "note_terms": [
+     "financial assets at fair value through profit or loss",
+     "financial assets at FVTPL",
+     "held for trading investments",
+     "按公平值計入損益之金融資產",
+     "按公允值計量且其變動計入損益的金融資產",
+     "交易性金融资产",
+     "以公允价值计量且其变动计入当期损益的金融资产"
+    ],
+    "row_terms": [],
+    "row_terms_none": []
+   },
+   "statement": "notes",
+   "section_scope": [
+    "bs_ca"
+   ],
+   "definition": "The derivative rows of the current financial-assets-at-FVTPL note (交易性金融资产: 远期结售汇, forward contracts, swaps, options) that Securities (CP) leaves out on purpose, so their money reaches Deriv & Hedg Assets(CP) where the face prints no derivative row of its own. Each row counted once.",
+   "route": "note_tables"
+  },
+  {
    "key": "sub__fa_cp_fvtoci_note_total",
    "label": "Current FVTOCI financial assets (excl. derivatives and other receivables)",
    "in_output": false,
@@ -20209,6 +20337,7 @@
     "note_title_any": [],
     "row_caption_any": [
      "^\\s*(?:其中\\s*[:：]?\\s*)?(?:主营业务|主營業務)(?!\\s*(?:成本|税金|稅金))",
+     "^\\s*(?:including\\s*:\\s*)?(?:primary|principal|main)\\s+business(?:es)?\\b(?!\\s*(?:cost|tax))",
      "^\\s*total\\s+(?:revenues?|turnover)\\b(?!\\s+from\\s+contracts)",
      "^\\s*(?:收益|營業額|营业额)(?:總額|总额)\\s*$"
     ],
