@@ -483,6 +483,15 @@ def balance_sheet_sections_by_position(doc, matcher, statement_of) -> tuple[dict
                     continue
                 for li in open_rows:
                     li_own = section_of_banner(li.section_hint or "")
+                    # fix-all S5 (S5-04): ON A CASH FLOW A BANNER NAMING NO CASH-FLOW SECTION SETS
+                    # NONE. Repsol 2025 (sheet 17) prints no activity banners, only totals, and its
+                    # figure-printing sub-heading 'Proceeds from and (payments for) equity
+                    # instruments:' 26 / (850) was carried down as an EQUITY banner: 'Dividends paid
+                    # to non-controlling interests' (257) / (337) was then refused its financing
+                    # line, and net cash from financing came out -581 / -2,154 against -864 /
+                    # -1,641 printed. Those rows take the activity whose printed total closes them.
+                    if statement == "cash_flow" and li_own is not None and li_own not in labels:
+                        li_own = None
                     # A banner that already names this section stands: nothing to record.
                     if li_own is None or (li_own in closed and li_own != total_of):
                         where.setdefault(id(li), set()).add(labels[total_of])

@@ -166,7 +166,10 @@ def test_the_ifrs_balance_sheets_own_subtotals_are_never_swept(shipped):
     _run(rows, [_face("balance_sheet")], shipped)
     for r in (rows[6], rows[7], rows[12]):
         assert not _swept(r), (r.source_label, r.canonical_key, r.confidence.flags)
-        assert any(f.startswith("residual_ineligible:total caption") for f in r.confidence.flags) \
+        # Refused as a total by its caption, or by the rulebook's own veto that names it (a walk
+        # that stops at the next printed total, fix-all S5, reaches the veto first).
+        assert any(f.startswith(("residual_ineligible:total caption", "residual_never_sweep:"))
+                   for f in r.confidence.flags) \
             or r.canonical_key, (r.source_label, r.confidence.flags)
 
 

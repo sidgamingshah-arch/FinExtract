@@ -347,10 +347,13 @@ def test_a_long_term_row_is_swept_with_the_liabilities_not_into_equity(usgaap):
 
 
 def test_by_the_next_subtotal_it_went_into_equity(usgaap, monkeypatch):
-    """The defect, pinned: walking across the "Equity:" banner, the equity total placed it."""
+    """The defect was: walking across the "Equity:" banner, the equity total placed it. With that
+    guard off, the walk now also stops at the printed 'Total Bluegate shareholders' equity' that no
+    line binds (fix-all S5, a section reached by position ends at a total-shaped row), so the row
+    is placed by the long-term rows above it either way."""
     monkeypatch.setattr(residual, "_rows_past_their_total", lambda doc: frozenset())
     got = _run(_bluegate(), usgaap, US_TEMPLATE, sweep=True)
-    assert got["Asset retirement obligations"] == "bs_equity__other_equity"
+    assert got["Asset retirement obligations"] == "bs_ncl__other_non_current_liabilities"
 
 
 def test_a_row_after_a_grand_total_is_still_placed_by_the_subtotal_below(hk):

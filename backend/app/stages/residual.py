@@ -95,6 +95,7 @@ from app.services.mapping import (
     normalize_label,
     section_of_banner,
     section_of_key,
+    section_of_row,
     section_token_of_scope,
     strip_face_numbering,
 )
@@ -208,7 +209,17 @@ def _statement_map(doc: DocumentModel):
 # printed, not of one rulebook. Each test is only REACHED while the framework's eligibility list
 # still names it, so the rulebook decides which of them apply (see `_read_terms`).
 _ATTRIBUTION = re.compile(
-    r"attributable to|owners of the (parent|company)|non-?controlling interests?:"
+    # fix-all S5 (S5-05): 'ATTRIBUTABLE TO' INTRODUCES THE SPLIT only where it names who the money
+    # belongs to (owners, shareholders, holders, members, the parent, non-controlling interests) or
+    # opens the caption. Turk Telekom 2025 (sheet 6) 'Change in fair value of financial liability
+    # attributable to change in credit risk of liability' 317,921 and its tax (79,480) are OCI
+    # items, and refused as attribution captions they left total OCI 2024 at -5,833,792 against
+    # -5,595,351 printed.
+    r"^\W*attributable\s+to\b"
+    r"|attributable\s+to\s+(?:[\w'’.&-]+\s+){0,3}?(?:owners?|(?:share|stock)\s*-?\s*holders?|"
+    r"(?:equity\s+)?holders?|members?|parent|company|group|interests?|minorit\w*|"
+    r"non-?\s*controlling\b)"
+    r"|owners of the (parent|company)|non-?controlling interests?:"
     r"|归属于|歸屬於|母公司拥有人|母公司擁有人|本公司拥有人|本公司擁有人"
     # 归属母公司所有者的其他综合收益 — THE SAME PHRASE WITHOUT 于, which a mainland OCI block
     # prints. 归属于母公司所有者的净利润 carries it and matched; the OCI attribution line drops it
@@ -284,6 +295,179 @@ _OF_WHICH = re.compile(
 # count. A breakdown of anything else — a line (其他权益工具), a total printed after its components
 # (…合计) — is money the section already holds once.
 _CAS_SPINE_LINE = re.compile(r"^\W*[一二三四五六七八九十]+、\s*(?![0-9０-９])\S")
+
+
+# fix-all S5 (S5-09) — A NUMBERED BLOCK WHOSE TOTAL IS PRINTED ON ITS HEADING. The mainland face prints
+# its other comprehensive income as 六、其他综合收益的税后净额 66,341,399.44 and only then the parts,
+# enumerated at up to three levels, down to the next spine line 七、综合收益总额 — the English CAS
+# face the same with 'VI.' / 'VII.'. See `_numbered_blocks`.
+_SPINE_HEADING = re.compile(
+    r"^\W*(?:[一二三四五六七八九十]+、\s*(?![0-9０-９])\S"
+    r"|(?:I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII)\s*[.．、]\s+[A-Za-z])")
+_ENUM_LEVELS = (
+    (1, re.compile(r"^\W*[(（]\s*(?:[一二三四五六七八九十]+|[IVX]+)\s*[)）]")),
+    (2, re.compile(r"^\W*[0-9０-９]{1,2}\s*[.．、](?![0-9０-９])")),
+    (3, re.compile(r"^\W*[(（]\s*[0-9０-９]{1,2}\s*[)）]")),
+)
+#: The non-controlling interests' share of the block, which no row beneath it breaks down.
+_MINORITY_SHARE = re.compile(r"少数股东|少數股東|minority\s+(?:shareholders|interests?)"
+                             r"|non-?\s*controlling\s+interests?", re.IGNORECASE)
+
+
+def _enum_level(label: str) -> int:
+    for level, pattern in _ENUM_LEVELS:
+        if pattern.match(label):
+            return level
+    return 0
+
+
+def _numbered_blocks(ordered: list, closes_of: dict, section_by_key: dict, statement_of,
+                     printings) -> dict:
+    """``{row id: (section, role)}`` — the rows of a numbered block whose TOTAL IS ITS HEADING.
+
+    fix-all S5 (S5-09). A section's bound closing total printed on a spine line (六、 / VI.) with no
+    row of its section bound above it in the printing opens that section for the rows printed
+    beneath it, down to the next spine line. Inside it only the LEAVES of the enumeration are parts:
+    a row with deeper-numbered rows beneath it ('（一）归属母公司所有者的…', '1．不能重分类进损益的…',
+    '（二）将重分类进损益的…') is the heading total of those rows (``role`` "heading"). A
+    non-controlling interests' line printed without a breakdown is a part too ("minority"), since
+    the block's total holds it; every other attribution line stays refused.
+
+    THE ARITHMETIC IS THE EVIDENCE: the block is read so only where its leaves (bound or not) add to
+    the heading's total in every column the total prints. MEASURED on 688008 (sheets 153-154),
+    000709 (sheet 86) and 300319 (sheets 102-104): every part of the OCI was 'section unresolved' or
+    a sub-enumerated component, so total other comprehensive income could not be computed; the
+    printed 六、 figure is its check, never its value."""
+    out: dict = {}
+    for ti, total in enumerate(ordered):
+        section = closes_of.get(total.canonical_key or "")
+        if (section is None or (total.confidence.method or "") in ("residual", "")
+                or getattr(total, "printed_in", None) is not PrintedIn.FACE
+                or not _SPINE_HEADING.match(_label(total))):
+            continue
+        own = _row_values(total)
+        if not own or not any(v != 0 for v in own.values()):
+            continue
+        stmt, page = statement_of(total), _page_of_row(total)
+
+        def same_printing(row, total=total, stmt=stmt, page=page) -> bool:
+            pr = _page_of_row(row)
+            return (getattr(row, "printed_in", None) is PrintedIn.FACE
+                    and statement_of(row) in (None, stmt) and pr is not None and page is not None
+                    and abs(pr - page) <= 1
+                    and not (printings and _another_printing(total, row, printings)))
+
+        # TOTAL FIRST: no row of the section is bound above it in its printing.
+        above = []
+        for prev in reversed(ordered[:ti]):
+            if not same_printing(prev):
+                break
+            above.append(prev)
+        if any(section_by_key.get(r.canonical_key or "") == section
+               and (r.confidence.method or "") not in ("residual", "") for r in above):
+            continue
+        block = []
+        for nxt in ordered[ti + 1:]:
+            if not same_printing(nxt) or _SPINE_HEADING.match(_label(nxt)):
+                break
+            if _row_values(nxt):
+                block.append(nxt)
+        if not block:
+            continue
+        roles: dict = {}
+        for i, li in enumerate(block):
+            level = _enum_level(_label(li))
+            deeper = i + 1 < len(block) and _enum_level(_label(block[i + 1])) > level
+            if deeper:
+                roles[li.id] = "heading"
+            elif _MINORITY_SHARE.search(_label(li)) and any(v != 0 for v in _row_values(li).values()):
+                roles[li.id] = "minority"
+            elif _ATTRIBUTION.search(_label(li)):
+                roles[li.id] = "attribution"
+            else:
+                roles[li.id] = "leaf"
+        parts = [_row_values(li) for li in block if roles[li.id] in ("leaf", "minority")]
+        adds = bool(parts)
+        for col, value in own.items():
+            printed = [f[col] for f in parts if col in f]
+            if (value != 0 and not printed) or sum(printed, Decimal(0)) != value:
+                adds = False
+                break
+        if not adds:
+            continue
+        for li in block:
+            out[li.id] = (section, roles[li.id])
+    return out
+
+
+def _total_first_sections(ordered: list, closes_of: dict, statement_of, printings) -> dict:
+    """``{row id: section}`` — fix-all S5 (S5-08): A BALANCE SHEET THAT PRINTS EACH SECTION'S TOTAL
+    ABOVE ITS ROWS puts the rows in the section of the total printed ABOVE them.
+
+    A printing whose first figured row is a bound section total is total-first (`_closed_above`
+    reads it so). There a row is placed by the bound section total printed above it, down to the
+    next bound section total or statement total — but only where the arithmetic says so: in every
+    column the total prints, the rows between add to it (within the filing's rounding), either all
+    of them that are not printed subtotals, or a printed 'Subtotal' and the rows after it (held for
+    sale). MEASURED on Turk Telekom 2025 (sheets 2-3): 'Total current assets' 115,153,435 over the
+    current rows, 'Subtotal' 114,286,704 and 'Non-current assets classified as held for sale'
+    866,731; the walk down to the next subtotal put prepayments, other current assets and the held
+    for sale into non-current assets, and every current liability into non-current liabilities."""
+    out: dict = {}
+    rows = [li for li in ordered if getattr(li, "printed_in", None) is PrintedIn.FACE
+            and (statement_of(li) or "") == "balance_sheet" and _row_values(li)
+            and not _years_as_figures(li)]
+    groups: list[list] = []
+    for li in rows:
+        if groups:
+            last = groups[-1][-1]
+            pa, pb = _page_of_row(last), _page_of_row(li)
+            if (pa is not None and pb is not None and 0 <= pb - pa <= 1
+                    and not (printings and _another_printing(last, li, printings))):
+                groups[-1].append(li)
+                continue
+        groups.append([li])
+
+    def bound(li) -> bool:
+        return bool(li.canonical_key) and (li.confidence.method or "") not in ("residual", "")
+
+    def subtotal_shaped(li) -> bool:
+        # A printed subtotal by its caption, or by its role where no line claimed it: a line the
+        # rulebook rolls up (Inventories over its stocks) is a part of the section, whatever role
+        # the reader gave its row.
+        return (_reads_as_total(li.source_label or "") is not None
+                or (li.role in (LineRole.SUBTOTAL, LineRole.TOTAL) and not bound(li)))
+
+    for group in groups:
+        first = group[0]
+        if not (bound(first) and (first.canonical_key or "") in closes_of):
+            continue
+        for i, total in enumerate(group):
+            section = closes_of.get(total.canonical_key or "") if bound(total) else None
+            if section is None:
+                continue
+            seg: list = []
+            for li in group[i + 1:]:
+                if (bound(li) and not li.canonical_key.startswith("engine_")
+                        and ((li.canonical_key or "") in closes_of
+                             or _reads_as_total(li.source_label or "") is not None
+                             or li.role is LineRole.TOTAL)):
+                    break                    # the next section total, or the statement's
+                seg.append(li)
+            if not seg:
+                continue
+            own = _row_values(total)
+            plain = [_row_values(li) for li in seg if not subtotal_shaped(li)]
+            ok = _run_adds_to(plain, own, tolerant=True) is not None if len(plain) >= 2 else False
+            if not ok:
+                last_sub = max((k for k, li in enumerate(seg) if subtotal_shaped(li)), default=None)
+                if last_sub is not None:
+                    tail = [_row_values(li) for li in seg[last_sub:]]
+                    ok = len(tail) >= 2 and _run_adds_to(tail, own, tolerant=True) is not None
+            if ok:
+                for li in seg:
+                    out[li.id] = section
+    return out
 
 
 def _last_digit(value: Decimal) -> Decimal:
@@ -885,6 +1069,16 @@ def _is_attribution_row(row) -> bool:
 
 
 _ATTRIBUTION_STATEMENTS_EXEMPT = frozenset({"cash_flow"})
+# fix-all S5 (S5-05) — ON A BALANCE SHEET 'EQUITY ATTRIBUTABLE TO <OWNERS>' IS THE OWNERS' EQUITY, a
+# component of total equity beside the non-controlling interests, not the split of a profit. Ahold
+# Delhaize 2025 (sheet 213) prints 'Equity attributable to common shareholders' 14,195 / 15,454 as
+# the whole of its equity, straight under 'Equity and liabilities': refused as an attribution
+# caption, and read by position in the non-current liabilities its next printed total closes, it
+# left total equity empty. Where the owners' equity is the subtotal of share capital and reserves
+# printed above it, the sums-above test refuses it as the subtotal it is; a 'Total ...' caption is
+# refused as a total.
+_EQUITY_ATTRIBUTABLE = re.compile(
+    r"^\W*(?:(?:share|stock)holders['’]?\s+)?equity\s+attributable\s+to\b", re.IGNORECASE)
 _EXCLUSIONS: tuple[tuple[str, object], ...] = (
     ("section subtotal", lambda row: row.role is LineRole.SUBTOTAL),
     ("statement total", lambda row: row.role is LineRole.TOTAL),
@@ -1963,6 +2157,61 @@ def _sums_of_lines(ctx) -> frozenset[str]:
                      and not any(child in nodes for child in node["rollup"]["children"]))
 
 
+def _income_lines_of(ctx, key: str) -> frozenset[str]:
+    """The lines the template adds into ``key`` directly at their printed sign — its rollup's
+    children that are neither a calculated node (a margin) nor a cost spent as a magnitude."""
+    template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+    if hasattr(template, "model_dump"):
+        template = template.model_dump(mode="json")
+    from app.services.rollups import calculated_nodes
+
+    try:
+        nodes = calculated_nodes(template or {})
+    except Exception:  # noqa: BLE001
+        return frozenset()
+    rollup = (nodes.get(key) or {}).get("rollup") or {}
+    costs = set(rollup.get("cost_magnitude_children") or ())
+    return frozenset(c for c in rollup.get("children") or ()
+                     if c not in costs and (nodes.get(c) or {}).get("role", "line") == "line")
+
+
+#: The methods by which a matcher binds a row to a line by its caption.
+_CAPTION_METHODS = frozenset({"exact", "rule", "regex", "fuzzy", "embedding"})
+
+
+def _income_lines_below_the_operating_profit(ordered: list, cut_of: dict, cuts: list, ctx) -> int:
+    """fix-all S5 (S5-02) — AN OPERATING INCOME LINE BOUND BY CAPTION BELOW THE BOUND OPERATING PROFIT
+    is not inside it. A row printed after the bound operating profit (`position_cuts`) that a
+    matcher bound by its caption to a line the template adds into the operating profit at its
+    printed sign (other operating income, grants, rents) is the filing's non-operating item: it
+    goes to the cut's own line (Other Non-Operating Inc(Exp)), still inside profit before tax.
+    MEASURED on MediaTek 2025 (sheet 9): 'Other income' 5,944,689, printed after 'Operating income'
+    103,469,695 beside interest income and the finance costs, bound Other Operating Income and the
+    computed operating profit came to 109,414,384; Moroil 2025 'Other income' 6,366 the same."""
+    n = 0
+    for cut in cuts:
+        if not cut.after or not cut.residual:
+            continue
+        lines: set = set()
+        for after in cut.after:
+            lines |= _income_lines_of(ctx, after)
+        if not lines:
+            continue
+        for li in ordered:
+            if (cut_of.get(li.id) is not cut or (li.canonical_key or "") not in lines
+                    or (li.confidence.method or "") not in _CAPTION_METHODS
+                    or getattr(li, "printed_in", None) is not PrintedIn.FACE):
+                continue
+            li.confidence.flags.append(f"binding_moved:{li.canonical_key} printed below "
+                                       f"{cut.after[0]}")
+            li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
+            li.canonical_key = cut.residual
+            n += 1
+    if n:
+        ctx.log(f"residual:income_lines_below_the_operating_profit moved={n}")
+    return n
+
+
 def _sibling_sections(ctx, closes_of: dict) -> dict[str, tuple[str, ...]]:
     """``{section: the other sections that add to the same total}``, read off the template: the
     sections whose CLOSING subtotals are ALL the children of one rollup (total assets = non-current
@@ -1992,9 +2241,14 @@ class _Cut:
     residual at all when ``residual`` is empty (review, with ``reason``)."""
 
     section: str
-    after: tuple[str, ...]
+    after: tuple[str, ...] = ()
     residual: str = ""
     reason: str = ""
+    # fix-all S5 (S5-01): a cut that ENDS at a bound row (``before``) — see
+    # `_rows_above_a_bound_total`. ``opening`` is the line the block's first row goes to when it is
+    # positive and no row of that line is bound in the block (the revenue).
+    before: tuple[str, ...] = ()
+    opening: str = ""
 
 
 def _read_cuts(framework) -> list[_Cut]:
@@ -2003,9 +2257,11 @@ def _read_cuts(framework) -> list[_Cut]:
     for c in getattr(sweep, "position_cuts", None) or []:
         get = (c.get if isinstance(c, dict) else lambda k, d=None, _c=c: getattr(_c, k, d))
         after = tuple(get("after") or ())
-        if get("section") and after:
+        before = tuple(get("before") or ())
+        if get("section") and (after or before):
             out.append(_Cut(section=str(get("section")), after=after,
-                            residual=str(get("residual") or ""), reason=str(get("reason") or "")))
+                            residual=str(get("residual") or ""), reason=str(get("reason") or ""),
+                            before=before, opening=str(get("opening") or "")))
     return out
 
 
@@ -2038,6 +2294,159 @@ def _cut_of_rows(ordered: list, cuts: list[_Cut], statement_of, printings) -> di
         if held is not None:
             out[li.id] = held[0]
     return out
+
+
+def _rows_above_a_bound_total(ordered: list, cuts: list[_Cut], by_section: dict, statement_of,
+                              printings, ctx) -> int:
+    """fix-all S5 (S5-01) — ROWS PRINTED ABOVE A BOUND GROSS PROFIT ARE ITS PARTS, NOT OPERATING COSTS.
+
+    A ``position_cuts`` entry with ``before`` ends at a bound row (the printed gross profit). The
+    rows printed above it in the same printing — back to the statement's start, or to an earlier
+    bound row of any cut — that the sweep put into the section's own residual (other operating
+    expenses) are moved, but only where the arithmetic proves the block: in every column the
+    gross profit prints, the bound rows of the block plus the swept rows add to it EXACTLY. Then a
+    swept row printed negative in every column is a cost of sales (``residual``), and the block's
+    first figured row, printed positive, is the revenue (``opening``) when no row of that line is
+    bound in the block. Any other swept row stays where the sweep put it.
+
+    MEASURED: MediaTek 2025 (sheet 9) 'Operating costs' (312,885,741) between 'Net sales' and 'Gross
+    profit' was swept into other operating expenses, so cost of sales was unread and the gross
+    profit and every total below it were left empty; Delta Electronics (Thailand) 2025 (sheet 281)
+    'Cost of services'; Jeronimo Martins 2025 (sheet 76) 'Sales and services rendered' 35,991, with
+    no revenue alias; Nornickel 2025 (sheet 138) 'Cost of metal sales' and 'Cost of other sales'.
+    A face that prints no gross profit (nature of expense) has no such block."""
+    n = 0
+    stops = {k for cut in cuts for k in (*cut.after, *cut.before)}
+    for cut in cuts:
+        main = by_section.get(cut.section)
+        if not cut.before or not cut.residual or main is None:
+            continue
+        swept_ids = {id(li) for li in main.rows}
+        for gi, total in enumerate(ordered):
+            if ((total.canonical_key or "") not in cut.before
+                    or (total.confidence.method or "") in ("residual", "")
+                    or getattr(total, "printed_in", None) is not PrintedIn.FACE):
+                continue
+            own = _row_values(total)
+            if not own:
+                continue
+            stmt, page = statement_of(total), _page_of_row(total)
+            block: list = []
+            for prev in reversed(ordered[:gi]):
+                if getattr(prev, "printed_in", None) is not PrintedIn.FACE:
+                    continue
+                pp = _page_of_row(prev)
+                if (statement_of(prev) not in (None, stmt) or pp is None or page is None
+                        or pp > page or page - pp > 1
+                        or (printings and _another_printing(total, prev, printings))):
+                    break
+                if (prev.canonical_key or "") in stops and (prev.confidence.method or "") not in (
+                        "residual", ""):
+                    break
+                block.append(prev)
+            block.reverse()
+            bound = [li for li in block if li.canonical_key
+                     and not li.canonical_key.startswith("engine_")
+                     and (li.confidence.method or "") not in ("residual", "")]
+            swept = [li for li in block if id(li) in swept_ids]
+            if not swept:
+                continue
+            run = [_row_values(li) for li in bound + swept]
+            if _run_adds_to(run, own, tolerant=False) != "exact":
+                continue
+            figured = [li for li in block if any(v != 0 for v in _row_values(li).values())]
+            opening_bound = any((li.canonical_key or "") == cut.opening for li in bound)
+            for li in swept:
+                vals = [v for v in _row_values(li).values() if v != 0]
+                if not vals:
+                    continue
+                if all(v < 0 for v in vals):
+                    key = cut.residual
+                elif (cut.opening and not opening_bound and figured and figured[0] is li
+                      and all(v > 0 for v in vals)):
+                    key = cut.opening
+                else:
+                    continue
+                main.rows = [r for r in main.rows if r is not li]
+                label, values = li.source_label, {c: str(v) for c, v in _row_values(li).items()}
+                main.components = [c for c in main.components
+                                   if not (c.get("source_row_label") == label
+                                           and c.get("value") == values)]
+                li.canonical_key = key
+                li.confidence.flags.append(f"residual_printed_above:{total.canonical_key}")
+                n += 1
+    if n:
+        ctx.log(f"residual:rows_above_a_bound_total moved={n}")
+    return n
+
+
+#: fix-all S5 (S5-07): the printed total of an income-and-expense face's INCOME block — 'INCOME',
+#: 'Total income (I)', 'III Total income (I + II)', 'Total revenues and other income' — its Schedule
+#: III number and its bracketed formula aside.
+_INCOME_BLOCK_TOTAL = re.compile(
+    r"^\W*(?:total\s+)?(?:incomes?|revenues?(?:\s+and\s+(?:other\s+)?income)?)\W*"
+    r"(?:[(（][^)）]*[)）]\W*)?$", re.IGNORECASE)
+#: The line an income row the sweep took for an operating cost goes to.
+_OTHER_INCOME_LINE = "is_pl__other_operating_income"
+
+
+def _rows_of_an_income_block(ordered: list, by_section: dict, statement_of, printings, ctx) -> int:
+    """fix-all S5 (S5-07) — AN INCOME ROW OF AN INCOME-AND-EXPENSE FACE IS NOT AN OPERATING COST.
+
+    A face that prints its income block and totals it ('INCOME', 'Total income (I)') before its
+    expenses heading says by layout that the rows above that total are income. A row of that block
+    the sweep put into the income statement's own residual (other operating expenses, spent as a
+    cost on a face that prints its costs unsigned) is moved to other operating income — only where
+    the block's bound rows and those rows add EXACTLY to the printed total in every column it
+    prints. MEASURED on ICTSI 2025 (sheet 96): 'Foreign exchange gain' 25,438,893 and 'Equity in
+    net income of joint ventures' 3,358,873, printed above 'INCOME' 3,336,755,466, were charged as
+    costs and profit before tax came out 57.6m short; Asian Paints 2025-26 (sheet 232) 'Revenue from
+    Sale of Products', '... of Services' and 'Other Operating Revenue' above 'Total Income (I)'."""
+    main = by_section.get("is_pl")
+    if main is None:
+        return 0
+    swept_ids = {id(li) for li in main.rows}
+    n = 0
+    for ti, total in enumerate(ordered):
+        if (getattr(total, "printed_in", None) is not PrintedIn.FACE
+                or (statement_of(total) or "") != "profit_and_loss"
+                or id(total) in swept_ids
+                or not _INCOME_BLOCK_TOTAL.match(strip_face_numbering(_label(total)))):
+            continue
+        own = _row_values(total)
+        if not own:
+            continue
+        page = _page_of_row(total)
+        block: list = []
+        for prev in reversed(ordered[:ti]):
+            pp = _page_of_row(prev)
+            if (getattr(prev, "printed_in", None) is not PrintedIn.FACE
+                    or statement_of(prev) not in (None, "profit_and_loss")
+                    or pp is None or page is None or pp > page or page - pp > 1
+                    or (printings and _another_printing(total, prev, printings))):
+                break
+            if prev.role in (LineRole.SUBTOTAL, LineRole.TOTAL) and _row_values(prev):
+                break
+            block.append(prev)
+        bound = [li for li in block if li.canonical_key
+                 and not li.canonical_key.startswith("engine_")
+                 and (li.confidence.method or "") not in ("residual", "")]
+        swept = [li for li in block if id(li) in swept_ids]
+        if not swept or _run_adds_to([_row_values(li) for li in bound + swept], own,
+                                     tolerant=True) is None:
+            continue
+        for li in swept:
+            main.rows = [r for r in main.rows if r is not li]
+            label, values = li.source_label, {c: str(v) for c, v in _row_values(li).items()}
+            main.components = [c for c in main.components
+                               if not (c.get("source_row_label") == label
+                                       and c.get("value") == values)]
+            li.canonical_key = _OTHER_INCOME_LINE
+            li.confidence.flags.append(f"residual_printed_in_income_block:{_label(total)[:40]}")
+            n += 1
+    if n:
+        ctx.log(f"residual:rows_of_an_income_block moved={n}")
+    return n
 
 
 #: The tax-charge lines a caption shape binds (``regex_hints``): they are printed between the
@@ -2422,6 +2831,7 @@ class ResidualStage:
         cuts = _read_cuts(framework)
         cut_of = _cut_of_rows(ordered, cuts, statement_of, printings or {})
         _release_tax_lines_below_the_profit(ordered, cut_of, ctx)
+        _income_lines_below_the_operating_profit(ordered, cut_of, cuts, ctx)
         cut_res: dict[str, _Residual] = {}
         for cut in cuts:
             main = by_section.get(cut.section)
@@ -2478,6 +2888,12 @@ class ResidualStage:
                              or r.id in sums_above or r.id in parts_below))
             if _OF_WHICH_PHRASE in terms.exclusions else set())
 
+        numbered = _numbered_blocks(ordered, closes_of, section_by_key, statement_of,
+                                    printings or {})
+        total_first = _total_first_sections(ordered, closes_of, statement_of, printings or {})
+        profit_figures = [_row_values(r) for r in ordered
+                          if (r.canonical_key or "") in _PROFIT_FOR_THE_YEAR
+                          and (r.confidence.method or "") not in ("residual", "")]
         swept = ineligible = unresolved = 0
         for idx, li in enumerate(ordered):
             if terms.require_unclaimed and li.canonical_key:
@@ -2526,33 +2942,48 @@ class ResidualStage:
                 li.confidence.flags.append("residual_ineligible:column years read as figures")
                 continue
             stmt = statement_of(li)
+            in_block = numbered.get(li.id)
+            lifted: frozenset = frozenset()
+            if in_block is not None and in_block[1] in ("leaf", "minority"):
+                # A leaf of a proven numbered block (`_numbered_blocks`) is a part whatever its
+                # enumeration, its breakdown parent or its caption's length say.
+                # Kaishan 2024 (sheet 123) prints the block's last leaf as '7.其他' 66,587,011.81,
+                # which the note-reference test took for a bare note number and a caption.
+                lifted = frozenset({"sub-enumerated component", "narrative row", _OF_WHICH_PHRASE,
+                                    "note-reference-only row"}
+                                   | ({_ATTRIBUTION_PHRASE} if in_block[1] == "minority"
+                                      else frozenset()))
             # Membership of a per-share BLOCK is tested at the per-share position in the ordering,
             # not after every other phrase: a bare "基本" is two characters, so the
             # note-reference-only catch-all matches it too, and a per-share row sent to review as an
             # unreadable caption tells the analyst to go and read a caption that was perfectly clear.
             # It is the same exclusion either way, so this only decides which reason is reported.
             reason = next((phrase for phrase, test in _EXCLUSIONS
-                           if phrase in terms.exclusions
+                           if phrase in terms.exclusions and phrase not in lifted
                            and not (phrase == _ATTRIBUTION_PHRASE
-                                    and (stmt or "") in _ATTRIBUTION_STATEMENTS_EXEMPT)
+                                    and ((stmt or "") in _ATTRIBUTION_STATEMENTS_EXEMPT
+                                         or ((stmt or "") == "balance_sheet"
+                                             and _EQUITY_ATTRIBUTABLE.match(_label(li)))))
                            and (test(li)
                                 or (phrase == _PER_SHARE_PHRASE and li.id in per_share)
                                 or (phrase == _OF_WHICH_PHRASE and li.id in broken_down))),
                           None)
-            if reason is None and li.id in sums_above:
+            if reason is None and in_block is not None and in_block[1] == "heading":
+                reason = "section subtotal"
+            if reason is None and li.id in sums_above and not lifted:
                 reason = "section subtotal"
             # lane C2 — A PARENT PRINTED ABOVE ITS PARTS (`_sums_of_the_rows_below`): the parent
             # is refused as the subtotal it is, and where a concept CLAIMED the parent, its parts
             # are the breakdown of a row the section already counts.
             if reason is None and li.id in parts_below:
                 reason = "section subtotal"
-            if (reason is None and li.id in part_of
+            if (reason is None and li.id in part_of and not lifted
                     and (by_id.get(part_of[li.id]) is not None
                          and by_id[part_of[li.id]].canonical_key)):
                 reason = _OF_WHICH_PHRASE if _OF_WHICH_PHRASE in terms.exclusions else None
-            if reason is None and li.id in parts_of_claimed:
+            if reason is None and li.id in parts_of_claimed and not lifted:
                 reason = _OF_WHICH_PHRASE
-            if reason is None and "narrative row" in terms.exclusions:
+            if reason is None and "narrative row" in terms.exclusions and not lifted:
                 if _below_closing_total(li, stmt):
                     reason = "narrative row"
             if reason is not None:
@@ -2568,11 +2999,21 @@ class ResidualStage:
                     idx, ordered, li, placeable_all, section_by_key,
                     subtotal_of, stmt, statement_of, closed_at, past_total, closed_bases)
 
-            section = self._section_of_row(idx, ordered, li, placeable, section_by_key,
-                                           subtotal_of, stmt, statement_of, closed_at, past_total,
-                                           closed_bases,
-                                           printings=printings, closed_above=closed_above,
-                                           siblings=siblings)
+            if in_block is None and li.id in total_first and total_first[li.id] in placeable:
+                in_block = (total_first[li.id], "placed")
+            if (in_block is None and (stmt or "") == "balance_sheet"
+                    and _EQUITY_ATTRIBUTABLE.match(_label(li))):
+                # The owners' equity is printed in the equity section, whichever total follows it.
+                equity = [s for s, (tok, st) in placeable.items()
+                          if tok == "equity" and st in (None, "balance_sheet")]
+                if len(equity) == 1:
+                    in_block = (equity[0], "leaf")
+            section = (in_block[0] if in_block is not None else
+                       self._section_of_row(idx, ordered, li, placeable, section_by_key,
+                                            subtotal_of, stmt, statement_of, closed_at, past_total,
+                                            closed_bases,
+                                            printings=printings, closed_above=closed_above,
+                                            siblings=siblings))
             target = by_section.get(section or "")
             # INTEGRATION: A RETAINED-PROFITS MOVEMENT THAT RESTATES THE YEAR'S PROFIT is not an
             # other adjustment: the line's formula already adds the profit for the year.
@@ -2679,6 +3120,19 @@ class ResidualStage:
                 li.confidence.flags.append(
                     "residual_ineligible:profit for the year carried into the OCI statement")
                 continue
+            # fix-all S5 (S5-06): …AND SO IS A ROW OF THE OCI SECTION WHOSE FIGURES ARE THE BOUND
+            # PROFIT FOR THE YEAR, in every column it prints (same basis and period), whatever its
+            # caption. Grupo Bimbo 2025 (sheet 13) opens its statement of comprehensive income with
+            # 'Consolidated net profit $' 12,946 / 14,043, the profit bound on sheet 12; swept into
+            # Other Equity & Reserves Adj it made total OCI 1,901 / 27,857 against -11,045 / 13,814.
+            if target.token == "other_comprehensive_income":
+                own = _row_values(li)
+                if own and any(v != 0 for v in own.values()) and any(
+                        all(p.get(c) == v for c, v in own.items()) for p in profit_figures):
+                    ineligible += 1
+                    li.confidence.flags.append(
+                        "residual_ineligible:profit for the year carried into the OCI statement")
+                    continue
             discontinued = _discontinued_part(idx, ordered, closers)
             if ("section subtotal" in terms.exclusions and not discontinued
                     and target.token == "other_comprehensive_income" and not opens_statement):
@@ -2762,6 +3216,8 @@ class ResidualStage:
                 li.confidence.flags.append("residual_literal_others_caption")
             swept += 1
 
+        _rows_above_a_bound_total(ordered, cuts, by_section, statement_of, printings or {}, ctx)
+        _rows_of_an_income_block(ordered, by_section, statement_of, printings or {}, ctx)
         for res in cut_res.values():
             if res.rows:
                 ctx.log(f"residual:itemised_below_cut({res.key}) components={len(res.components)} "
@@ -2835,7 +3291,12 @@ class ResidualStage:
         recognised banner — an income statement's, a continuation page's — has no structure but
         the subtotal its section runs up to.
         """
-        token = section_of_banner(li.section_hint) if li.section_hint else None
+        # fix-all S5 (S5-03): THE SECTION CAPTION MAPPING READ THE ROW IN (`mapping.section_of_row`:
+        # the section in force, then the banner). Press Metal 2025 (sheet 312) prints its two 'Loans
+        # and borrowings' rows under no liabilities banner the reader kept; the position pass read
+        # them in non-current and current liabilities by the totals that close their blocks, and
+        # the sweep, reading the bare banner, put 3,103,670 / 1,013,982 into equity's Other Reserves.
+        token = section_of_row(li)
         if token:
             for section, (sec_token, sec_stmt) in placeable.items():
                 if sec_token != token or (statement and sec_stmt != statement):
@@ -2875,11 +3336,24 @@ class ResidualStage:
             return (bool(own_bases) and bool(theirs) and not (own_bases & theirs)
                     and _page_of_row(row) != own_page)
 
+        # fix-all S5 (S5-10): A BALANCE-SHEET SECTION REACHED BY POSITION ENDS AT A TOTAL-SHAPED ROW
+        # no line bound. Ecopetrol 2025 (sheet 9) prints in Spanish, which the set does not read,
+        # and only 'Goodwill' bound: every row below 'Total activos no corrientes' and 'Total
+        # activos' — the liabilities and the equity — walked up to it and was swept into Other
+        # non-current assets (365,224 against 230,692 printed). A printed total the walk passes is
+        # the end of whatever section the bound row is in.
+        def _unbound_total(row) -> bool:
+            return ((statement or "") == "balance_sheet" and bool(_row_values(row))
+                    and (not row.canonical_key or row.canonical_key.startswith("engine_"))
+                    and _reads_as_total(row.source_label or "") is not None)
+
         above = li
         for nxt in ordered[idx + 1:]:
             if statement and statement_of(nxt) not in (None, statement):
                 break
             if _other_basis(nxt):
+                break
+            if _unbound_total(nxt):
                 break
             # lane C2: nor across into another printed statement (CEZ 2025: the income
             # statement's rows walked to the OCI total on the statement of comprehensive income).
@@ -2904,6 +3378,8 @@ class ResidualStage:
             if _other_basis(prev):
                 break
             if printings is not None and _another_printing(li, prev, printings):
+                break
+            if _unbound_total(prev):
                 break
             section = section_by_key.get(prev.canonical_key or "")
             if section and section in placeable:

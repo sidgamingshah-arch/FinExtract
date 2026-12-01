@@ -201,13 +201,18 @@ def test_the_shipped_set_declares_the_three_cuts():
     from tests.face_row_harness import SEED
 
     sweep = json.loads(SEED.read_text(encoding="utf-8"))["residual_framework"]["sweep"]
-    afters = [tuple(c["after"]) for c in sweep["position_cuts"]]
+    afters = [tuple(c["after"]) for c in sweep["position_cuts"] if c.get("after")]
     assert len(afters) == 3
     assert any("is_pl__net_operating_profit" in a for a in afters)
     assert any("is_pl__profit_loss_before_tax" in a for a in afters)
     below_op = next(c for c in sweep["position_cuts"]
-                    if "is_pl__net_operating_profit" in c["after"])
+                    if "is_pl__net_operating_profit" in (c.get("after") or ()))
     assert below_op["residual"] == "is_pl__other_non_operating_inc_exp"
+    # fix-all S5 (S5-01): and one cut that ENDS at the bound gross profit.
+    befores = [c for c in sweep["position_cuts"] if c.get("before")]
+    assert [c["before"] for c in befores] == [["is_pl__gross_profit"]]
+    assert befores[0]["residual"] == "is_pl__cost_of_sales"
+    assert befores[0]["opening"] == "sub__face_principal_revenue"
 
 
 def test_a_current_period_tax_row_binds_the_current_tax_line():
