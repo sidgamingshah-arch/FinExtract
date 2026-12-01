@@ -127,7 +127,7 @@ class ExtractStage:
         if doc.fmt == DocFormat.PDF and ctx.raw_bytes:
             from app.services.pdf_extract import extract_pdf
 
-            from app.services.row_reconstruct import enumerated_rows, us_10k_rows
+            from app.services.row_reconstruct import enumerated_rows, mirrored_pages, us_10k_rows
 
             _defer_page_scope(self, doc, ctx)
 
@@ -135,7 +135,7 @@ class ExtractStage:
             # column-heading lines (`services.regime`; both decided in classify). No other filing
             # reads either way.
             with enumerated_rows(bool(getattr(ctx, "indian_filing", False))), \
-                    us_10k_rows(bool(getattr(ctx, "us_10k_filing", False))):
+                    us_10k_rows(bool(getattr(ctx, "us_10k_filing", False))), mirrored_pages():
                 extract_pdf(ctx.raw_bytes, doc, ctx, scope=scope, normalisation=normalisation)
             _transpose_equity_matrix(doc, ctx)
             return doc

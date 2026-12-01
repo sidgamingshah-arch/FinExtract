@@ -641,7 +641,11 @@ def make_named_running_header_pdf() -> bytes:
         ("Notes to the Financial Statements",
          [("Note 16: Trade and other receivables", "", ""),
           ("Trade receivables", "", "3,410")]),
-        ("Corporate Information", [("Registered office", "", "")]),
+        # A notes page, not a page that prints next to nothing: a bare page after the notes
+        # ("Corporate Information" over one caption) ends them (`classify._notes_end_at_a_bare_
+        # page`), and the header must be printed on three of the pages that are read.
+        ("Notes to the Financial Statements (continued)",
+         [("Trade receivables are due within 30 days of invoice.", "", "")]),
         ("Five Year Financial Summary", [("Revenue", "", "9,000")]),
     ]):
         header(page_no, with_amount=(page_no == 0))

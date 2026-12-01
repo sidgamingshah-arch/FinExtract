@@ -9574,11 +9574,28 @@ def _without_line_codes(words: list[Word], fmt=None, log=None,
 # the side whose captions the rulebook knows more often is read, set where the other one was printed
 # (its own source box kept for provenance), and the other side is dropped.
 _MIRROR_MIN_ROWS = 5
+# How far a later page's caption and figure columns may lie from a mirrored page's for it to be read
+# the same way (`_mirror_captions`), as a fraction of the page width.
+_MIRROR_SAME_GEOMETRY = 0.03
+# The pages of this document read mirrored, by statement: (page index, right caption x0, figures'
+# right edge) of the last one. Set per document by `mirrored_pages`.
+_MIRRORED: ContextVar[dict | None] = ContextVar("mirrored_pages", default=None)
+
+
+@contextmanager
+def mirrored_pages():
+    """Remember, for one document, which statement pages were read with their right-hand captions
+    (`_mirror_captions`), so that a page continuing one of them is read the same way."""
+    token = _MIRRORED.set({})
+    try:
+        yield
+    finally:
+        _MIRRORED.reset(token)
 
 
 def _mirror_captions(words: list[Word], fmt=None, known: frozenset[str] = frozenset(),
                      steps: tuple[tuple[str, object], ...] = (), log=None,
-                     page_index: int | None = None) -> list[Word]:
+                     page_index: int | None = None, statement: str | None = None) -> list[Word]:
     from app.services.mapping import normalize_label
 
     rows = _group_rows(words, _line_tol(words)) if words else []
@@ -9614,11 +9631,25 @@ def _mirror_captions(words: list[Word], fmt=None, known: frozenset[str] = frozen
     def score(group):
         return sum(1 for ws in group if normalize_label(apply_pipeline(_join_words(ws), steps)) in known)
     left_hits = score([l for l, _r in both]); right_hits = score([r for _l, r in both])
-    if right_hits <= left_hits:
+    rx0 = _median([min(w.bbox.x0 for w in r) for _l, r in both])
+    memory = _MIRRORED.get()
+    before = (memory or {}).get(statement) if statement else None
+    # A PAGE THAT CONTINUES A MIRRORED PAGE OF THE SAME STATEMENT, with its caption and figure
+    # columns where that page had them, is read the same way when its own captions do not decide
+    # it: Astra's cash flow goes on to sheet 432, whose rows ("Arus kas bersih yang digunakan untuk
+    # aktivitas pendanaan" | … | "Net cash flows used in financing activities") the rulebook knows
+    # on neither side by exact caption (0 = 0), so the Indonesian side was read and the financing
+    # total and the cash balances were not found.
+    carried = (right_hits == left_hits and before is not None and page_index is not None
+               and 0 < page_index - before[0] <= 2
+               and abs(rx0 - before[1]) <= _MIRROR_SAME_GEOMETRY
+               and abs(v1 - before[2]) <= _MIRROR_SAME_GEOMETRY)
+    if right_hits <= left_hits and not carried:
         return words
+    if memory is not None and statement and page_index is not None:
+        memory[statement] = (page_index, rx0, v1)
     # Read the right-hand captions, set at the left caption column's edge.
     lx0 = _median([min(w.bbox.x0 for w in l) for l, _r in both])
-    rx0 = _median([min(w.bbox.x0 for w in r) for _l, r in both])
     limit = edge
     out: list[Word] = []
     moved = 0
@@ -9634,7 +9665,14 @@ def _mirror_captions(words: list[Word], fmt=None, known: frozenset[str] = frozen
         squeeze = 1.0
         if span1 > limit and span1 - lx0 > 0:
             squeeze = max(0.05, (limit - lx0) / (span1 - lx0))
-        for w in right:
+        # A FIGURE INSIDE THE MOVED CAPTION IS CAPTION TEXT, not a value: "Fixed assets, net of
+        # accumulated depreciation and impairment of 4,899" (Astra sheet 426). Moved with the
+        # caption it would stand as a third value column; it is left out, the caption read without it.
+        worded = False
+        for w in sorted(right, key=lambda w: w.bbox.x0):
+            if worded and _is_money_like(w.text, fmt):
+                continue
+            worded = worded or bool(re.search(r"[^\W\d_]{2,}", w.text))
             x0 = lx0 + (w.bbox.x0 + shift - lx0) * squeeze
             x1 = lx0 + (w.bbox.x1 + shift - lx0) * squeeze
             out.append(Word(text=w.text, bbox=BBox(x0=x0, y0=w.bbox.y0, x1=max(x1, x0 + 1e-4), y1=w.bbox.y1),
@@ -9642,7 +9680,8 @@ def _mirror_captions(words: list[Word], fmt=None, known: frozenset[str] = frozen
             moved += 1
         out.extend(keep)
     if log:
-        log(f"extract:page={page_index}:mirror_captions(right_side,{right_hits}>{left_hits},{moved}_words)")
+        how = "carried" if carried and right_hits <= left_hits else f"{right_hits}>{left_hits}"
+        log(f"extract:page={page_index}:mirror_captions(right_side,{how},{moved}_words)")
     return out
 
 
@@ -9851,7 +9890,7 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
     unit_signals = _unit_signals(scope)
     if on_face and known_captions:
         words = _mirror_captions(words, number_format, known_captions, steps, log=log,
-                                 page_index=page_index)
+                                 page_index=page_index, statement=statement)
 
     matrix, names = _maybe_matrix(words, statement=statement, fmt=number_format,
                                   page_fold=page_fold)

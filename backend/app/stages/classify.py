@@ -735,7 +735,7 @@ def _running_text_share(lines: list[dict]) -> float:
 
 
 def _a_run_ends_where_its_figures_end(pages: list, cache: list, spreads: dict | None = None,
-                                      log=None) -> int:
+                                      log=None, notes_from: int | None = None) -> int:
     """The pages a FACE run carries past its last figures are not the statement's. Returns how many.
 
     An untitled page after a statement inherits it (the per-page loop's `current`), and that is
@@ -747,7 +747,8 @@ def _a_run_ends_where_its_figures_end(pages: list, cache: list, spreads: dict | 
     running text. Read from the end of the run backwards, so a run is cut only at its tail: a
     titled page without figures whose figures are overleaf (Changjiang 127) keeps them, and a
     page that prints its title is never blank. A blank page becomes other; a prose page the notes
-    when the notes follow it, other when they do not."""
+    when the notes follow it, other when they do not — or when it is printed before the first page
+    of the notes the face pages name (`_notes_end_where_their_page_range_ends`)."""
     spreads = spreads or {}
     cut = 0
     i, n = 0, len(pages)
@@ -777,7 +778,9 @@ def _a_run_ends_where_its_figures_end(pages: list, cache: list, spreads: dict | 
             follows = pages[k + 1] if k + 1 < n else None
             notes_next = (follows is not None and follows.kind is PageKind.NOTES
                           and follows.index == page.index + 1)
-            page.kind = PageKind.NOTES if how == "prose" and notes_next else PageKind.OTHER
+            before_range = notes_from is not None and page.index < notes_from
+            page.kind = (PageKind.NOTES if how == "prose" and notes_next and not before_range
+                         else PageKind.OTHER)
             page.statement = None
             page.scope = None
             page.scope_columns = []
@@ -823,6 +826,16 @@ class PageFeat:
     numeric_density: float = 0.0
     # A contents page: headed so, or naming three statements or more (`_features`).
     contents: bool = False
+    # A contents page of a set of statements: two rows or more naming a statement beside a page
+    # number, no amount (`_a_statements_contents_page`); or a list of page references.
+    statement_contents: bool = False
+    # The page's printed folio as a number, when it prints one (`_printed_folio`).
+    folio: int | None = None
+    # The title zone's first lines as running-header keys, digits folded (`_header_key`).
+    header_keys: tuple = ()
+    # The page's body lines (folio left out) as keys, and which of them are long (`_bare_pages`).
+    body_keys: tuple = ()
+    long_body_keys: tuple = ()
     # A section that follows the notes names itself here (`_LATE_BACKMATTER`, `_AFTER_THE_NOTES`).
     late_backmatter: bool = False
     # The notes' running header is printed on this page (`_NOTES_HEADER`).
@@ -1828,6 +1841,20 @@ def _scope_of(title: str | None, lines: list[dict], page_h: float,
                and not _on_a_figure_row(l, lines) for l in lines):
             _why(why, "band")
             return "mixed", ["consolidated", "company"]
+    if scope is None and title and len(cols) == 1 and len(head_cols) == 1:
+        # …or a column heading naming that one entity, wrapped over lines with "total" in the
+        # same column: "Total / consolidated / equity" over Petrobras's equity statement (sheet 6).
+        # `_heads_its_row` refuses its middle line, because the other headings ("Profit Reserves",
+        # "earnings") sit on its baseline; stacked with "total" it is the total column's heading.
+        for l in top:
+            if _entity_column(l.get("text") or "") != cols[0]:
+                continue
+            size = float(l.get("size") or 9.0)
+            stack = [o for o in top if _x_overlap(o, l)
+                     and abs(float(o.get("y", 0.0)) - float(l.get("y", 0.0))) <= 2.5 * size]
+            if any(re.search(r"\btotal\b", o.get("text") or "", re.I) for o in stack):
+                scope, rule = cols[0], "stacked_heading"
+                break
     if scope is None and title:
         # …or a block heading with its year ANYWHERE on the page: Singtel turns its Group equity
         # statement sideways and heads each year's block "Group - 2026" (sheets 147-148), which the
@@ -2633,9 +2660,14 @@ def _features(index: int, lines: list[dict], page_h: float, text: str, *,
 
     # …also when the banner is set over two lines with a margin tab between them ("NOTES TO THE" /
     # "Overview" / "FINANCIAL STATEMENTS", Singtel's notes): the title-block join reads it whole.
-    f.notes_banner = any(re.search(p, t, re.I) for p in _NOTES_BANNER
+    # NOT A SENTENCE THAT CITES THE NOTES: "… in accordance with Note 4. and Note 5. of the Notes
+    # to the Consolidated Financial Statements" (ČEZ's EU taxonomy annex, sheet 433) is prose about
+    # the notes, printed in a title zone (`_A_CITATION`).
+    f.notes_banner = any(not _A_CITATION.search(t[:m.start()][-40:])
+                         for p in _NOTES_BANNER
                          for t in [joined] + [c["text"] for c in
-                                              _block_title_candidates(zone, lines, page_h)])
+                                              _block_title_candidates(zone, lines, page_h)]
+                         for m in re.finditer(p, t, re.I))
     # THE FOLIO IS NOT A NOTE NUMBER. `_NUMBERED_HEADING` is searched over the page's text with its
     # lines joined, so a folio printed on a line of its own and followed by the running footer
     # read as one: "66\nVIVO ENERGY MAURITIUS LIMITED" is "66 VIVO…" to the pattern, and it fired
@@ -2675,6 +2707,18 @@ def _features(index: int, lines: list[dict], page_h: float, text: str, *,
     f.appendix = _appendix_heading(lines, page_h)
     f.cites = _appendices_cited(text)
     f.blank = _blank_or_prose(lines, page_h) == "blank"
+    f.statement_contents = _a_statements_contents_page(lines) or _a_list_of_page_references(lines)
+    folio = _printed_folio(printed, page_h)
+    try:
+        f.folio = int(str(folio or "").split("|")[0].strip())
+    except ValueError:
+        f.folio = None
+    f.header_keys = tuple(k for k in (_header_key(t) for t in f.title_lines[:3]) if k)
+    body_lines = [line["text"] for line in lines
+                  if line["text"].strip() and _folio_line(line, page_h) is None]
+    f.body_keys = tuple(_line_key(t) for t in body_lines)
+    f.long_body_keys = tuple(_line_key(t) for t in body_lines
+                             if len(_HAN_CHAR.findall(t)) >= 8 or len(t.split()) >= 6)
     f.backmatter = bool(_BACKMATTER.search(joined))
     # A section's own heading names it on any page; the running text of the title zone only on a
     # page that is not itself a note's — "… described in the Sustainability Statement chapter" is
@@ -2688,7 +2732,14 @@ def _features(index: int, lines: list[dict], page_h: float, text: str, *,
             for t in (headings, headings.replace("\n", " ")))
         or (not f.note_heading and not f.note_one
             and any(rx.search(t) for rx in (_LATE_BACKMATTER, _AFTER_THE_NOTES)
-                    for t in (every, every.replace("\n", " ")))))
+                    for t in (every, every.replace("\n", " "))))
+        # …or its DISPLAY HEADING does, set over lines or pushed below the title zone
+        # (`_display_heading_names_a_late_section`)…
+        or _display_heading_names_a_late_section(lines, page_h)
+        # …or the section says it is not audited: "(part of the Annual review – not audited)"
+        # (Novo Nordisk, sheets 113-115). The notes are audited.
+        or any(_NOT_AUDITED.search(t) for t in f.title_lines
+               if _looks_like_heading(t) or t.strip().startswith("(") or len(t.split()) <= 8))
     f.notes_header = any(re.search(p, t, re.I) for p in _NOTES_HEADER
                          for t in [joined] + [c["text"] for c in
                                               _block_title_candidates(zone, lines, page_h)])
@@ -2929,6 +2980,64 @@ def _period_band(lines: list[dict], height: float) -> frozenset[str]:
                      and _PERIOD_HEADING.search(line.get("text") or ""))
 
 
+_FOOTNOTE_MARK = re.compile(r"\((\d{1,2})\)\s*$")
+_FOOTNOTE_HEADING = re.compile(r"^\s*\((\d{1,2})\)\s+\S")
+
+
+def _caption_and_figures(lines: list[dict], tol: float = 1.5) -> list[tuple[str, str]]:
+    """Each printed row as ``(caption, figures)``: the lines at one height left to right, the ones
+    with letters joined as the caption, the rest as the figures with every space removed (so
+    "2 065  2 157" and "2 065 2 157" read alike)."""
+    rows: list[tuple[float, list[dict]]] = []
+    for line in sorted(lines, key=lambda l: float(l.get("y", 0.0))):
+        y = float(line.get("y", 0.0))
+        if rows and abs(rows[-1][0] - y) <= tol:
+            rows[-1][1].append(line)
+        else:
+            rows.append((y, [line]))
+    out = []
+    for _y, row in rows:
+        row.sort(key=lambda l: float(l.get("x0", l.get("x", 0.0)) or 0.0))
+        cap = " ".join(l["text"].strip() for l in row if _LETTERS.search(l["text"] or ""))
+        figs = "".join("".join(l["text"].split()) for l in row
+                       if not _LETTERS.search(l["text"] or ""))
+        out.append((cap, figs))
+    return out
+
+
+_LETTERS = re.compile(r"[^\W\d_]")
+
+
+def _breaks_down_rows_of(right: list[dict], left: list[dict]) -> bool:
+    """Whether a spread's right half is the BREAKDOWN of rows of its left half, printed beside it:
+    Nokia's cash flow (sheet 202) prints "Adjustments, total(1)" and "Change in net working
+    capital(2)" on the left, and on the right two tables headed "(1) Adjustments" and "(2) Change
+    in net working capital", each closing with a "Total" row equal in every column to that row.
+    Read as the statement's continuation, their rows were counted in operating cash flow a second
+    time. Every table on the right must close so (one at least), under a heading that repeats the
+    left row's footnote marker. A real continuation (Novo Nordisk sheet 83, the financing
+    activities) has no such total."""
+    marked = {}
+    for cap, figs in _caption_and_figures(left):
+        m = _FOOTNOTE_MARK.search(cap)
+        if m and figs:
+            marked.setdefault(m.group(1), set()).add(figs)
+    if not marked:
+        return False
+    heading, matched, totals = None, 0, 0
+    for cap, figs in _caption_and_figures(right):
+        h = _FOOTNOTE_HEADING.match(cap)
+        if h and not figs:
+            heading = h.group(1)
+            continue
+        if re.fullmatch(r"\s*total\s*", cap, re.I) and figs:
+            totals += 1
+            if heading is not None and figs in marked.get(heading, set()):
+                matched += 1
+            heading = None
+    return totals >= 1 and matched == totals
+
+
 def _continue_on_the_facing_half(pages: list, feats: list, cache: list, spreads: dict,
                                  log=None) -> int:
     """THE RIGHT HALF OF A SPREAD CONTINUES ITS LEFT HALF'S STATEMENT when it prints the same
@@ -2966,6 +3075,10 @@ def _continue_on_the_facing_half(pages: list, feats: list, cache: list, spreads:
             continue
         lines, height = cache[pos + 1]
         if _opens_with_note_heading(lines):
+            continue
+        if _breaks_down_rows_of(lines, cache[pos][0]):
+            if log:
+                log(f"classify:page={right.index}R:breakdown_of_facing_rows(kept {right.kind.value})")
             continue
         band = _period_band(lines, height)
         if spreads[left.index][3:4] == ("tables",):
@@ -3769,6 +3882,275 @@ def _a_statement_starts_with_its_title(path: list[str], feats: list, *, log=None
     return out
 
 
+# A banner match that follows one of these is a sentence citing the notes, not their banner.
+_A_CITATION = re.compile(
+    r"(?:\b(?:of|in|see|with|per|under|refer(?:red)?\s+to)\s+(?:the\s+)?"
+    r"|\bnotes?\s+\d+[.,]?\s+(?:of\s+the\s+)?)$", re.I)
+_NOT_AUDITED = re.compile(r"\bnot\s+audited\b|\bunaudited\b", re.I)
+_STATEMENT_WORDS = re.compile(
+    r"statements?\s+of\s+(?:financial\s+position|profit|comprehensive|cash|changes)"
+    r"|balance\s+sheet|income\s+statement|cash\s+flows?\s+statement|changes\s+in\s+equity"
+    r"|profit\s+(?:or|and)\s+loss", re.I)
+# "The notes on pages 188 to 250 are an integral part of these financial statements."
+_NOTES_PAGE_RANGE = re.compile(
+    r"(?:notes?|disclosures)\b[^.]{0,80}?\bpages?\s+(\d{1,3})\s*(?:to|-|–|—|through)\s*(\d{1,3})\b"
+    r"[^.]{0,40}?(?:\bintegral\b|\bform(?:s|ing)?\s+(?:an?\s+)?(?:integral\s+)?part\b"
+    r"|\bare\s+part\b)", re.I | re.S)
+_BARE_BODY_LINES = 4
+
+
+def _line_key(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"\d+", "#", (text or "").strip().lower()))
+
+
+def _header_key(text: str) -> str | None:
+    """A title-zone line as a running-header key (digits folded), or None for a line too short to
+    be one: three letters at least, or a folio-like "- # -"."""
+    k = _line_key(text)
+    return k if len(re.findall(r"[a-z\u3400-\u9fff]", k)) >= 3 \
+        or re.fullmatch(r"[-–—\s]*#[-–—\s]*", k) else None
+
+
+def _display_heading_names_a_late_section(lines: list[dict], page_h: float) -> bool:
+    """A section heading set in DISPLAY TYPE — at least 1.8x the page's median size, in the top half
+    — names a section printed after the notes. Read whole, its lines of the same size joined:
+    AstraZeneca's "Sustainability / Statement" (45 pt, sheet 205) has its contents list between
+    its two lines in reading order, and Nornickel's "Glossary" (36 pt, sheet 173) is printed below
+    a title zone its tab strip fills. It only feeds `late_backmatter`, which only ends a notes run
+    that has started."""
+    sizes = sorted(float(l.get("size") or 0.0) for l in lines if l.get("size"))
+    if not sizes:
+        return False
+    med = sizes[len(sizes) // 2]
+    big = [l for l in lines if float(l.get("size") or 0.0) >= 1.8 * med
+           and float(l.get("y", 0.0)) <= 0.5 * (page_h or 1.0)]
+    if not big:
+        return False
+    runs, cur = [], [big[0]]
+    for a, b in zip(big, big[1:]):
+        if abs(float(a["size"]) - float(b["size"])) <= 0.5 \
+                and float(b["y"]) - float(a["y"]) <= 2.2 * float(a["size"]):
+            cur.append(b)
+        else:
+            runs.append(cur)
+            cur = [b]
+    runs.append(cur)
+    return any(rx.search(" ".join(l["text"].strip() for l in run))
+               for run in runs for rx in (_LATE_BACKMATTER, _AFTER_THE_NOTES))
+
+
+def _a_statements_contents_page(lines: list[dict], tol: float = 1.5) -> bool:
+    """A contents page of a set of statements: two rows or more that name a statement beside a page
+    number ("109: Statement of Profit or Loss", "281 balance sheet"), and no amount anywhere."""
+    if any(_AMOUNT_LINE.search(l["text"]) or _DOT_GROUPED.search(l["text"]) for l in lines):
+        return False
+    hits = 0
+    for _y, t in _rows_of(sorted(lines, key=lambda l: float(l.get("y", 0.0))), tol):
+        if _STATEMENT_WORDS.search(t) and re.search(r"(?:^|\s)\d{1,3}(?::|\s|$)", t):
+            hits += 1
+    return hits >= 2
+
+
+def _bare_pages(feats: list) -> list[bool]:
+    """Which pages are BARE: blank (`_blank_or_prose`), with at most `_BARE_BODY_LINES` body lines
+    once the lines repeated on the three pages either side (running header and footer) are left
+    out, none of them long, and no note heading, notes banner or notes header. A CAS "not
+    applicable" page is blank but prints its note's long heading (Sun Create 152-164), so it is not
+    bare."""
+    out = []
+    n = len(feats)
+    for k, f in enumerate(feats):
+        if not getattr(f, "blank", False) or f.note_heading or f.note_one \
+                or f.notes_banner or f.notes_header:
+            out.append(False)
+            continue
+        near = set()
+        for q in range(max(0, k - 3), min(n, k + 4)):
+            if feats[q].index != f.index:
+                near.update(feats[q].body_keys)
+        body = [b for b in f.body_keys if b not in near]
+        long = [b for b in f.long_body_keys if b not in near]
+        out.append(len(body) <= _BARE_BODY_LINES and not long)
+    return out
+
+
+def _notes_end_where_their_page_range_ends(path: list[str], feats: list, texts: list[str], *,
+                                           log=None) -> tuple[list[str], int | None]:
+    """THE NOTES ARE WHERE THE FACE PAGES SAY THEY ARE: "The notes and disclosures on pages 188 to
+    250 are an integral part of these financial statements" (CLP, every face page). Read through
+    the filing's folio offset — the most common folio minus sheet among the pages inside the range
+    — the range is a span of sheets. Used only when 80% of those sheets are already notes. Then the
+    notes pages after it, up to the next face, are other (CLP's Scheme of Control Statement, sheets
+    233-235), and so are notes pages between the face and its start that print no notes banner
+    (Singtel's cash-flow footnotes, sheets 153-154). Skipped on a spread filing, whose sheets carry
+    two folios. Returns the path and the first sheet of the range (for `_a_run_ends_where_its_
+    figures_end`), or None."""
+    if _FACE not in path or not feats or len(feats) != len(path):
+        return path, None
+    sheets = [f.index for f in feats]
+    if len(sheets) - len(set(sheets)) > 0.2 * len(set(sheets)):
+        return path, None
+    out = list(path)
+    seen, starts, moved = set(), [], []
+    for k, st in enumerate(path):
+        if st != _FACE or k >= len(texts):
+            continue
+        for m in _NOTES_PAGE_RANGE.finditer(re.sub(r"\s+", " ", texts[k] or "")):
+            a, b = int(m.group(1)), int(m.group(2))
+            if a >= b or (a, b) in seen:
+                continue
+            seen.add((a, b))
+            near = [f.folio - f.index for f in feats if f.folio is not None and a <= f.folio <= b]
+            if not near:
+                continue
+            off = max(set(near), key=near.count)
+            lo, hi = a - off, b - off
+            idx = [j for j, f in enumerate(feats) if lo <= f.index <= hi]
+            if not idx or feats[k].index >= lo:
+                continue
+            if sum(1 for j in idx if path[j] == _NOTES) < 0.8 * len(idx):
+                continue
+            starts.append(lo)
+            j = max(idx) + 1
+            while j < len(path) and path[j] != _FACE:
+                if out[j] == _NOTES:
+                    out[j] = _POST
+                    moved.append(j)
+                j += 1
+            j = min(idx) - 1
+            while j > k and path[j] != _FACE:
+                if out[j] == _NOTES and not feats[j].notes_banner:
+                    out[j] = _POST
+                    moved.append(j)
+                j -= 1
+            if log:
+                log(f"classify:notes_page_range={a}-{b} sheets {lo}-{hi}")
+    if moved and log:
+        labels = _unit_labels(path, feats)
+        log("classify:notes_outside_their_page_range=" + ",".join(labels[j] for j in sorted(moved))
+            + "->other")
+    return out, (min(starts) if starts else None)
+
+
+def _notes_end_at_a_bare_page(path: list[str], feats: list, *, log=None) -> list[str]:
+    """THE NOTES DO NOT RUN ON ACROSS A BARE PAGE (`_bare_pages`) unless the page after it resumes
+    them — its notes banner or header, or note numbers that continue the run's. A blank page and
+    then Nestlé's list of group companies (sheets 89-103), Delta's attachment marker (sheet 353),
+    Sasol's 'OTHER' divider (sheet 135) end the notes; the bare page is other."""
+    if _FACE not in path or not feats or len(feats) != len(path):
+        return path
+    bare = _bare_pages(feats)
+    first = path.index(_FACE)
+    out, moved = list(path), []
+    n, k = len(path), first + 1
+    while k < n:
+        if path[k] != _NOTES or not bare[k]:
+            k += 1
+            continue
+        j = k + 1
+        while j < n and bare[j]:
+            j += 1
+        before = [x for q in range(max(first, k - 12), k) if path[q] == _NOTES
+                  for x in (feats[q].note_numbers or [])]
+        if j < n and path[j] != _NOTES:
+            for q in range(k, j):
+                if out[q] == _NOTES:
+                    out[q] = _POST
+                    moved.append(q)
+            k = j
+            continue
+        resumes = j < n and (feats[j].notes_banner or feats[j].notes_header
+                             or (feats[j].note_numbers and before
+                                 and min(feats[j].note_numbers) >= max(before)))
+        if resumes:
+            k = j
+            continue
+        e = k
+        while e < n and path[e] == _NOTES:
+            out[e] = _POST
+            moved.append(e)
+            e += 1
+        k = e
+    if moved and log:
+        labels = _unit_labels(path, feats)
+        log("classify:notes_end_at_a_bare_page=" + ",".join(labels[j] for j in moved) + "->other")
+    return out
+
+
+def _a_later_sets_contents_is_not_a_note(path: list[str], feats: list, *, log=None) -> list[str]:
+    """THE CONTENTS OR COVER PAGE OF A LATER SET OF STATEMENTS IS NOT A NOTE: a notes page directly
+    before a titled face page, past the first face, that lists statements beside page numbers and
+    prints no amount (`statement_contents`) — Ahold Delhaize's divider "parent company financial
+    statements" (sheet 279), LVMH's contents of the parent company statements (416) — is other,
+    and so is a blank page between it and the face (LVMH 417)."""
+    if _FACE not in path or not feats or len(feats) != len(path):
+        return path
+    first = path.index(_FACE)
+    out, moved = list(path), []
+    for k in range(first + 1, len(path) - 1):
+        if path[k] != _NOTES:
+            continue
+        nxt = k + 1
+        while nxt < len(path) and getattr(feats[nxt], "blank", False) and path[nxt] != _FACE:
+            nxt += 1
+        if nxt >= len(path) or path[nxt] != _FACE or not feats[nxt].strong_title:
+            continue
+        if feats[k].statement_contents or feats[k].contents:
+            for q in range(k, nxt):
+                if out[q] != _POST:
+                    out[q] = _POST
+                    moved.append(q)
+    if moved and log:
+        labels = _unit_labels(path, feats)
+        log("classify:a_later_sets_contents=" + ",".join(labels[j] for j in moved) + "->other")
+    return out
+
+
+def _the_last_note_runs_under_its_header(path: list[str], feats: list, *, log=None
+                                         ) -> list[str]:
+    """THE LAST PAGES OF THE LAST NOTE ARE NOTES while they print the run's running header: Atlas
+    Copco's parent notes are numbered "A17." … "A22.", which no note-heading rule reads, so sheets
+    160-162 carry no note evidence but print "FINANCIAL STATEMENTS – NOTES" as every notes page
+    does. The header is one printed on at least 3 of the run's last 4 pages, and not the filing's
+    document-wide header: printed on fewer than half of the pages before the first statement. Up
+    to a page that is back matter or titled."""
+    if _FACE not in path or not feats or len(feats) != len(path):
+        return path
+    first = path.index(_FACE)
+    front: dict[str, int] = {}
+    for q in range(first):
+        for h in set(feats[q].header_keys):
+            front[h] = front.get(h, 0) + 1
+    out, moved = list(path), []
+    n = len(path)
+    for k in range(first + 1, n - 1):
+        if path[k] != _NOTES or path[k + 1] not in (_PRE, _POST):
+            continue
+        run = [q for q in range(max(first + 1, k - 3), k + 1) if path[q] == _NOTES]
+        if len(run) < 3:
+            continue
+        counts: dict[str, int] = {}
+        for q in run:
+            for h in set(feats[q].header_keys):
+                counts[h] = counts.get(h, 0) + 1
+        heads = {h for h, c in counts.items() if c >= max(3, len(run) - 1)
+                 and (not front.get(h) or front[h] < 0.5 * first)}
+        if not heads:
+            continue
+        j = k + 1
+        while j < n and path[j] in (_PRE, _POST) and heads <= set(feats[j].header_keys) \
+                and not feats[j].late_backmatter and not feats[j].strong_title \
+                and not feats[j].backmatter:
+            out[j] = _NOTES
+            moved.append(j)
+            j += 1
+    if moved and log:
+        labels = _unit_labels(path, feats)
+        log("classify:the_last_note_runs_under_its_header=" + ",".join(labels[j] for j in moved)
+            + "->notes")
+    return out
+
+
 def _decode(feats: list[PageFeat]) -> tuple[list[str], list[float]]:
     """Viterbi over the page sequence. Returns the state path and each page's decode MARGIN — how
     much better the chosen state was than the runner-up, which is a measured confidence rather than
@@ -3888,6 +4270,23 @@ def dump_review(doc: DocumentModel) -> str:
 # count (Hyperstrong 146: 0.02 by figures alone, 0.72 with its 92 dash cells).
 _CONTINUATION_DENSITY = 0.10
 _NIL_CELL = frozenset({"-", "–", "—"})
+
+
+_ZH_CHAPTER_HEADING = re.compile(r"^\s*[一二三四五六七八九十]{1,3}[、.．]\s*[\u3400-\u9fff]{4,}")
+
+
+def _above_a_notes_chapter(lines: list[dict], page_h: float) -> list[dict] | None:
+    """The lines above a notes chapter heading ("三、公司基本情况") printed part way down the page and
+    set LARGER than the page's table type, or None. The size tells the chapter heading from a row
+    of the statement that is numbered the same way ("四、本期期末余额", Crystal Optech sheet 116)."""
+    sizes = sorted(float(l.get("size") or 0.0) for l in lines)
+    med = sizes[len(sizes) // 2] if sizes else 0.0
+    for m, l in enumerate(lines):
+        if float(l.get("y", 0.0)) > 0.15 * (page_h or 1.0) \
+                and float(l.get("size") or 0.0) > 1.15 * med \
+                and _ZH_CHAPTER_HEADING.match(l.get("text") or ""):
+            return lines[:m] if m else None
+    return None
 
 
 def _figure_share(lines: list[dict], page_h: float) -> float:
@@ -4083,7 +4482,18 @@ class ClassifyStage:
                and consecutive(first_notes - 1, k)
                and not getattr(feats[k], "matched_title", None)
                and not getattr(feats[k], "narrative", False)
-               and _table_not_prose(*cache[k]) and opens_as_a_note(k) is None):
+               and opens_as_a_note(k) is None):
+            # A PAGE THAT ENDS THE STATEMENT AND OPENS THE NOTES part way down (Kaishan sheet 139:
+            # the company equity statement's last rows, then "三、公司基本情况") is judged on the
+            # lines above the notes' chapter heading, and is the statement's last page.
+            top = _above_a_notes_chapter(*cache[k])
+            if top is not None:
+                if _table_not_prose(top, cache[k][1]) \
+                        and _figure_share(top, cache[k][1]) >= _CONTINUATION_DENSITY:
+                    last = k
+                break
+            if not _table_not_prose(*cache[k]):
+                break
             if _figure_share(*cache[k]) >= _CONTINUATION_DENSITY:
                 last = k
             k += 1
@@ -4234,6 +4644,13 @@ class ClassifyStage:
         path = _notes_end_where_their_header_ends(path, feats, log=ctx.log)
         path = _back_matter_does_not_reopen_the_notes(path, feats, log=ctx.log)
         path = _notes_run_on_into_their_appendices(path, feats, log=ctx.log)
+        # …and the notes are where the face pages say they are, end at a bare page the notes do
+        # not resume after, leave out a later set's contents page, and keep their last pages while
+        # those print the notes' running header.
+        path, notes_from = _notes_end_where_their_page_range_ends(path, feats, texts, log=ctx.log)
+        path = _notes_end_at_a_bare_page(path, feats, log=ctx.log)
+        path = _a_later_sets_contents_is_not_a_note(path, feats, log=ctx.log)
+        path = _the_last_note_runs_under_its_header(path, feats, log=ctx.log)
         # …and a cash-flow supplement printed in the notes is a face only as far as its own
         # reconciliation runs. LAST, because it reads the notes region both passes above settled.
         path, supplement = _cf_supplement_extent(path, feats, cache, log=ctx.log)
@@ -4435,7 +4852,7 @@ class ClassifyStage:
 
         self._reclaim_statement_continuations(pages, feats, cache, ctx)
         _continue_on_the_facing_half(pages, feats, cache, spreads, ctx.log)
-        _a_run_ends_where_its_figures_end(pages, cache, spreads, ctx.log)
+        _a_run_ends_where_its_figures_end(pages, cache, spreads, ctx.log, notes_from=notes_from)
         _drop_runs_without_figures(pages, cache, ctx.log)
         pages = _merge_spread_units(whole_pages, whole_cache, pages, spreads, log=ctx.log)
         # A PERSON'S CORRECTION OUTRANKS THE READING ABOVE, and is applied last so nothing above

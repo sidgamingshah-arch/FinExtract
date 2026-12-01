@@ -337,7 +337,10 @@ def test_the_notes_resuming_and_back_matter_reopening_them_in_the_stages_order()
              + [_feat("lvmh_sheet_451", 451)] + after)
     path = [C._FACE] + [N] * 6 + [P] + [N] * 3
     assert stage(path, feats) == [C._FACE] + [N] * 6 + [P] + [Q] * 3
+    # ČEZ 303 is the auditor's report, and its display heading now says so (`late_backmatter`),
+    # so the filled gap is checked against three more notes pages instead.
     feats[7] = _feat("repsol_sheet_31", 31)
+    feats[8:] = [_feat("cez_sheet_300", 300)] * 3
     assert stage(path, feats) == [C._FACE] + [N] * 10
 
 
