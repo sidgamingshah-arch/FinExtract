@@ -1058,6 +1058,9 @@ SECTION_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # both prints "income/(loss)". Requiring the word "income" missed every one of those, which
     # sent the comprehensive-income split into the profit split — the exact collapse this entry
     # exists to prevent. The profit split never says "comprehensive".
+    # …BUT NOT "comprehensive financing": Grupo Bimbo 2025 heads its finance costs "Comprehensive
+    # financing cost:" (p12), the Mexican "resultado integral de financiamiento", and its interest
+    # rows were read in the comprehensive-income attribution section (`_COMPREHENSIVE_FINANCING`).
     ("total_comprehensive_income_attributable_to", ("comprehensive", "全面收", "全面亏")),
     ("profit_attributable_to",
      ("profit attributable", "loss attributable", "attributable to",
@@ -1155,6 +1158,11 @@ def _review_cap(settings) -> int:
     return max(0, int(cap if cap is not None else 5))
 
 
+_COMPREHENSIVE_FINANCING = re.compile(r"\bcomprehensive\s+financ")
+_SIDE_WORD = re.compile(r"assets?|equity|liabilities")
+_SIDES_ONLY = re.compile(r"(?:assets?|equity|liabilities)(?:\s+(?:and\s+)?(?:assets?|equity|liabilities))+")
+
+
 def section_of_banner(text: str | None) -> str | None:
     """The section a banner names, or None when it names none we recognise.
 
@@ -1168,8 +1176,16 @@ def section_of_banner(text: str | None) -> str | None:
     folded = normalize_label(text)
     if ("equity" in folded or "权益" in folded) and ("liabilit" in folded or "负债" in folded):
         return None
+    # …AND SO DOES A HEADING MADE ONLY OF THE NAMES OF TWO SIDES. Atlas Copco 2025 prints its
+    # balance sheet as two tables side by side under one line, "ASSETS  EQUITY" (p106); read as
+    # the equity banner it scoped every asset row beneath it to equity.
+    if _SIDES_ONLY.fullmatch(folded) and len(set(_SIDE_WORD.findall(folded))) > 1:
+        return None
     heading = numbered_face_heading(text)
     for token, words in SECTION_WORDS:
+        if (token == "total_comprehensive_income_attributable_to"
+                and _COMPREHENSIVE_FINANCING.search(folded)):
+            continue
         if any(names_heading(heading, w) if heading is not None else w in folded
                for w in words):
             return token

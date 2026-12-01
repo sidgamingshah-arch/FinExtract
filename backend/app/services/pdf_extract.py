@@ -85,12 +85,124 @@ def text_rotation(page) -> int:
 
 
 def _text_lines(page) -> list[dict]:
-    """Every text line of the page, with its own ``dir`` and ``bbox``."""
+    """Every text line of the page, with its own ``dir`` and ``bbox`` (spans in a shifted font
+    decoded, see `unshift_spans`)."""
     try:
         blocks = page.get_text("dict").get("blocks", [])
     except Exception:                        # a malformed page must not stop extraction
         return []
-    return [line for block in blocks for line in block.get("lines", [])]
+    lines = [line for block in blocks for line in block.get("lines", [])]
+    unshift_spans([span for line in lines for span in line.get("spans", [])])
+    return lines
+
+
+# A FONT WHOSE CODES ARE SHIFTED BY 29. A subset font embedded with no ToUnicode map, whose glyph
+# codes start at 3 for the space, reads as control characters and letters 29 places early:
+# Mukand 2024-25 (sheets 177-178) prints 'Property, Plant and Equipment' as '3URSHUW\\\x0f\x033ODQW
+# \x03DQG\x03(TXLSPHQW', its prior-year figures as nothing but control characters ('\x17\x18\x14
+# \x11\x18\x1c' = '451.59'), and its income statement's title the same way, so the captions
+# bound nothing, the prior column was empty and the P&L page was never found.
+#
+# The font is known by its spans, page by page: a span that holds a control character no real text
+# carries (U+0003-U+0008, U+000B-U+001F) past its first character, no space (the font's space is
+# code 3) and nothing but shifted codes (U+0003-U+005D, where a shifted 'z' lands, and the two
+# ligatures) is in it (`is_shifted`). Every span of that font on the page that is made of shifted
+# codes only is then read 29 places on, a one-word caption ('&DSLWDO', Capital) included. A stray
+# control character in real text is not that font: Asian Paints 2025-26 sets '\x07' in front of
+# "Total Outstanding dues of creditors other than Micro Enterprises" (p183), JSW Steel ' \x07' in
+# its symbol fonts; neither page has a span the test reads as shifted, and both stay as printed.
+_SHIFTED_CODE = re.compile(r"[\x03-\x08\x0b-\x1f]")
+_FONT_SHIFT = 29
+
+
+# The two ligatures, which sit past the letters in the font's glyph order ('3UR\xbfW' is
+# 'Profit', '\xbfQDQFLDO' is 'financial' on Mukand's statements).
+_SHIFTED_LIGATURES = {"\xbf": "fi", "\xc0": "fl"}
+
+
+def _shifted_codes_only(text: str) -> bool:
+    return bool(text) and " " not in text and all(
+        3 <= ord(c) <= 0x5D or c in _SHIFTED_LIGATURES for c in text)
+
+
+def is_shifted(text: str) -> bool:
+    """A span that shows its font is shifted: shifted codes only, and a control character past the
+    first character (or two control characters, a figure such as '\x17\x18')."""
+    return (_shifted_codes_only(text) and len(text) >= 2
+            and bool(_SHIFTED_CODE.search(text[1:])))
+
+
+def unshifted(text: str) -> str:
+    return "".join(chr(ord(c) + _FONT_SHIFT) if 3 <= ord(c) <= 0x5D
+                   else _SHIFTED_LIGATURES.get(c, c) for c in text)
+
+
+def _span_text(span: dict) -> str:
+    if "chars" in span:
+        return "".join(ch.get("c", "") for ch in span.get("chars") or [])
+    return span.get("text", "")
+
+
+def shifted_fonts(spans) -> frozenset[str]:
+    """The fonts of a page's spans that are shifted (`is_shifted`)."""
+    return frozenset(str(sp.get("font") or "") for sp in spans if is_shifted(_span_text(sp)))
+
+
+def in_shifted_font(span: dict, fonts: frozenset[str]) -> bool:
+    return str(span.get("font") or "") in fonts and _shifted_codes_only(_span_text(span))
+
+
+def unshift_spans(spans) -> int:
+    """Decode, in place, the ``text`` of each span (``get_text("dict")`` shape) in a shifted font;
+    the number decoded."""
+    spans = list(spans)
+    fonts = shifted_fonts(spans)
+    n = 0
+    for span in spans if fonts else ():
+        if in_shifted_font(span, fonts):
+            span["text"] = unshifted(span.get("text", ""))
+            n += 1
+    return n
+
+
+def _unshifted_words(page) -> list[tuple] | None:
+    """The page's words rebuilt from its characters when it prints in a shifted font
+    (`shifted_fonts`), in ``page.get_text("words")``'s shape; None when it does not."""
+    try:
+        blocks = page.get_text("rawdict").get("blocks", [])
+    except Exception:
+        return None
+    fonts = shifted_fonts(sp for block in blocks for line in block.get("lines", [])
+                          for sp in line.get("spans", []))
+    if not fonts:
+        return None
+    out: list[tuple] = []
+    for bi, block in enumerate(blocks):
+        for li, line in enumerate(block.get("lines", [])):
+            token: list[tuple[str, tuple]] = []
+            wno = 0
+
+            def flush(bi=bi, li=li):
+                nonlocal token, wno
+                if token:
+                    text = "".join(c for c, _ in token)
+                    out.append((min(b[0] for _, b in token), min(b[1] for _, b in token),
+                                max(b[2] for _, b in token), max(b[3] for _, b in token),
+                                text, bi, li, wno))
+                    wno += 1
+                token = []
+            for span in line.get("spans", []):
+                shifted = in_shifted_font(span, fonts)
+                for ch in span.get("chars") or []:
+                    c = ch.get("c", "")
+                    if shifted:
+                        c = unshifted(c)
+                    if not c or c.isspace() or ord(c[0]) < 32:
+                        flush()
+                        continue
+                    token.append((c, tuple(ch.get("bbox") or (0, 0, 0, 0))))
+            flush()
+    return out
 
 
 _CHROME_NEVER = frozenset({"total", "totals", "subtotal", "grand total"})
@@ -765,7 +877,9 @@ def _native_words(page, w: float, h: float, rotation: int | None = None) -> list
                      for ln in _text_lines(page)
                      if any(sp.get("text", "").strip() for sp in ln.get("spans", []))]
     out: list[Word] = []
-    words = page.get_text("words")
+    words = _unshifted_words(page)
+    if words is None:
+        words = page.get_text("words")
     overdrawn = _overdrawn_words(page)
     if overdrawn:
         split: list[tuple] = []

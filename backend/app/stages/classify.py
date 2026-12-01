@@ -2370,7 +2370,7 @@ def _opens_a_10k_back_part(lines: list[dict]) -> bool:
 def _page_lines(page) -> tuple[list[dict], float]:
     """Lines as (text, y, size, bold), top-down. Read from the span dict rather than plain text
     because a title's position and weight are evidence the decode uses."""
-    from app.services.pdf_extract import _dir_rotation
+    from app.services.pdf_extract import _dir_rotation, unshift_spans
 
     height = float(getattr(page.rect, "height", 0.0) or 0.0)
     try:
@@ -2379,6 +2379,9 @@ def _page_lines(page) -> tuple[list[dict], float]:
         data = None
     lines: list[dict] = []
     if data:
+        # a font whose codes are shifted by 29 is read decoded (`pdf_extract.unshift_spans`)
+        unshift_spans(sp for block in data.get("blocks", []) for line in block.get("lines", [])
+                      for sp in line.get("spans") or [])
         for block in data.get("blocks", []):
             for line in block.get("lines", []):
                 spans = line.get("spans") or []
@@ -2663,7 +2666,11 @@ def _features(index: int, lines: list[dict], page_h: float, text: str, *,
     # NOT A SENTENCE THAT CITES THE NOTES: "… in accordance with Note 4. and Note 5. of the Notes
     # to the Consolidated Financial Statements" (ČEZ's EU taxonomy annex, sheet 433) is prose about
     # the notes, printed in a title zone (`_A_CITATION`).
+    # …NOR A LINE THAT POINTS TO THE NOTES BY THEIR NUMBERS: Mukand's statements close with
+    # "Notes forming part of Consolidated Financial Statements  2 - 53" in the note column, a
+    # reference under the last row (sheet 181, the cash flow's second page), not a notes banner.
     f.notes_banner = any(not _A_CITATION.search(t[:m.start()][-40:])
+                         and not _A_NOTE_RANGE.match(t[m.end():])
                          for p in _NOTES_BANNER
                          for t in [joined] + [c["text"] for c in
                                               _block_title_candidates(zone, lines, page_h)]
@@ -3882,6 +3889,7 @@ def _a_statement_starts_with_its_title(path: list[str], feats: list, *, log=None
     return out
 
 
+_A_NOTE_RANGE = re.compile(r"^[\w\s]{0,30}?\s(\d{1,3})\s*(?:-|–|—|to)\s*(\d{1,3})\b")
 # A banner match that follows one of these is a sentence citing the notes, not their banner.
 _A_CITATION = re.compile(
     r"(?:\b(?:of|in|see|with|per|under|refer(?:red)?\s+to)\s+(?:the\s+)?"

@@ -169,6 +169,23 @@ def _tight_after(prev: Word, w: Word) -> bool:
     return (w.bbox.x0 - prev.bbox.x1) <= _WORD_GAP
 
 
+_NOTE_LIST_TOKEN = re.compile(r"^\d{1,2}(?:\.\d{1,2})?[a-z]?(?:\(\d{1,2}[a-z]?\))?,?$", re.IGNORECASE)
+_INTRODUCES_A_TABLE = re.compile(
+    r"(?i)^(?:the|a|an)\s+\S.{8,160}?\b(?:is|are|was|were)\s+(?:set\s+out\s+|analysed\s+|shown\s+)?"
+    r"(?:as\s+)?(?:follows|below)\s*[:：]?$")
+_PAGE_WORD = re.compile(r"^(?:pages?|p\.|pp\.)$", re.IGNORECASE)
+_FOOTNOTE_MARK = re.compile(r"^\(\d{1,2}\)$")
+
+
+def _is_superscript_after(prev: Word, w: Word) -> bool:
+    """``w`` printed tight after ``prev`` as a superscript: in smaller type, its foot raised above
+    ``prev``'s baseline."""
+    ph = prev.bbox.y1 - prev.bbox.y0
+    wh = w.bbox.y1 - w.bbox.y0
+    return (ph > 0 and _tight_after(prev, w) and wh <= 0.85 * ph
+            and w.bbox.y1 <= prev.bbox.y1 - 0.15 * ph)
+
+
 def _is_note_number(t: str) -> bool:
     """A bare 1–2 digit integer — the shape of a note reference (never a formatted amount).
 
@@ -419,7 +436,9 @@ def _is_noise_row(label: str, vals: list,
                   steps: tuple[tuple[str, object], ...] = (),
                   signals: tuple[tuple[Basis, str], ...] = (),
                   page_chrome: frozenset[str] = frozenset(),
-                  printed: list[str] | None = None) -> bool:
+                  printed: list[str] | None = None,
+                  in_chrome_band: bool = True,
+                  nil_cells: int = 0) -> bool:
     """A title / running-header / period-caption line that leaked in as a row. Dropped only when
     the label is header-like AND every extracted value is a date fragment — so a genuine line that
     merely mentions a statement name (its value being a real amount) is never removed.
@@ -438,7 +457,17 @@ def _is_noise_row(label: str, vals: list,
     # after page. Unlike every other rule here this one does NOT require the values to be date
     # fragments: a header that landed on a figure's baseline carries that figure, and the figure
     # is exactly what made it publishable as a line item.
-    if page_chrome and _chrome_key(label) in page_chrome:
+    #
+    # …BUT ONLY WHERE A RUNNING HEADER IS PRINTED. The key set is learnt from the head and foot
+    # bands of the pages being read (``pdf_extract._CHROME_BAND`` / ``_CHROME_FOOT_BAND``), and a
+    # note heading or a table's column heading printed at the top of three notes pages qualifies
+    # too: Orlen 2025 learns 'revenue' and 'other' that way, and its income statement's
+    # 'Revenue 267,827 294,886' (y 0.16) and the cash flow's two 'Other' rows were dropped with
+    # their figures, so revenue and everything below it went empty; Nokia 2025 lost its investing
+    # 'Other 88 61' the same way. A caller that knows where the row sits passes
+    # ``in_chrome_band`` (`_in_chrome_band`); a body row whose caption equals a key keeps its
+    # figures. A caller that does not know keeps the old, ungated test.
+    if page_chrome and in_chrome_band and _chrome_key(label) in page_chrome:
         return True
     # …AND THE SAME HEADER WITH ITS DATE SPLIT OFF. The chrome set is keyed on the whole
     # top-of-page text line ("Notes to Financial Statements 31 July 2025"), but when that header
@@ -460,7 +489,18 @@ def _is_noise_row(label: str, vals: list,
     # 3,204,079,968 / 3,103,680,810 against 3,204,079,937 / 3,103,678,786. The bare "at" is not a
     # period caption on its own (`_is_period_only_label` keeps "At 1 July 2024 1,233,698" as the
     # balance row it is), so only where every figure is a date fragment.
-    if vals and all(_is_date_ish(v) for v in vals) and _AT_A_DATE.match(label):
+    # A TITLE OR PERIOD LINE PRINTS NO NEGATIVE AMOUNT AND NO NIL CELL. Its "figures" are a day and
+    # a year that landed in the value columns, never bracketed, minus-signed or a dash. Ahold
+    # Delhaize 2025 (p212) prints 'Fair value result for the year (4) 5' and '— (27)' under its
+    # cash-flow hedges: 'for the year' is a header phrase and 4, 5 and 27 pass as days of the
+    # month, so both rows were dropped and total OCI came out -1,507 / 950 against -1,511 / 927.
+    # Petrobras 2025 (p4) lost 'Reclassified to the statement of income 8 - - -' the same way.
+    # ``nil_cells`` counts the row's nil dashes, which are no value words and so not in
+    # ``printed``.
+    signed_or_nil = bool(nil_cells) or any(_SIGNED_OR_NIL_CELL.match(str(t).strip())
+                                           for t in printed or ())
+    if (vals and not signed_or_nil and all(_is_date_ish(v) for v in vals)
+            and _AT_A_DATE.match(label)):
         return True
     # Nothing but annotations: after the declared strips the row has no caption at all, and its
     # only figures are date fragments — a units/period header line, not a financial line.
@@ -517,12 +557,43 @@ def _is_noise_row(label: str, vals: list,
     figs = list(vals)
     if figs and _ENDS_ON_A_US_DATE.search(label) and _HEADING_YEAR.match(str(figs[0]).strip().split(".")[0]):
         figs = figs[1:]
-    return (bool(vals) and bool(_HDR_LABEL.search(label)) and all(_is_date_ish(v) for v in vals)
+    return (bool(vals) and not signed_or_nil
+            and bool(_HDR_LABEL.search(label)) and all(_is_date_ish(v) for v in vals)
             and (_header_words_left(label) <= _HEADER_LINE_MAX_WORDS or len(figs) < 2
                  or any(_HEADING_YEAR.match(str(v).strip().split(".")[0]) for v in figs)))
 
 
 _HEADER_LINE_MAX_WORDS = 8
+# A printed cell that is a bracketed or minus-signed figure, or a nil dash.
+_SIGNED_OR_NIL_CELL = re.compile(r"^(?:\(\s*[\d.,\s]+\s*\)|[-–—−]\s*\d[\d.,\s]*|[-–—−])$")
+
+
+def _nil_cells(words) -> int:
+    """How many nil dashes ('-', '–', '—', '−') a row prints as cells of their own. A dash that
+    opens a date ("1 January – 31 December 2024") is the range's, not a nil cell."""
+    ws = list(words or ())
+    n = 0
+    for k, w in enumerate(ws):
+        if not _NIL_CELL.match(w.text.strip()):
+            continue
+        nxt = ws[k + 1].text.strip() if k + 1 < len(ws) else ""
+        if re.fullmatch(r"\d{1,2}|(?:19|20)\d{2}", nxt) or _MONTH_TOKEN.match(nxt):
+            continue
+        n += 1
+    return n
+
+
+def _in_chrome_band(words) -> bool:
+    """Whether a row is printed where the page template is: it starts inside the head band or
+    ends inside the foot band that ``pdf_extract._page_chrome`` learns its keys from. A row with no
+    words is not placed, so it is treated as in the band (the old, ungated reading)."""
+    from app.services.pdf_extract import _CHROME_BAND, _CHROME_FOOT_BAND
+
+    ws = [w for w in words or () if getattr(w, "bbox", None) is not None]
+    if not ws:
+        return True
+    return (min(w.bbox.y0 for w in ws) < _CHROME_BAND
+            or max(w.bbox.y1 for w in ws) > _CHROME_FOOT_BAND)
 _SHARE_CAPITAL_DESCRIPTION = re.compile(
     r"\bpar\s+value\b|\bshares?\s+(?:authori[sz]ed|issued(?:\s+and\s+outstanding)?)\b", re.IGNORECASE)
 _ENDS_ON_A_US_DATE = re.compile(
@@ -1578,6 +1649,29 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
             label_words.append(row[i])
             i += 1
             continue
+        # A PAGE CROSS-REFERENCE IS TEXT. Atlas Copco 2025 heads its balance sheet 'ASSETS  EQUITY
+        # Page 106' (p106): the 106 was read as a figure, and the row 'EQUITY Page' was swept into
+        # other reserves, so total equity came out 106 over print. A number straight after 'Page'
+        # / 'p.' / 'pp.' is the page it points to: the reference is no part of the caption either,
+        # so both words are left out.
+        # Only a reference that ends the line: in "The notes on pages 132 to 213 form an integral
+        # part of ..." (Phoenix Beverages 2025) the numbers are words of the sentence.
+        if (not value_words and label_words and _PAGE_WORD.match(label_words[-1].text.strip())
+                and re.fullmatch(r"\d{1,4}", tok) and len(label_words) > 1
+                and not any(re.search(r"[^\W\d_]", w.text) for w in row[i + 1:])):
+            label_words.pop()
+            i += 1
+            continue
+        # A FOOTNOTE MARK SET AS A SUPERSCRIPT ON THE CAPTION — "investees ⁽¹⁾". Petrobras 2025
+        # (p4) prints "Translation adjustments in investees (1)" with the mark tight after the last
+        # word, smaller and raised; '(1)' parses as minus one, and the row was published with -1 in
+        # the 2025 column and swept into OCI. A bracketed one- or two-digit integer printed tight
+        # after a caption word, in smaller type and above its baseline, is caption text.
+        if (not value_words and label_words and i and row[i - 1] is label_words[-1]
+                and _FOOTNOTE_MARK.match(tok) and _is_superscript_after(row[i - 1], row[i])):
+            label_words.append(row[i])
+            i += 1
+            continue
         if (not value_words and label_words and _num(tok, fmt) is not None
                 and _number_inside_the_caption(row, i, label_words)):
             label_words.append(row[i])
@@ -1607,6 +1701,20 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
         elif not value_words:   # text before any number is part of the label
             label_words.append(row[i])
         i += 1
+    # A LABEL-ONLY LINE THAT ENDS ON ITS NOTE REFERENCES: MediaTek 2025 heads its OCI block "Other
+    # comprehensive income  4, 6(10), 6(19), 6(21), 6(29), 6(30)" (p9), the list set apart in the
+    # note column. Read as caption words, the heading was no banner and the OCI section never
+    # opened. A run of note-shaped tokens closing the line, set apart from the caption's last word,
+    # is the line's note reference.
+    if extract_note_refs and not value_words and len(label_words) >= 2 and note_ref is None:
+        k = len(label_words)
+        while k > 1 and _NOTE_LIST_TOKEN.match(label_words[k - 1].text.strip()):
+            k -= 1
+        if (k < len(label_words) and re.search(r"[^\W\d_]{2,}", _join_words(label_words[:k]))
+                and not _tight_after(label_words[k - 1], label_words[k])
+                and not label_words[k - 1].text.strip().endswith(",")):
+            note_ref = _note_ref_value(label_words[k].text.strip().rstrip(","))
+            label_words = label_words[:k]
     return label_words, note_ref, value_words
 
 
@@ -2249,6 +2357,50 @@ _SCHEDULE_III_INCOME_HEADING = re.compile(r"(?i)^\W*(?:(?:[ivxl]{1,6}|[a-h])[.)]
 _LONE_STATEMENT_HEADING = re.compile(r"(?i)^\W*(?:assets|liabilities|expense)$")
 
 
+# THE OTHER PRINTED FORMS OF AN OCI BLOCK HEADING, which `_OCI_BLOCK_HEADING` (it wants the line to
+# end on "profit or loss") does not read: "Items that will not be reclassified to profit (loss)"
+# (Toyota 2026, p164, wrapped over two lines), "Items that can be subsequently reclassified to the
+# income statement" (Sasol 2026, p25), "Items that are not reclassified to profit or loss in
+# subsequent periods" (Eni 2025, p287), "Components of other comprehensive income (loss) that will
+# not be reclassified to income before taxes" (LATAM 2025, p6), "Components of other comprehensive
+# income that will be reclassified to profit or loss" (ICL 2025, p344), and the section's own
+# heading "Other comprehensive (loss)/income, net of tax" (Sasol). Folded onto the first row under
+# it, the heading took that row with it - a narrative caption that bound nothing, or (Sasol) an
+# OCI section that never opened, so the total OCI formula read no part.
+_OCI_BLOCK_HEADING_WIDE = re.compile(
+    r"(?i)^\W*(?:[a-h](?:[.)]\s*|\s+))?(?:\(?[ivx]{1,4}[.)]\s*)?"
+    r"(?:items?|components?\s+of\s+other\s+comprehensive\s+\(?(?:income|loss)\)?(?:\s*\((?:loss|income)\))?)"
+    r"\s+(?:that\s+|which\s+)?(?:(?:will|would|may|might|can|cannot|could|are|is|not|be|to|"
+    r"subsequently|never|or)\s+)*reclassified\b[^\d]{0,80}$"
+    r"|^\W*other\s+comprehensive\s+\(?(?:income|loss|expense)\)?"
+    r"(?:\s*/\s*\(?(?:income|loss|expense)\)?)?(?:\s+for\s+the\s+(?:year|period))?"
+    r",?\s+net\s+of\s+(?:income\s+)?tax(?:es)?\s*:?$")
+_OCI_SECTION_HEADING = re.compile(
+    r"(?i)^\W*other\s+comprehensive\s+\(?(?:income|loss|expense)\)?"
+    r"(?:\s*/\s*\(?(?:income|loss|expense)\)?)?(?:\s+for\s+the\s+(?:year|period))?"
+    r",?\s+net\s+of\s+(?:income\s+)?tax(?:es)?\s*:?$")
+# A STATEMENT'S OR TABLE'S OWN HEADING printed over its first row: Novo Nordisk 2025 sets "Income
+# statement" and "Statement of comprehensive income" over two tables side by side (p82), and each
+# was folded onto the first caption under it - "Income statement Net sales" 309,064 reached no
+# revenue line, so revenue and every P&L total below it went empty.
+_STATEMENT_HEADING = re.compile(
+    r"(?i)^\W*(?:consolidated\s+|group\s+|separate\s+|parent\s+company\s+)?(?:income\s+statements?"
+    r"|statements?\s+of\s+(?:comprehensive\s+(?:income|loss)|profit\s+or\s+loss"
+    r"(?:\s+and\s+other\s+comprehensive\s+income)?|financial\s+position|cash\s+flows?"
+    r"|changes\s+in\s+equity)|balance\s+sheets?|cash\s+flow\s+statements?)$")
+# A BLOCK OF THE STATEMENT NAMED BY ITS OPERATIONS - "Continuing operations" over "Net sales"
+# (Grupo Bimbo 2025, p12), "Discontinued operation(s):" - or a heading that ends on them: Siemens
+# 2025 prints "Adjustments to reconcile net income to cash flows from operating activities –
+# continuing operations" over "Income from discontinued operations, net of income taxes" (p44).
+# And a heading that ends on "changes": Jerónimo Martins prints "Cash and cash equivalents changes"
+# over "Cash and cash equivalents at the beginning of the year" (p79). Printed in lower case only:
+# "EFFECT OF EXCHANGE RATE CHANGES" / "ON CASH AND CASH EQUIVALENTS" is one caption in capitals.
+_OPERATIONS_BLOCK_HEADING = re.compile(
+    r"(?i)^\W*(?:(?:continuing|discontinued)\s+operations?(?:\s*\(?s\)?)?\s*:?"
+    r"|[A-Z][^\d]{3,140}?\s[-–—]\s*(?:continuing|discontinued)\s+operations?\s*:?"
+    r"|[A-Z][^\d,]{3,80}?\s(?-i:changes)\s*:?)$")
+
+
 def _is_face_group_heading(text: str) -> bool:
     """Whether a figure-less face line is a heading of the rows printed under it (see above).
     Judged on its Latin words, so a bilingual heading's translation does not hide it."""
@@ -2257,9 +2409,67 @@ def _is_face_group_heading(text: str) -> bool:
                                 or _EQUITY_BLOCK_HEADING.match(latin)
                                 or _SCHEDULE_III_FINANCIAL_HEADING.match(latin)
                                 or _OCI_BLOCK_HEADING.match(latin)
+                                or (_OCI_BLOCK_HEADING_WIDE.match(latin)
+                                    and not _ENDS_UNFINISHED.search(latin))
+                                or _STATEMENT_HEADING.match(latin)
+                                or _OPERATIONS_BLOCK_HEADING.match(latin)
                                 or _SCHEDULE_III_INCOME_HEADING.match(latin)
                                 or _LONE_STATEMENT_HEADING.match(latin)) and not (
         latin.endswith((",", "-", "–")))
+
+
+# A LINE THAT ENDS UNFINISHED: a connective or preposition, an article, a comma, an open bracket or
+# a dash. Its caption goes on on the next line.
+_ENDS_UNFINISHED = re.compile(
+    r"(?i)(?:\b(?:less|in|and|or|of|for|to|from|with|net|total|other|that|which|current|non"
+    r"|comprehensive|gross|accumulated|retained|attributable|at|on|by|into|as|before|after"
+    r"|under|between|per|including|excluding|over|against|within|without|due|arising|related"
+    r"|the|a|an|its|their|our|this|these|such|any|each|plus|minus|not|be|are|is|was|were)"
+    r"|[,(&/:;\-–—+])\s*$")
+
+
+def _starts_lowercase_or_connective(words: list[Word]) -> bool:
+    """A printed line that continues a caption: it opens in lower case or on a connective."""
+    text = _join_words(sorted(words, key=lambda w: w.bbox.x0)).strip()
+    return bool(text) and (text[:1].islower() or bool(_CONT_STARTS.match(text))
+                           or bool(re.match(r"^\([a-z]", text)))
+
+
+def _complete_latin_line(words: list[Word]) -> bool:
+    """A figure-less face line that is a complete caption or heading in its own right, not the first
+    line of a wrapped one. English CAS faces print every statutory line, many of them blank: Moutai
+    2025 (p72) prints "Including: Data resources", "Contract assets" and "Assets held for sale" with
+    no figures over "Non-current assets due within one year 26,871,114,612.71", and the four were
+    read as one caption that bound nothing - 26.87bn lost from current assets. Latin only, with a
+    lower-case word (a title-case wrap such as "Investments In Joint" / "Ventures" stays a wrap),
+    brackets closed, and not ending unfinished (`_ENDS_UNFINISHED`)."""
+    text = re.sub(r"\s+", " ", _join_words(words)).strip()
+    if not text or _HAN.search(text) or not re.search(r"[A-Za-z]{2,}", text):
+        return False
+    if not re.search(r"\b[a-z]{2,}\b", text) or not text[:1].isupper():
+        return False
+    if text.count("(") > text.count(")") or _ENDS_UNFINISHED.search(text):
+        return False
+    return True
+
+
+# THE COLUMN LABELS a face prints on the line above its first row: units, the note column's title,
+# "Total", "amount", "of which", "related parties", years (`_is_column_label_line`).
+_COLUMN_LABEL_WORD = re.compile(
+    r"(?i)^(?:total|totals|amounts?|of|which|thereof|with|related|parties|party|note|notes|no\.?"
+    r"|ref\.?|(?:19|20)\d{2})$")
+
+
+def _is_column_label_line(words: list[Word]) -> bool:
+    """Whether a figure-less face line is made of column labels only - and names a unit or the note
+    column, so a caption that happens to be "Total" is not one."""
+    text = _join_words(words)
+    if not text or _HAN.search(text):
+        return False
+    rest = _HEADING_UNITS.sub(" ", text)
+    named = rest != text or bool(_HEADING_NOTE.search(text))
+    tokens = [t for t in _HEADING_PUNCT.split(rest) if t]
+    return named and len(tokens) >= 2 and all(_COLUMN_LABEL_WORD.match(t) for t in tokens)
 
 
 def _is_numbered_face_heading(text: str) -> bool:
@@ -2267,7 +2477,8 @@ def _is_numbered_face_heading(text: str) -> bool:
     (`_OCI_BLOCK_HEADING`), over rows that may be numbered themselves — "(i) Investments", "a)
     Remeasurement gain/(loss)…", "- Remeasurement of defined benefit plans"."""
     latin = re.sub(r"\s+", " ", _HAN.sub(" ", text or "")).strip()
-    return bool(_SCHEDULE_III_FINANCIAL_HEADING.match(latin) or _OCI_BLOCK_HEADING.match(latin))
+    return bool(_SCHEDULE_III_FINANCIAL_HEADING.match(latin) or _OCI_BLOCK_HEADING.match(latin)
+                or _OCI_BLOCK_HEADING_WIDE.match(latin))
 
 
 # The enumerator a Schedule III row opens with: "(i)", "(ii)", "(a)", "i.", "1.".
@@ -2809,7 +3020,10 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
     # THE CAPTION LAST FOLDED ONTO A ROW THAT PRINTS NO CAPTION OF ITS OWN, with that row's box — a
     # caption that STRADDLES its figures. See the branch after the valued-row one.
     straddle: tuple[list[Word], BBox] | None = None
+    skip_next: set[int] = set()
     for idx, row in enumerate(rows):
+        if idx in skip_next:
+            continue
         label_words, note_ref, value_words = _scan_row(row, fmt)
         # Stage S8 (cause caption-wrapped-around-figures-on-a-latin-face) — A FIGURES LINE THAT
         # OPENS ON A NIL DASH PRINTS NO CAPTION. Samsung 2025 (p15) sets "Net decrease in
@@ -2821,12 +3035,45 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
         if (on_face and value_words and label_words
                 and all(_NIL_CELL.match(_cell_text(w.text)) for w in label_words)):
             label_words = []
+        # …AND A FIGURES LINE WHOSE ONLY "CAPTION" IS ITS NOTE REFERENCES, printed between the head
+        # and the tail of its caption: Samsung 2025 (p5) sets "Short-term financial assets at fair
+        # value" / "4, 6, 29  25,715  36,877 ..." / "through profit or loss". Read as the line's
+        # caption, "4," bound nothing, the head went as a row of its own and the tail was folded
+        # onto "Trade receivables"; current assets lost 25,715 and non-current assets the two FVOCI
+        # and FVTPL rows (16,295,005 and 1,280,501). It is a caption-less figures line, which the
+        # straddle reading below joins to its head and tail; the references stay in the row.
+        if (on_face and value_words and label_words and len(label_words) <= 6
+                and all(_NOTE_LIST_TOKEN.match(w.text.strip()) for w in label_words)):
+            head = pending or (out[-1] if out and not _scan_row(out[-1], fmt)[2] else None)
+            nxt = rows[idx + 1] if idx + 1 < len(rows) else None
+            tail = _scan_row(nxt, fmt) if nxt else None
+            if (head and tail and tail[0] and not tail[2] and tail[1] is None
+                    and _starts_lowercase_or_connective(tail[0])
+                    and _tight_below(_row_box(head), _row_box(row))
+                    and _tight_below(_row_box(row), _row_box(nxt))):
+                head_words = list(head)
+                if not pending:
+                    out.pop()
+                out.append(head_words + list(tail[0]) + list(row))
+                pending = []
+                skip_next.add(idx + 1)
+                continue
         # ON A MAINLAND FACE, A LINE SET RIGHT OF THE PENDING CAPTION'S LAST LINE STARTS A CAPTION
         # OF ITS OWN — the layout wraps to the left; see `_HANG_MIN`.
         if (on_face and pending and label_words
                 and _indented_past_the_pending_line(pending, label_words)):
             out.append(pending)
             pending = []
+        # A LINE OF COLUMN LABELS IS NO CAPTION'S FIRST LINE. Eni 2025 (p286) prints "(€ million)
+        # Note amount parties amount parties" (the second line of its "Total amount / of which
+        # with related parties" heading) straight over "Sales from operations 82,151", and the two
+        # were read as one caption that bound nothing: revenue and every total below it went empty.
+        if on_face and label_words and not value_words and _is_column_label_line(label_words):
+            if pending:
+                out.append(pending)
+                pending = []
+            out.append(row)
+            continue
         # THE PAGE'S FOLIO ENDS A PENDING CAPTION; it is not that caption's figure. 000685's parent
         # income statement printed 以摊余成本计量的金融资产终止确认收益（损失以“-”号填列） blank at the
         # foot of the page, and its page number "143" was read as the line's prior-year figure.
@@ -2878,6 +3125,19 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
                         and _opens_a_caption(label_words,
                                              numbered=_is_numbered_face_heading(held))
                         and not _translates(_scan_row(pending, fmt)[0], label_words)):
+                    out.append(pending)
+                    pending = []
+                # …AND A COMPLETE LATIN LINE WITH NO FIGURE OVER A ROW THAT OPENS A CAPTION OF ITS
+                # OWN is a line of its own (a blank statutory line, or a heading), not the first
+                # line of the row's caption — see `_complete_latin_line`.
+                # The row must read as a caption of its own: two words or more, or one the
+                # rulebook knows. Press Metal 2025 (p319) wraps "Proceeds from issuance of Islamic
+                # Medium-Term" / "Notes 1,500,000": "Notes" alone is the caption's last word.
+                elif (_complete_latin_line(_scan_row(pending, fmt)[0])
+                      and _opens_a_caption(label_words, numbered=True)
+                      and (len(re.findall(r"[^\W\d_]{2,}", _join_words(label_words))) >= 2
+                           or _is_known_caption(label_words, steps, known))
+                      and not _translates(_scan_row(pending, fmt)[0], label_words)):
                     out.append(pending)
                     pending = []
             # A PENDING CAPTION THAT IS ALREADY COMPLETE is a line item of its own, not the head of
@@ -4374,7 +4634,7 @@ def _caption_continued_from_the_previous_page(
             continue
         label = apply_pipeline(_join_words(label_words), steps)
         if _is_noise_row(label, [v.text for v in value_words], steps, entity_signals,
-                         page_chrome):
+                         page_chrome, in_chrome_band=_in_chrome_band(row)):
             continue
         # the first BODY row, and everything below decides about THIS row alone
         if value_words or note_ref is not None or not label_words:
@@ -4913,6 +5173,8 @@ def _is_head_folio_row(tokens: list[Word], fmt=None) -> bool:
     every other word is the page template's (years aside)."""
     if not tokens or max(w.bbox.y1 for w in tokens) > _FOLIO_HEAD:
         return False
+    if _changing_header_with_its_folio(tokens, fmt):
+        return True
     folio = _folio_figures(tokens, fmt)
     if folio is None:
         return False
@@ -4926,6 +5188,31 @@ def _is_head_folio_row(tokens: list[Word], fmt=None) -> bool:
     words = [_chrome_key(w.text) for w in rest]
     words = [t for t in words if t and any(c.isalpha() for c in t)]
     return bool(chrome) and bool(words) and all(t in chrome for t in words)
+
+
+def _changing_header_with_its_folio(tokens: list[Word], fmt=None) -> bool:
+    """A running header that changes from page to page, with the folio at one end, well apart and
+    following the sheet. Novo Nordisk 2025 heads each page with its own breadcrumb ('Novo Nordisk
+    Annual Report 2025 / Financial statements / … / Statement of comprehensive income' then 83, on
+    sheet 82): never the same words twice, so none of them is template, and a two-digit page number
+    is not money-shaped for `_folio_figures` - so the 83 was published as other comprehensive
+    income. The line's other words carry no figure but a year."""
+    ordered = sorted(tokens, key=lambda w: w.bbox.x0)
+    if len(ordered) < 2:
+        return False
+    for folio in (ordered[-1], ordered[0]):
+        text = folio.text.strip()
+        if not re.fullmatch(r"\d{1,3}", text) or not _follows_the_sheet(int(text)):
+            continue
+        rest = [w for w in ordered if w is not folio and w.text.strip() not in ("|", "/", "／")]
+        if not rest or not any(re.search(r"[^\W\d_]{2,}", w.text) for w in rest):
+            continue
+        if any(_num(w.text, fmt) is not None and not _HEADING_YEAR.match(w.text.strip())
+               for w in rest):
+            continue
+        if _folio_apart(ordered, [folio]) >= _FOOT_APART:
+            return True
+    return False
 
 
 def _folio_apart(ordered: list[Word], folio: list[Word]) -> float:
@@ -5550,7 +5837,9 @@ _DATE_PHRASE = re.compile(rf"(?:19|20)\d{{2}}|{_MONTHS}|[〇零一二三四五�
 
 
 # The Latin words a period heading opens with, and a bare year.
-_PHRASE_START = re.compile(r"^(?:as|year|for)$", re.IGNORECASE)
+# …and "at": Equinor 2025 heads its balance sheet "At 31 December  At 1 January" (p79), and read
+# as one phrase the two headings gave no column its own date.
+_PHRASE_START = re.compile(r"^(?:as|at|year|for)$", re.IGNORECASE)
 _YEAR_ONLY = re.compile(r"(?:19|20)\d{2}")
 # A word a date ends on — a year, "31.03.2026", a financial year "2025-26" — and a word one opens
 # with: a month, a day, or a whole numeric date or year standing alone ("31.03.2026  31.03.2025",
@@ -9538,6 +9827,48 @@ _LINE_CODE = re.compile(r"^\d{2,3}[a-z]?$", re.IGNORECASE)
 LINE_CODE_STATEMENTS: frozenset[str] = frozenset({"cash_flow"})
 
 
+# A FIGURE GROUPED WITH '.' IN A COLUMN THAT GROUPS WITH ','. Petrobras 2025 (p4) prints the
+# 2024 column of its OCI block as '(85.507)', '16.246', '51.481' under '19,111' and '(2,286)' in the
+# same column - a typesetting slip, but read as decimals the block summed to 16,859.66 against a
+# printed 51,481. One to three digits and then groups of exactly three after '.', in a column where
+# at least two other figures group with ',' and none prints a decimal point, on a row that is no
+# per-share row, is a thousands-grouped figure. Never on a decimal-comma page.
+_DOT_GROUPED = re.compile(r"^(\(?)([1-9]\d{0,2}(?:\.\d{3})+)(\)?)$")
+_COMMA_GROUPED = re.compile(r"^\(?-?[1-9]\d{0,2}(?:,\d{3})+\)?$")
+_DOT_DECIMAL = re.compile(r"^\(?-?\d+\.\d{1,2}\)?$")
+_PER_SHARE_ROW = re.compile(r"per\s+share|\beps\b|earnings\s+per|每股|per\s+unit|%", re.IGNORECASE)
+
+
+def _dot_grouped_in_a_comma_column(words: list[Word], fmt=None, log=None,
+                                   page_index: int | None = None) -> list[Word]:
+    if fmt is not None and (getattr(fmt, "thousands", ",") != "," or getattr(fmt, "decimal", ".") != "."):
+        return words
+    dotted = [w for w in words if _DOT_GROUPED.match(w.text.strip())]
+    if not dotted:
+        return words
+    figures = [w for w in words if _COMMA_GROUPED.match(w.text.strip())
+               or _DOT_DECIMAL.match(w.text.strip())]
+    fixed: dict[int, Word] = {}
+    for d in dotted:
+        col = [w for w in figures if w is not d
+               and min(w.bbox.x1, d.bbox.x1) - max(w.bbox.x0, d.bbox.x0) > 0]
+        if (sum(1 for w in col if _COMMA_GROUPED.match(w.text.strip())) < 2
+                or any(_DOT_DECIMAL.match(w.text.strip()) for w in col)):
+            continue
+        h = max(d.bbox.y1 - d.bbox.y0, 1e-6)
+        line = " ".join(w.text for w in words if w.bbox.x1 <= d.bbox.x0
+                        and abs((w.bbox.y0 + w.bbox.y1) / 2 - (d.bbox.y0 + d.bbox.y1) / 2) < h / 2)
+        if _PER_SHARE_ROW.search(line):
+            continue
+        m = _DOT_GROUPED.match(d.text.strip())
+        fixed[id(d)] = replace(d, text=m.group(1) + m.group(2).replace(".", ",") + m.group(3))
+    if not fixed:
+        return words
+    if log:
+        log(f"extract:page={page_index}:dot_grouped_figures_read_as_thousands={len(fixed)}")
+    return [fixed.get(id(w), w) for w in words]
+
+
 def _without_line_codes(words: list[Word], fmt=None, log=None,
                         page_index: int | None = None) -> list[Word]:
     rows = _group_rows(words, _line_tol(words)) if words else []
@@ -9873,6 +10204,8 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
     appended the grid these rows were actually read with, so the caller can carry it forward."""
     _call_args = dict(locals())
     words = _without_dot_leaders(words)
+    if on_face:
+        words = _dot_grouped_in_a_comma_column(words, number_format, log=log, page_index=page_index)
     words = _fuse_wrapped_numbers(_fuse_bucket_numbers(words, number_format))
     if on_face and statement in LINE_CODE_STATEMENTS:
         # A face's line-code column — see `_without_line_codes` and `LINE_CODE_STATEMENTS`.
@@ -10478,7 +10811,8 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                 # row the reading below drops as noise.
                 if _is_noise_row(_join_words(_lw),
                                  [d for d in (_num(w.text, number_format) for w in _vw) if d is not None],
-                                 steps, entity_signals, page_chrome, printed=[w.text for w in _vw]):
+                                 steps, entity_signals, page_chrome, printed=[w.text for w in _vw],
+                                 in_chrome_band=_in_chrome_band(_row), nil_cells=_nil_cells(_row)):
                     continue
                 opens_on_restated_bottom_line = bool(
                     _RESTATED_BOTTOM_LINE.match(_norm_label(_join_words(_lw))))
@@ -10614,7 +10948,8 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
         if carry_open and label and not _is_noise_row(
                 label, [d for d in (_num(w.text, number_format) for w in value_words)
                         if d is not None], steps, entity_signals, page_chrome,
-                printed=[w.text for w in value_words]):
+                printed=[w.text for w in value_words], in_chrome_band=_in_chrome_band(row),
+                nil_cells=_nil_cells(row)):
             carry_open = False          # the page's first body line has been read
 
         # A FIGURE WITH NO CAPTION, DIRECTLY UNDER A BLOCK IT TOTALS.
@@ -10868,6 +11203,12 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                 # alternative between the two, so 权益 does not exhaust it and no reading of the
                 # words alone can, yet it is unmistakably the heading of the equity block.
                 banner = section_of_banner(caption)
+            # THE OCI SECTION'S OWN HEADING IN ITS LONGER PRINTED FORMS - "Other comprehensive
+            # (loss)/income, net of tax" (Sasol 2026, p25) - is its banner: it names the section and
+            # nothing else, though exhaustion does not read the "net of tax".
+            if (banner is None and on_face and label and not value_words
+                    and _OCI_SECTION_HEADING.match(re.sub(r"\s+", " ", _HAN.sub(" ", label)).strip())):
+                banner = section_of_banner(label)
             if banner is not None and statement == "balance_sheet" \
                     and banner not in _BALANCE_SHEET_SECTIONS:
                 # AND A SECTION THIS STATEMENT COULD NOT PRINT IS NOT ITS BANNER. Exhaustion is
@@ -10904,6 +11245,16 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                     log(f"extract:page={page_index}:wrapped_banner({shown[:60]!r})")
             if on_face and label and not value_words and label_words:
                 held_line = (label, label_words)
+            # A BALANCE SHEET'S ROWS END WHERE A SENTENCE INTRODUCES A NOTE TABLE. CLP 2025 prints
+            # its company balance sheet as note 34 (p217) and, under its closing total, "The movement
+            # of retained profits is as follows:" over the movement table; read as rows of the
+            # statement, the opening balance and the year's profit (25,139 / 21,013, 7,565 / 11,958)
+            # were filed on other non-current liabilities - 32,939 / 33,246 against 235 / 275 printed.
+            if (on_face and statement == "balance_sheet" and label and not value_words
+                    and figures_seen and _INTRODUCES_A_TABLE.search(shown or label)):
+                if log:
+                    log(f"extract:page={page_index}:note_table_after_the_statement({label[:60]!r})")
+                break
             if (on_face and label and not value_words and figures_seen
                     and _MEMO_HEADING.search(shown or label)):
                 memo_block = True
@@ -11038,7 +11389,8 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
                 log(f"extract:page={page_index}:running_header_with_folio_dropped({label[:40]!r})")
             continue
         if (_is_noise_row(label, row_vals, steps, entity_signals, page_chrome,
-                          printed=[w.text for w in value_words])
+                          printed=[w.text for w in value_words],
+                          in_chrome_band=_in_chrome_band(row), nil_cells=_nil_cells(row))
                 and not (not on_face and _dated_balance_with_figures(label, row_vals))
                 # A ROW CAPTIONED BY ITS YEAR ("2026  $ 10,950") reads as nothing but a period
                 # caption — which is what it is, of a ROW — and its figure is real. Only that

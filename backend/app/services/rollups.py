@@ -414,7 +414,8 @@ def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, perio
     groups, reported, overridden, carved, swept, signed = _readers(rows, basis, period, netted)
     return _assembled_is_read(evaluate(template_def, reported, labels=node_labels(template_def, locale),
                                        overridden=overridden, carved=carved, swept=swept,
-                                       signed=signed, nil=_printed_nil(rows, basis, period)),
+                                       signed=signed, nil=_printed_nil(rows, basis, period),
+                                       nil_total=_printed_nil_total(rows, basis, period)),
                               groups, basis, period)
 
 
@@ -448,6 +449,37 @@ def _printed_nil(rows: list[dict], basis: str, period: str):
                     "here" if v.get("basis") == basis else "there", set()).add(page)
     side_by_side = {k for k, d in shared.items() if d.get("here", set()) & d.get("there", set())}
     return lambda key: key in other and stmt(key) in side_by_side
+
+
+def _printed_nil_total(rows: list[dict], basis: str, period: str):
+    """``key -> bool`` for a TOTAL OF NIL PARTS (`evaluate`, ``nil_total``): the line has a figure
+    in another basis's column for this period on a face page where some other line prints both
+    bases' figures side by side - so this basis shows a dash against it. Unlike `_printed_nil` the
+    page need not print a figure of the same statement for this basis: Delta Electronics 2025 prints
+    '-' against every OCI row of the company's 2024 column (p282), its profit above them. Used only
+    to make a total of such parts 0, never to settle a required part."""
+    both: set = set()                     # face pages with a row printing both bases' figures
+    there: dict[str, set] = {}            # key -> face pages where another basis prints it
+    mine: set = set()                     # keys with a figure in this basis/period
+    for r in rows:
+        if r.get("printed_in") not in (None, "face"):
+            continue
+        key = r.get("canonical_key") or ""
+        here_pages: set = set()
+        there_pages: set = set()
+        for v in r.get("values") or ():
+            if str(v.get("period_label") or "") != period or v.get("value") in (None, ""):
+                continue
+            page = (v.get("provenance") or {}).get("page_index")
+            if page is None:
+                continue
+            (here_pages if v.get("basis") == basis else there_pages).add(page)
+        both |= here_pages & there_pages
+        if here_pages:
+            mine.add(key)
+        elif key and there_pages:
+            there.setdefault(key, set()).update(there_pages)
+    return lambda key: key not in mine and bool(there.get(key, set()) & both)
 
 
 def _assembled_is_read(calc: dict, groups: dict, basis: str, period: str) -> dict:
@@ -507,7 +539,8 @@ def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, pe
     calc = _assembled_is_read(
         evaluate(template_def, reported, labels=node_labels(template_def, locale),
                  overridden=overridden, carved=carved, swept=swept, signed=signed,
-                 nil=_printed_nil(rows, basis, period)),
+                 nil=_printed_nil(rows, basis, period),
+                 nil_total=_printed_nil_total(rows, basis, period)),
         groups, basis, period)
     out: dict[str, float] = {}
     for key in groups:
@@ -644,7 +677,8 @@ def _missing_required(rollup: dict, figure, out: dict, reported, overridden,
 
 def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | None = None,
              prefer_calculated: bool = True, overridden=None,
-             carved=None, swept=None, signed=None, nil=None) -> dict[str, Calculated]:
+             carved=None, swept=None, signed=None, nil=None,
+             nil_total=None) -> dict[str, Calculated]:
     """Evaluate every calculated line for one (basis, period).
 
     ``reported(key)`` returns the figure the DOCUMENT gives for a canonical key — the extracted
@@ -754,6 +788,19 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
             if contribution is not None:
                 total = (sign * contribution if total is None
                          else total + sign * contribution)
+        # A TOTAL WHOSE PARTS ARE ALL PRINTED NIL IS NIL. The formula read no figure, but the
+        # filing prints its parts - a dash in this column (`_printed_nil`) - so the formula's value
+        # is 0, not "no part read". Delta Electronics 2025 prints '-' against every OCI row of the
+        # company's 2024 column (p282), Dangote Cement 2024 against the company's OCI rows (p151):
+        # each total OCI was published empty where the filing prints nil. Only where the total
+        # itself is printed nil in this column as well (no figure here, one in the other basis).
+        nil_read = False
+        # The total itself is printed nil too: no figure in this column, a figure in another.
+        if (total is None and not reported_total_key and nil_total is not None
+                and calc.components and reported(key) is None and nil_total(key)
+                and all(c.value is None for c in calc.components)
+                and any(nil_total(c.canonical_key) for c in calc.components)):
+            total, nil_read = 0.0, True
         # A RESIDUAL AGAINST A PRINTED FIGURE IS ROUNDED TO THE PRINTED PRECISION. Printed closing
         # cash less a roll-forward of figures printed to the cent is a whole number of cents; the
         # float arithmetic left -1.7e-07 on 688008 where the cash flow ties to the cent.
@@ -767,7 +814,7 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
         # figure), and not a line whose own printed figure is a term of its formula (Inventories:
         # printed inventories less the parts printed beside them).
         if (nodes[key].get("role") in ("subtotal", "total") and reported_total_key != key
-                and not rollup.get("printed_alone_is_the_line")
+                and not rollup.get("printed_alone_is_the_line") and not nil_read
                 and children and all(comp.value is None for comp in calc.components)):
             calc.no_part_read = True
         # THE PARTS THE FORMULA IS DEFINED BY (``Rollup.required_children``). Asked only of a
