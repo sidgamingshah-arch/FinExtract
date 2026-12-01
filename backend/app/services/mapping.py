@@ -869,7 +869,41 @@ def label_segments(text: str, patterns: CaptionPatterns | None = None) -> list[s
             bare = _ARABIC_LINE_NUMBER.sub("", bare).strip()
         if bare and bare != part:
             out.append(bare)
+    # …AND WITHOUT A FOOTNOTE MARKER GLUED TO THE LAST WORD, and without a Schedule III line's
+    # roman numbering, as two more spellings. Equinor 2025 (p81) prints "Cash and cash equivalents
+    # at the end of the period (net of overdraft)1)" and Eni 2025 (p292) "Cash and cash equivalents
+    # - end of the year(a)": the marker is glued to the closing bracket or the word, so the spaced
+    # footnote rule above does not see it, and neither row matched its line. JSW Steel 2024-25
+    # (p218) prints "VII Profit before tax (V-VI)" and "IX Profit for the year (VII-VIII)": the
+    # numbering and the formula in brackets are the statement's own arithmetic, not the name.
+    # Only a marker GLUED to what it follows is taken (a spaced "(1)" can be a real enumerator),
+    # and the numbering only as upper-case roman numerals followed by a capitalised word ("I
+    # Revenue from operations", "VII Profit before tax").
+    for part in list(out):
+        if has_han(part):
+            continue
+        bare = _GLUED_FOOTNOTE.sub("", part).strip()
+        if bare and bare != part:
+            out.append(bare)
+        bare = _ROMAN_ENUMERATOR.sub("", _ROMAN_FORMULA.sub("", part)).strip()
+        if bare and bare != part:
+            out.append(bare)
+    # …AND WITH "&" READ AS "and". The fold drops the ampersand, so Moutai 2025's English balance
+    # sheet (p75) "Total liabilities & equity" became "total liabilities equity" and was taken by
+    # the total-liabilities hint, beside the real "Total liabilities" (p74).
+    for part in list(out):
+        if "&" in part and not has_han(part):
+            out.append(re.sub(r"\s*&\s*", " and ", part))
     return list(dict.fromkeys(out))
+
+
+# A footnote marker glued to the word or the closing bracket before it, at the end of the caption:
+# "...(net of overdraft)1)", "...investments3)", "...end of the year(a)". Not "(s)", the plural.
+_GLUED_FOOTNOTE = re.compile(
+    r"(?:(?<=\))\d{1,2}\)?|(?<=[a-z])\d\)|(?<=[a-z)])\((?:[a-rt-z]|[ivx]{2,4})\))\s*$")
+# A Schedule III total's formula of the roman-numbered lines above it: "(V-VI)", "(I + II)".
+_ROMAN_FORMULA = re.compile(r"\s*\(\s*[IVXL]{1,5}\s*(?:[-+]\s*[IVXL]{1,5}\s*)+\)\s*$")
+_ROMAN_ENUMERATOR = re.compile(r"^\s*[IVX]{1,4}\.?\s+(?=[A-Z])")
 
 
 _TRAILING_SUB_ITEM = re.compile(r"\s+\((?:[a-z]|[ivx]{2,4})\)\s*$")

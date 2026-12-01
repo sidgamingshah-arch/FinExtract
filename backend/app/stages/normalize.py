@@ -61,7 +61,7 @@ import re
 from decimal import Decimal
 
 from app.core.models import DocumentModel
-from app.core.models.enums import PrintedIn
+from app.core.models.enums import LineRole, PrintedIn
 from app.core.models.line_item import UnitContext
 from app.core.stage import PipelineContext
 from app.services.buckets import statement_resolver
@@ -70,7 +70,11 @@ from app.services.buckets import statement_resolver
 # word inside it ("Gross amount less: impairment"). It used to match "Less than one year" (a
 # maturity bucket, which a note row of a maturity table is) and "Unless:" / "Doubtless:", and the
 # match negates the figure.
-_LESS = re.compile(r"^\s*(?:less|deduct)\b(?!\s+than\b)|\bless\s*:", re.IGNORECASE)
+#
+# NOT INSIDE A BRACKETED SIGN NOTE. An English CAS face says how a line is signed in brackets after
+# its caption — Moutai 2025 (p80) "III. Operating profit (or less: losses)", "V. Net profit (or less:
+# net loss)" — and the "less:" there is not a deduction: the three profits were read as negatives.
+_LESS = re.compile(r"^\s*(?:less|deduct)\b(?!\s+than\b)|\bless\s*:(?![^()]*\))", re.IGNORECASE)
 _ADD = re.compile(r"^\s*add\b|add:", re.IGNORECASE)
 
 
@@ -729,6 +733,22 @@ _NEGATE_ON_LOAD = "negate on load"
 _NORMALISED_FLAG = "sign_normalised:unsigned_source"
 # A CAS cash-flow block: 经营活动现金流入小计 opens the operating outflows, 经营活动现金流出小计 closes them.
 _CAS_FLOW_SUBTOTAL = re.compile(r"(经营|投资|筹资)活动现金流(入|出)小计")
+# The same layout printed in English (Moutai 2025, p84: "Subtotal of cash inflows from operating
+# activities"), and the net line of an activity in both scripts.
+_CAS_FLOW_SUBTOTAL_EN = re.compile(
+    r"^\W*subtotal\s+of\s+cash\s+(in|out)flows?\s+(?:from|of|used\s+in|for)?\s*"
+    r"(operating|investing|financing)\s+activities\b", re.IGNORECASE)
+_CAS_NET_FLOW = re.compile(r"(经营|投资|筹资)活动产生的现金流量净额")
+_CAS_NET_FLOW_EN = re.compile(
+    r"^\W*net\s+cash\s+flows?\s+(?:from|used\s+in|generated\s+from|(?:from|used\s+in)\s*/\s*"
+    r"(?:from|used\s+in))?\s*(?:operating|investing|financing)\s+activities\b", re.IGNORECASE)
+# A breakdown row inside a block: 其中 / "Including:" / "Of which:". Shown, not added again.
+_BREAKDOWN_ROW = re.compile(r"^\W*(?:其中|including\b|of\s+which\b)", re.IGNORECASE)
+_ACTIVITIES = {"经营": "operating", "投资": "investing", "筹资": "financing"}
+
+
+def _activity_of(word: str) -> str:
+    return _ACTIVITIES.get(word, (word or "").lower())
 _CAS_OUTFLOW_FLAG = "sign_normalised:cas_outflow"
 # A label or template rule that changed a figure's sign: `sign_rule:less`, `:add`, `:flip` (the
 # ontology's `sign_rule.flip_if_label_matches`) or `:natural_negative` (a template line marked
@@ -944,6 +964,88 @@ def orient_liabilities_printed_negative(doc: DocumentModel, ctx: PipelineContext
                 changed += 1
         ctx.log(f"normalize:liabilities_printed_negative page={page} basis={basis} "
                 f"rows={len(rows)}")
+    return changed + _orient_current_liabilities_by_net_current(doc, ctx)
+
+
+_NET_CURRENT = re.compile(
+    r"^\W*net\s+current\s+\(?(?:liabilit(?:y|ies)|assets?)\)?"
+    r"(?:\s*/\s*\(?(?:liabilit(?:y|ies)|assets?)\)?)?\W*$", re.IGNORECASE)
+_TOTAL_CURRENT_ASSETS = "bs_ca__total_current_assets"
+
+
+def _orient_current_liabilities_by_net_current(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """A net-assets balance sheet whose current liabilities are printed in brackets.
+
+    The second proof for `orient_liabilities_printed_negative`. CLP 2025 (p167) prints no total
+    assets and no liabilities total: its current liabilities are six bracketed rows and an
+    uncaptioned bracketed subtotal (38,414) / (44,804), and then "Net current liabilities
+    (15,576) / (17,965)", which is current assets 22,838 / 26,839 plus those rows. The rows were
+    refused by the sweep as contradicting the section, and the current liabilities were empty.
+
+    A FORMULA TEST, NOT A CAPTION TEST. On one balance-sheet page and basis: every figure of every
+    row read in the current-liabilities section is negative, and current assets (the bound total)
+    plus those rows — the section's own subtotal left out — equals the printed net current line, in
+    every slot that prints all of them (at least one). Then the section's rows are negated on load
+    (``value_raw`` keeps the print).
+    """
+    from app.services.mapping import section_of_row
+    from app.services.row_reconstruct import FACE_SECTION_TOTAL_FLAG
+
+    groups: dict[tuple, dict] = {}
+    for li in doc.line_items:
+        if li.printed_in is not PrintedIn.FACE:
+            continue
+        for ev in (li.values or {}).values():
+            page = getattr(getattr(ev, "provenance", None), "page_index", None)
+            if page is None or ev.value is None:
+                continue
+            basis = str(getattr(ev.basis, "value", ev.basis))
+            g = groups.setdefault((int(page), basis), {"cl": {}, "ca": {}, "net": {}})
+            slot = ev.period_label or ""
+            if li.canonical_key == _TOTAL_CURRENT_ASSETS:
+                g["ca"].setdefault(slot, ev.value)
+            elif _NET_CURRENT.match(li.source_label or ""):
+                g["net"].setdefault(slot, ev.value)
+            elif section_of_row(li) == "current_liabilities":
+                g["cl"].setdefault(id(li), (li, []))[1].append(ev)
+    changed = 0
+    for (page, basis), g in groups.items():
+        rows = list(g["cl"].values())
+        if len(rows) < 2 or not g["ca"] or not g["net"]:
+            continue
+        evs = [ev for _li, e in rows for ev in e]
+        if any(ev.value >= 0 or ev.sign_normalised for ev in evs):
+            continue
+        parts = [(li, e) for li, e in rows
+                 if FACE_SECTION_TOTAL_FLAG not in li.confidence.flags
+                 and li.role is LineRole.LINE]
+        proved = 0
+        refuted = False
+        for slot, net in g["net"].items():
+            ca = g["ca"].get(slot)
+            if ca is None:
+                continue
+            cl = sum((ev.value for _li, e in parts for ev in e if (ev.period_label or "") == slot),
+                     Decimal(0))
+            if cl < 0 and abs(ca + cl - net) <= Decimal("1.5"):
+                proved += 1
+            else:
+                refuted = True
+        if not proved or refuted:
+            continue
+        for li, e in rows:
+            for ev in e:
+                ev.value = -ev.value
+                ev.sign_normalised = True
+                for flag in (f"{_SIGN_RULE_FLAG}:{LIABILITIES_PRINTED_NEGATIVE_FLAG}",
+                             "sign_normalised"):
+                    if flag not in ev.confidence.flags:
+                        ev.confidence.flags.append(flag)
+                    if flag not in li.confidence.flags:
+                        li.confidence.flags.append(flag)
+                changed += 1
+        ctx.log(f"normalize:current_liabilities_printed_negative page={page} basis={basis} "
+                f"rows={len(rows)} (current assets + the rows = the printed net current line)")
     return changed
 
 
@@ -1096,6 +1198,9 @@ class NormalizeStage:
             self._negate_unsigned_expenses(doc, ctx, expected_sign)
         self._orient_tax_by_bottom_line(doc, ctx)
         _negate_swept_costs_below_the_cut(doc, ctx)
+        # AFTER the swept costs are oriented: the proof adds the rows as the formulas will.
+        _orient_rows_between_printed_subtotals(doc, ctx)
+        _orient_nci_by_owners_line(doc, ctx)
         self._check_expectations(doc, ctx, ontology, expected_sign, temporality, unit_of_account)
         # A PER-SHARE AMOUNT OR A SHARE COUNT IS NOT IN THE STATEMENT'S MONEY SCALE, whatever the
         # page's header gave the row (`services.units.stamp_measures`). Here for the rows the
@@ -1122,39 +1227,91 @@ class NormalizeStage:
 
         The block is the evidence, not the caption: every row the layout prints between the inflow
         subtotal and the outflow subtotal is an outflow, whatever it is called — 支付其他与筹资活动
-        有关的现金 and the 其中 rows included. The same unanimity rule as ``unsigned_source``: one
-        negative printed figure in the block means the filing signs its outflows, and the block is
-        left alone. ``value_raw`` keeps what the page printed; ``sign_normalised`` records the flip.
+        有关的现金 and the 其中 rows included. ``value_raw`` keeps what the page printed;
+        ``sign_normalised`` records the flip.
+
+        THE ARITHMETIC DECIDES FIRST. Where the block's rows (its 其中 / "Including:" breakdowns
+        left out) add up to the printed outflow subtotal in every column, and that subtotal is
+        printed as a positive magnitude, every row of the block is
+        an outflow and is negated as printed — a row printed negative becomes positive. Moutai 2025
+        prints the layout in English (p84-85: "Subtotal of cash outflows from operating activities")
+        with every outflow unsigned and two net decreases in brackets ("Net increase of loans to
+        others (900,000,000.00)"), and its financing activity prints no inflow block at all, so the
+        outflow block opens after the investing total. Only where no subtotal proves the block is
+        the old unanimity rule used: one negative printed figure means the filing signs its
+        outflows, and the block is left alone.
         """
         statement_of = statement_resolver(doc)
+        # [opened by an inflow subtotal?, activity, members, closing subtotal row]
         blocks: list[list] = []
-        open_for: str | None = None
+        current: list | None = None
         for li in doc.line_items:
+            if statement_of(li) not in (None, "cash_flow"):
+                continue
             label = re.sub(r"\s+", "", li.source_label or "")
             hit = _CAS_FLOW_SUBTOTAL.search(label)
-            if hit:
-                activity, direction = hit.group(1), hit.group(2)
-                if direction == "入":
-                    open_for = activity
-                    blocks.append([])
-                elif open_for == activity:
-                    open_for = None
+            en = _CAS_FLOW_SUBTOTAL_EN.search(li.source_label or "")
+            if hit or en:
+                activity = _activity_of(hit.group(1) if hit else en.group(2))
+                inflow = (hit.group(2) == "入") if hit else en.group(1).lower() == "in"
+                if inflow:
+                    current = [True, activity, [], None]
+                    blocks.append(current)
+                elif current is not None and (current[1] in (activity, None)):
+                    current[3] = li
+                    current = None
                 continue
-            if open_for is not None and statement_of(li) in (None, "cash_flow"):
-                blocks[-1].append(li)
+            net = _CAS_NET_FLOW.search(label) or _CAS_NET_FLOW_EN.search(li.source_label or "")
+            if net:
+                # A net-cash line closes the activity; the rows after it, up to an outflow
+                # subtotal, are an outflow block only if the arithmetic proves it.
+                current = [False, None, [], None]
+                blocks.append(current)
+                continue
+            if current is not None:
+                current[2].append(li)
+
+        def raw(ev):
+            return ev.value_raw if ev.value_raw is not None else ev.value
+
+        def proved(members, subtotal) -> bool:
+            if subtotal is None or not members:
+                return False
+            totals = {(str(getattr(ev.basis, "value", ev.basis)), ev.period_label or ""): raw(ev)
+                      for ev in subtotal.values.values() if raw(ev) not in (None, 0)}
+            # An outflow subtotal printed negative says the filing signs its outflows itself.
+            if not totals or any(v < 0 for v in totals.values()):
+                return False
+            sums: dict = {}
+            for li in members:
+                if _BREAKDOWN_ROW.match(li.source_label or ""):
+                    continue
+                for ev in li.values.values():
+                    if raw(ev) is None:
+                        continue
+                    slot = (str(getattr(ev.basis, "value", ev.basis)), ev.period_label or "")
+                    sums[slot] = sums.get(slot, Decimal(0)) + Decimal(str(raw(ev)))
+            return all(slot in sums and abs(sums[slot] - Decimal(str(v))) <= Decimal("0.015")
+                       for slot, v in totals.items())
+
         negated = 0
-        for members in blocks:
+        for opened_by_inflow, _activity, members, subtotal in blocks:
             values = [ev for li in members for ev in li.values.values()
-                      if (ev.value_raw if ev.value_raw is not None else ev.value) not in (None, 0)]
-            raws = [ev.value_raw if ev.value_raw is not None else ev.value for ev in values]
-            if not raws or any(v < 0 for v in raws):
+                      if raw(ev) not in (None, 0)]
+            if not values:
+                continue
+            if proved(members, subtotal):
+                by_arithmetic = True
+            elif opened_by_inflow and all(raw(ev) > 0 for ev in values):
+                by_arithmetic = False
+            else:
                 continue
             for li in members:
                 for ev in li.values.values():
-                    raw = ev.value_raw if ev.value_raw is not None else ev.value
-                    if raw in (None, 0):
+                    r = raw(ev)
+                    if r in (None, 0):
                         continue
-                    ev.value = -abs(raw)
+                    ev.value = -r if by_arithmetic else -abs(r)
                     ev.sign_normalised = True
                     if _CAS_OUTFLOW_FLAG not in ev.confidence.flags:
                         ev.confidence.flags.append(_CAS_OUTFLOW_FLAG)
@@ -1390,6 +1547,200 @@ def _cost_magnitude_keys(ctx) -> frozenset:
                 walk(v)
     walk(template or {})
     return frozenset(out)
+
+
+# The printed subtotals of an income statement, top to bottom, that bound a run of rows.
+_PL_SUBTOTALS = ("is_pl__gross_profit", "is_pl__net_operating_profit",
+                 "is_pl__profit_loss_before_tax", "is_pl__profit_loss_bef_extraord_items")
+# The tax-charge lines between the profit before tax and the profit for the year.
+_TAX_CHARGES = frozenset({"is_pl__total_income_tax", "is_pl__current_income_taxes",
+                          "is_pl__deferred_income_taxes_nc", "is_pl__earlier_years_tax"})
+ORIENTED_BETWEEN_SUBTOTALS_FLAG = "oriented_between_printed_subtotals"
+_REVENUE_LINES = frozenset({"sub__face_principal_revenue", "is_pl__sales_revenues"})
+
+
+def _orient_rows_between_printed_subtotals(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """Rows printed between two printed subtotals whose sign the printed arithmetic contradicts.
+
+    Two shapes, one proof. CNQ 2025 (p64) prints its costs unsigned and its tax in two rows:
+    "Earnings before taxes 13,241", "Current income tax expense 1,911", "Deferred income tax
+    expense 510", "Net earnings 10,820" — `_orient_tax_by_bottom_line` reads one tax row only, so
+    both stayed positive and the profit came to 15,662. ICL 2025 (p343) prints its costs positive
+    and its income rows in brackets as deductions from them: "Other income (38)", "Finance income
+    (159)" — kept negative, the operating profit came to 504 against the 580 printed.
+
+    Per statement page and column, for two consecutive printed subtotals A and B and the bound
+    line rows between them: each row counts as the formulas count it (a cost line the template
+    spends as a magnitude, `cost_magnitude_children`, by its size; every other line as stored).
+    The CANDIDATES are the rows whose sign can be the face's layout rather than the figure's: a
+    tax charge stored positive, and a row printed in brackets that is not such a cost. Where B
+    equals A plus the rows with every candidate's sign turned — and not as stored — in every
+    column that prints A and B (at least one), the candidates are negated (``value_raw`` keeps the
+    print). The subtotals stay the formulas' values; their printed figures are only the proof.
+    """
+    from itertools import pairwise
+
+    from app.services.buckets import statement_resolver
+
+    statement_of = statement_resolver(doc)
+    costs = _cost_magnitude_keys(ctx)
+    pages: dict = {}
+    for li in doc.line_items:
+        if li.printed_in is not PrintedIn.FACE or not li.canonical_key:
+            continue
+        if statement_of(li) != "profit_and_loss":
+            continue
+        page = next((_page_of(ev) for ev in li.values.values() if _page_of(ev) is not None), None)
+        if page is not None:
+            pages.setdefault(page, []).append(li)
+
+    def slots(li) -> dict:
+        return {_col_of(ev): ev for ev in li.values.values()
+                if ev.value is not None and getattr(ev, "column_index", None) is None}
+
+    changed = 0
+    for page, rows in pages.items():
+        rows.sort(key=lambda li: li.ordinal)
+        marks = [i for i, li in enumerate(rows) if li.canonical_key in _PL_SUBTOTALS]
+        pairs = list(pairwise(marks))
+        # …AND FROM THE HEAD OF THE STATEMENT TO ITS FIRST PRINTED SUBTOTAL, where the page opens
+        # on the revenue: an Ind AS face prints no gross or operating profit, only the profit
+        # before tax. Chemplast Sanmar 2024-25 (p220) prints 'Changes in inventories ... (165.54)'
+        # under 'Expenses', where a bracket is a stock increase that REDUCES the costs; added as
+        # printed, the profit before tax came to (500.15) against the (169.07) printed.
+        if marks and any(li.canonical_key in _REVENUE_LINES for li in rows[:marks[0]]):
+            pairs.insert(0, (None, marks[0]))
+        for a, b in pairs:
+            top, bottom = (rows[a] if a is not None else None), rows[b]
+            between = [li for li in rows[(a + 1 if a is not None else 0):b]
+                       if li.role is LineRole.LINE and li.canonical_key not in _PL_SUBTOTALS
+                       and not li.canonical_key.startswith("engine_")]
+            if not between:
+                continue
+            candidates: list = []
+            for li in between:
+                for col, ev in slots(li).items():
+                    raw = ev.value_raw if ev.value_raw is not None else ev.value
+                    if ev.sign_normalised:
+                        continue
+                    if ((li.canonical_key in _TAX_CHARGES and ev.value > 0)
+                            or (li.canonical_key not in costs and ev.value < 0 and raw < 0)):
+                        candidates.append((li, col, ev))
+            if not candidates:
+                continue
+            flip = {(id(li), col) for li, col, _ev in candidates}
+            top_s, bottom_s = (slots(top) if top is not None else None), slots(bottom)
+            proved, refuted = 0, False
+            for col, bev in bottom_s.items():
+                tev = top_s.get(col) if top_s is not None else None
+                if top_s is not None and tev is None:
+                    continue
+                as_is = turned = Decimal(str(tev.value)) if tev is not None else Decimal(0)
+                for li in between:
+                    ev = slots(li).get(col)
+                    if ev is None:
+                        continue
+                    v = Decimal(str(ev.value))
+                    v = -abs(v) if li.canonical_key in costs else v
+                    as_is += v
+                    turned += -v if (id(li), col) in flip else v
+                want = Decimal(str(bev.value))
+                tol = max(Decimal("1.5"), abs(want) * Decimal("0.0005"))
+                ok_as, ok_turned = abs(as_is - want) <= tol, abs(turned - want) <= tol
+                if ok_turned and not ok_as:
+                    proved += 1
+                elif not (ok_as and ok_turned):
+                    refuted = True
+            if not proved or refuted:
+                continue
+            for li, _col, ev in candidates:
+                ev.value = -ev.value
+                ev.sign_normalised = True
+                ev.confidence.flags.append(ORIENTED_BETWEEN_SUBTOTALS_FLAG)
+                if ORIENTED_BETWEEN_SUBTOTALS_FLAG not in li.confidence.flags:
+                    li.confidence.flags.append(ORIENTED_BETWEEN_SUBTOTALS_FLAG)
+                changed += 1
+            ctx.log(f"normalize:oriented_between_printed_subtotals page={page} "
+                    f"{top.canonical_key if top is not None else 'head'}->{bottom.canonical_key} rows="
+                    + ", ".join(sorted({(li.source_label or '')[:30] for li, _c, _e in candidates})))
+    return changed
+
+
+_NCI_LINE = "is_pl__minority_interests_pl"
+_PROFIT_LINE = "is_pl__profit_loss_bef_extraord_items"
+_PER_SHARE_ROW = re.compile(r"per\s+(?:ordinary\s+|equity\s+)?share|\beps\b", re.IGNORECASE)
+_OWNERS_ROW = re.compile(
+    r"\b(?:group\s+share|owners?\b|equity\s+holders|(?:share|stock)holders\s+of|parent\b)",
+    re.IGNORECASE)
+
+
+def _orient_nci_by_owners_line(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """The non-controlling interests' share, oriented by the owners' line printed beside it.
+
+    The sign rule flips the share by its caption, which is right where the face prints the share
+    unsigned under 'Attributable to' (Toyota 2026: 137,664 becomes -137,664, and the profit plus it
+    is the owners' share). LVMH 2025 (p337) prints it as a DEDUCTION instead — 'Net profit 11,222',
+    'Minority interests (344)', 'Net profit, Group share 10,878' — and the flip made it +344.
+
+    The printed owners' row decides, per column: where the profit for the year plus the share AS
+    PRINTED is the owners' row within three rows of it, and the profit plus the flipped share is
+    not, the share keeps its printed sign. No owners' row, or no proof, leaves the flip as it is.
+    """
+    by_page: dict = {}
+    for li in doc.line_items:
+        if li.printed_in is not PrintedIn.FACE:
+            continue
+        page = next((_page_of(ev) for ev in li.values.values() if _page_of(ev) is not None), None)
+        if page is not None:
+            by_page.setdefault(page, []).append(li)
+    profit: dict = {}
+    for li in doc.line_items:
+        if li.canonical_key == _PROFIT_LINE and li.printed_in is PrintedIn.FACE:
+            for ev in li.values.values():
+                if ev.value is not None:
+                    profit.setdefault(_col_of(ev), set()).add(Decimal(str(ev.value)))
+    changed = 0
+    for page, rows in by_page.items():
+        rows.sort(key=lambda li: li.ordinal)
+        for i, li in enumerate(rows):
+            if li.canonical_key != _NCI_LINE:
+                continue
+            near = [r for r in rows[max(0, i - 3):i + 4]
+                    if r is not li and r.canonical_key != _NCI_LINE
+                    and _OWNERS_ROW.search(r.source_label or "")
+                    and not _PER_SHARE_ROW.search(r.source_label or "")]
+            if len(near) != 1:
+                continue
+            owners = {_col_of(ev): Decimal(str(ev.value)) for ev in near[0].values.values()
+                      if ev.value is not None}
+            flips = []
+            refuted = False
+            for ev in li.values.values():
+                if ev.value is None or ev.value_raw is None:
+                    continue
+                if f"{_SIGN_RULE_FLAG}:flip" not in ev.confidence.flags:
+                    continue
+                col = _col_of(ev)
+                p = profit.get(col)
+                o = owners.get(col)
+                if not p or len(p) != 1 or o is None:
+                    continue
+                pv, raw = next(iter(p)), Decimal(str(ev.value_raw))
+                tol = max(Decimal("1.5"), abs(o) * Decimal("0.0005"))
+                if abs(pv + raw - o) <= tol and abs(pv - raw - o) > tol:
+                    flips.append(ev)
+                elif abs(pv - raw - o) > tol:
+                    refuted = True
+            if refuted or not flips:
+                continue
+            for ev in flips:
+                ev.value = ev.value_raw
+                ev.confidence.flags.append("nci_oriented_by_owners_line")
+                changed += 1
+            li.confidence.flags.append("nci_oriented_by_owners_line")
+            ctx.log(f"normalize:nci_oriented_by_owners_line page={page} "
+                    f"{(li.source_label or '')[:30]!r} by {(near[0].source_label or '')[:30]!r}")
+    return changed
 
 
 def _negate_swept_costs_below_the_cut(doc: DocumentModel, ctx: PipelineContext) -> int:

@@ -68,6 +68,7 @@ _REVENUE_PART = "sub__face_principal_revenue"
 _COST_OF_SALES = "is_pl__cost_of_sales"
 # A row bound here is not revenue, whatever it is printed beside: other income stays other income.
 _NOT_REVENUE = frozenset({"is_pl__other_operating_income"})
+_OTHER_OPERATING_INCOME = "is_pl__other_operating_income"
 _REVENUE_BLOCK_MAX = 6
 REVENUE_BLOCK_FLAG = "revenue_block_part"
 # THE INCOME STATEMENT'S CLOSING TOTAL — see `MapOntologyStage._closing_total_once`.
@@ -738,6 +739,184 @@ def cash_roll_forward_rows(doc, statement_of) -> dict:
         if proved and not refuted:
             out[opening.id] = "Cash and cash equivalents at beginning of the year"
             out[closing.id] = "Cash and cash equivalents at end of the year"
+    return out
+
+
+# ── The foot of the cash flow statement ───────────────────────────────────────────────────────
+#
+# THE OPENING CASH, THE CLOSING CASH AND THE EXCHANGE EFFECT ARE PRINTED BELOW THE ACTIVITIES, in
+# no activity's section, and a row there is read under whatever banner was last in force. MEASURED
+# on the S2 runs: CNQ 2025 (p66) 'Cash and cash equivalents – beginning of year' was read under the
+# investing banner and refused; Atlas Copco 2025 (p108) prints 'Cash and cash equivalents, Jan. 1'
+# and 'Dec. 31' (the day is read as a figure column) and 'Exchange-rate difference in cash and cash
+# equivalents'; BHP, LATAM, Jeronimo Martins, Delta, Eni, Nokia, Turk Telekom, Repsol, Bimbo, Press
+# Metal and Sasol print their exchange effect in wordings no alias names ('Effect of currency
+# translation differences', 'Decrease in translation adjustments', 'Translation differences',
+# 'IMPACT OF MONETARY GAIN/LOSS ON CASH AND CASH EQUIVALENTS'). The closing cash is the formula
+# opening + the three activities + the exchange effect, so each missed row left it short or empty.
+#
+# THE ARITHMETIC IS THE PROOF. Per basis, in every column that prints the opening, the closing and
+# the three activity totals: opening + activities + the exchange rows = closing. Only then are the
+# unbound rows bound — the opening and closing by their own caption (or the first and last dated
+# cash row), the exchange rows (exchange, translation or currency words, or the IAS 29 monetary
+# gain or loss on cash, printed after the financing total and before the closing cash) to the
+# exchange-difference line, summed. Where no column prints the three totals, a change line printed
+# above the exchange rows ("Net cash flow for the year") stands for them. The closing cash stays
+# the formula's value; its printed row is the check.
+CASH_FOOT_FLAG = "bound_in_cash_flow_foot"
+ONE_TOTAL_FLAG = "one_total_per_printing"
+_TCI_ROW = re.compile(r"^total\s+comprehensive\s+(?:income|loss|\(?loss\)?\s*/?\s*income)")
+_BEG_CASH = "cf_financing__beg_of_period_cash_and_cash_equiv"
+_END_CASH = "cf_financing__end_of_period_cash_and_cash_equiv"
+_FX_CASH = "cf_financing__net_foreign_exchange_difference"
+_CF_TOTALS = (("cf_oper_indirect__cash_flows_oper_activ_indirect",
+               "cf_oper_direct__cash_flows_oper_activ_direct"),
+              ("cf_investing__cash_flows_from_invest_activities",),
+              ("cf_financing__cash_flows_from_finance_activities",))
+_FOOT_FX_WORDS = re.compile(
+    r"\b(?:exchange|translation|currenc(?:y|ies)|monetary\s+(?:gain|loss))", re.IGNORECASE)
+_FOOT_DATED = re.compile(
+    rf"^\W*cash\s+and\s+cash\s+equivalents\b[\s,:–—-]*(?:(?:at|as\s+at|as\s+of|on)\s+)?"
+    rf"(?:\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH}|{_MONTH}(?:\s*\d{{1,2}}(?:st|nd|rd|th)?)?)"
+    rf"(?:\s*,?\s*(?:19|20)\d{{2}})?\W*$", re.IGNORECASE)
+_FOOT_CHANGE = re.compile(
+    r"^\W*(?:net\s+)?(?:\(?(?:increase|decrease)\)?(?:\s*/?\s*\(?(?:increase|decrease)\)?)?"
+    r"|changes?|cash\s+flow)\s+(?:in\s+cash\s+and\s+cash\s+equivalents\s*)?"
+    r"(?:for\s+the\s+(?:year|period))?\W*$", re.IGNORECASE)
+
+
+# The change line itself, before or after the exchange effect, is not an exchange row.
+_FOOT_NOT_FX = re.compile(
+    r"\bbefore\b|\b(?:increase|decrease)\b.{0,30}\bin\s+cash\b|^\W*net\s+(?:changes?|cash)\b",
+    re.IGNORECASE)
+
+
+def _doubled_slots(li) -> bool:
+    """Whether a row carries two figures under one (basis, period) slot."""
+    seen: set = set()
+    for ev in (li.values or {}).values():
+        if ev.value is None or getattr(ev, "column_index", None) is not None:
+            continue
+        slot = (str(getattr(ev.basis, "value", ev.basis)), str(ev.period_label or ""))
+        if slot in seen:
+            return True
+        seen.add(slot)
+    return False
+
+
+def cash_flow_foot(doc, matcher, statement_of) -> dict:
+    """``{row id: key}`` — the unbound rows of each cash flow foot the arithmetic proves (above)."""
+    from app.services.statement_sets import SET_NOT_READ_FLAG
+
+    rows = sorted((li for li in doc.line_items
+                   if li.printed_in is PrintedIn.FACE and li.values
+                   and (statement_of(li) or "") == "cash_flow"
+                   and not any(str(f).startswith(SET_NOT_READ_FLAG) for f in li.confidence.flags)),
+                  key=lambda li: getattr(li, "ordinal", 0))
+    out: dict = {}
+    for basis in sorted({b for li in rows for b in _bases_of(li)}):
+        mine = [li for li in rows if basis in _bases_of(li)]
+
+        def figures(li, basis=basis):
+            return {p: v for (b, p), v in _slot_figures(li).items() if b == basis}
+
+        totals = []
+        for keys in _CF_TOTALS:
+            bound = [li for li in mine if li.canonical_key in keys]
+            totals.append(bound[0] if len({tuple(sorted(figures(li).items())) for li in bound}) == 1
+                          else None)
+        if totals[2] is None and totals[1] is None:
+            continue
+        after = getattr(totals[2] or totals[1], "ordinal", 0)
+
+        def one(key, dated_index, mine=mine):
+            bound = [li for li in mine if li.canonical_key == key]
+            if bound:
+                return (bound[0] if len(bound) == 1 else None), False
+            named = []
+            for li in mine:
+                if li.canonical_key:
+                    continue
+                res = matcher.match(li.source_label or "", statement="cash_flow", section=None)
+                if res is not None and res.canonical_key == key:
+                    named.append(li)
+            if len(named) == 1:
+                return named[0], True
+            dated = [li for li in mine if not li.canonical_key
+                     and _FOOT_DATED.match(li.source_label or "")]
+            if not named and len(dated) == 2:
+                return dated[dated_index], True
+            return None, False
+
+        opening, open_new = one(_BEG_CASH, 0)
+        closing, close_new = one(_END_CASH, 1)
+        if opening is None or closing is None or opening is closing:
+            continue
+        stop = getattr(closing, "ordinal", 0)
+        fx_bound = [li for li in mine if li.canonical_key == _FX_CASH]
+        fx_new = [li for li in mine
+                  if not li.canonical_key and li is not opening
+                  and after < getattr(li, "ordinal", 0) < stop
+                  and _FOOT_FX_WORDS.search(li.source_label or "")
+                  and not _FOOT_NOT_FX.search(li.source_label or "")
+                  # Only a row printed in the statement's own two years: a figure printed in a
+                  # third, older column alone (YPF 2025, p15: (7) under 2023) is published as the
+                  # current year's by a line that reads one figure.
+                  and {p for (b, p) in _slot_figures(li) if b == basis} & {"current", "prior"}]
+        # A ROW PRINTING TWO COLUMNS UNDER ONE PERIOD LABEL proves nothing: its slots collapse.
+        # YPF 2025 (p15) prints three years with the oldest read as a second 'prior'; the exchange
+        # row printed only in that column was proved there and added to the 2025 closing cash.
+        if any(_doubled_slots(li) for li in [opening, closing, *totals, *fx_new, *fx_bound]
+               if li is not None):
+            continue
+        o, c = figures(opening), figures(closing)
+        acts = [figures(li) if li is not None else {} for li in totals]
+
+        def ties(base: dict, extra: list, o=o, c=c, fx_bound=fx_bound,
+                 figures=figures) -> tuple[bool, bool]:
+            """(every column with all figures ties, the extra rows are non-nil in one)."""
+            seen, moved = 0, False
+            for period, close in c.items():
+                if period not in o or period not in base:
+                    continue
+                add = sum((figures(li).get(period, Decimal(0)) for li in fx_bound + extra),
+                          Decimal(0))
+                total = o[period] + base[period] + add
+                tol = max(Decimal("1.5"), abs(close) * Decimal("0.00002"))
+                if abs(total - close) > tol:
+                    return False, False
+                seen += 1
+                moved |= any(figures(li).get(period, Decimal(0)) != 0 for li in extra)
+            return seen > 0, moved
+
+        flows: dict = {}
+        if all(acts):
+            for period in set.intersection(*(set(a) for a in acts)):
+                flows[period] = sum((a[period] for a in acts), Decimal(0))
+        bases_to_try = [flows] if flows else []
+        if not flows:
+            for li in mine:
+                if (not li.canonical_key or li.canonical_key.startswith("engine_")) \
+                        and _FOOT_CHANGE.match(li.source_label or "") \
+                        and getattr(li, "ordinal", 0) < stop:
+                    bases_to_try.append(figures(li))
+        bind: list = []
+        for base in bases_to_try:
+            ok, moved = ties(base, fx_new)
+            if ok and fx_new and moved:
+                bind = [(li, _FX_CASH) for li in fx_new]
+                break
+            ok, _moved = ties(base, [])
+            if ok:
+                break
+        else:
+            continue
+        if open_new:
+            bind.append((opening, _BEG_CASH))
+        if close_new:
+            bind.append((closing, _END_CASH))
+        for li, key in bind:
+            out[li.id] = key
     return out
 
 
@@ -1840,6 +2019,9 @@ class MapOntologyStage:
         mapped += self._owners_subtotal_alone(doc, ontology, _statement_of, ctx)
         mapped += self._closing_total_once(doc, ontology, matcher, _statement_of, ctx)
         self._the_total_printed_below_its_part(doc, ctx)
+        mapped += self._bind_cash_flow_foot(doc, ontology, matcher, _statement_of, ctx)
+        mapped -= self._one_total_per_printing(doc, ontology, ctx)
+        mapped -= self._nci_from_the_profit_attribution(doc, _statement_of, ctx)
         if section_totals_bound:
             ctx.log(f"map_line_items:bound_as_section_total={section_totals_bound} (bare face "
                     f"lines that total their section, read as that section's declared total)")
@@ -2009,8 +2191,34 @@ class MapOntologyStage:
             return any((ev.value if ev.value is not None else ev.value_raw) not in (None, 0)
                        for ev in (li.values or {}).values())
 
+        # A ROW THE REVENUE PART ITSELF EXCLUDES ends the walk too. Nestle 2025 (p5) prints
+        # "Sales 89,490" and then "Other revenue 395" above the cost of goods sold; the part's own
+        # `exclude_criteria` names "Other revenue", and the walk took it into revenue anyway
+        # (89,885 against the 89,490 printed). The row falls to its own line or the residual.
+        part = next((m for m in getattr(ontology, "mappings", None) or ()
+                     if m.canonical_key == _REVENUE_PART), None)
+        refused_names = [normalize_label(str(c)) for c in (getattr(part, "exclude", None) or ())
+                         if str(c).strip()]
+        refused_hints = [h for h in (getattr(part, "exclude_hints", None) or ()) if h]
+
+        def excluded(li) -> bool:
+            raw = li.source_label or ""
+            norm = normalize_label(raw)
+            if any(n and (norm == n or norm.startswith(n + " ")) for n in refused_names):
+                return True
+            return any(re.search(h, t, re.IGNORECASE) for h in refused_hints
+                       for t in (raw.lower(), norm))
+
         def ends_walk(li) -> bool:
             return li.role is not LineRole.LINE or not figured(li)
+
+        # The excluded row is refused only where it is printed directly above the cost of sales
+        # (Nestle). Elsewhere — UCB 2025 (p190) prints 'Other revenue' between 'Royalty income and
+        # fees' and its 'Revenue' total — the printed total takes it as one of its parts below.
+        _next = {id(a): b for a, b in zip(face, face[1:]) if _page_of(a) == _page_of(b)}
+
+        def nxt(li):
+            return _next.get(id(li))
 
         taken: list = []
         for i, anchor in enumerate(face):
@@ -2019,16 +2227,61 @@ class MapOntologyStage:
             page = _page_of(anchor)
             block: list = []
             reached = None
+            refused_row = None
             for li in face[i + 1:i + 2 + _REVENUE_BLOCK_MAX]:
                 if _page_of(li) != page:
                     break
                 if li.canonical_key == _COST_OF_SALES:
                     reached = li
                     break
-                if ends_walk(li) or li.canonical_key in _NOT_REVENUE:
+                if refused_row is not None:
                     break
+                # Another row bound to the revenue part ends the walk: it is an anchor of its own
+                # (a printed revenue total takes the rows above it as its parts, below). Lucky
+                # Cement 2026 (p288): from 'Gross Revenue' the walk took 'Less: Sales tax',
+                # 'Rebates' and 'Net revenue' itself as revenue rows.
+                if (ends_walk(li) or li.canonical_key in _NOT_REVENUE
+                        or li.canonical_key == _REVENUE_PART):
+                    break
+                if not li.canonical_key and excluded(li) and nxt(li) is not None \
+                        and nxt(li).canonical_key == _COST_OF_SALES:
+                    refused_row = li
+                    continue
                 block.append(li)
+            if refused_row is not None:
+                # The excluded row printed directly above the cost of sales is the other operating
+                # income it says it is, inside the operating profit as printed; anywhere else it is
+                # left to the rules below (a printed revenue total above it takes it as its part).
+                if reached is not None and _OTHER_OPERATING_INCOME in keys:
+                    refused_row.canonical_key = _OTHER_OPERATING_INCOME
+                    refused_row.confidence.method = MappingMethod.RULE.value
+                    refused_row.confidence.flags.append(
+                        f"{REVENUE_BLOCK_FLAG}:refused:{_OTHER_OPERATING_INCOME}")
+                    ctx.log(f"map_line_items:revenue_block_refused "
+                            f"{(refused_row.source_label or '')[:40]!r} -> {_OTHER_OPERATING_INCOME}")
+                continue
             if reached is None:
+                # A PRINTED REVENUE TOTAL WITH A REVENUE ROW BOUND ABOVE IT is the revenue even where
+                # the walk reaches no cost of sales: Toyota 2026 (p163) prints 'Sales of products'
+                # and 'Financial services' over 'Total sales revenues', with its costs in rows the
+                # set does not name. Both bound rows on the line were added (96,550,901 against
+                # the 50,684,952 printed); the rows above the total are its parts.
+                if _PRINTED_REVENUE_TOTAL.match(normalize_label(anchor.source_label or "")):
+                    above = []
+                    for li in reversed(face[:i]):
+                        if (_page_of(li) != page or ends_walk(li) or li.canonical_key in _NOT_REVENUE
+                                or len(above) >= _REVENUE_BLOCK_MAX):
+                            break
+                        above.append(li)
+                    if any(li.canonical_key == _REVENUE_PART for li in above):
+                        for li in above:
+                            if (getattr(li, "parent_id", None) is None
+                                    and li.canonical_key in (None, _REVENUE_PART)):
+                                li.canonical_key = None
+                                li.parent_id = anchor.id
+                                li.confidence.flags.append(f"component_of:{_REVENUE_PART}")
+                        ctx.log(f"map_line_items:components_of_printed_revenue_total "
+                                f"{(anchor.source_label or '')[:40]!r} rows={len(above)}")
                 continue
             if block and _totals_its_rows(reached, block):
                 # THE ROWS ABOVE THE COST OF SALES ARE ITS OWN PARTS, not revenue. Phoenix
@@ -2291,6 +2544,143 @@ class MapOntologyStage:
             ctx.log(f"map_line_items:closing_total_bound_once {_CLOSING_TOTAL} <- "
                     f"{(li.source_label or '')[:60]!r} (no other row prints it on this basis)")
         return bound
+
+    @staticmethod
+    def _nci_from_the_profit_attribution(doc: DocumentModel, statement_of,
+                                         ctx: PipelineContext) -> int:
+        """The non-controlling interests' share of PROFIT is read once per basis, from the
+        attribution of the profit for the year. Returns rows released.
+
+        LVMH 2025 binds 'Minority interests' from the profit attribution (p337) and again from the
+        comprehensive income's (p338); Nokia 2025 the same (p199, p200); STC 2025 (p106) prints the
+        same 306,915 under 'Net profit from continuing operations attributable to' and under 'Net
+        profit attributable to', on one page, so it was added twice. A row printed after a total
+        comprehensive income line that follows the first NCI row is the comprehensive income's
+        share; a later row printing the same figures as an earlier one on its page is the same
+        share printed again. Both are recorded as breakdowns (`parent_id`), never added.
+        """
+        nci = "is_pl__minority_interests_pl"
+        face = sorted((li for li in doc.line_items
+                       if li.printed_in is PrintedIn.FACE
+                       and statement_of(li) == "profit_and_loss"), key=lambda li: li.ordinal)
+        released = 0
+        for basis in sorted({b for li in face for b in _bases_of(li)}):
+            rows = [li for li in face if li.canonical_key == nci and basis in _bases_of(li)]
+            if len(rows) < 2:
+                continue
+            first = rows[0]
+            tci = [li for li in face if basis in _bases_of(li) and li.ordinal > first.ordinal
+                   and (li.canonical_key == "sub__total_comprehensive_income"
+                        or _TCI_ROW.match(normalize_label(li.source_label or "")))]
+            cut = tci[0].ordinal if tci else None
+
+            def figures(li, basis=basis):
+                return {p: v for (b, p), v in _slot_figures(li).items() if b == basis}
+
+            for li in rows[1:]:
+                again = any(_page_of(e) == _page_of(li) and figures(e) == figures(li)
+                            for e in rows if e.ordinal < li.ordinal and e.canonical_key == nci)
+                if not ((cut is not None and li.ordinal > cut) or again):
+                    continue
+                li.canonical_key = None
+                li.parent_id = first.id
+                li.confidence.flags.append("nci_not_the_profit_attribution")
+                released += 1
+                ctx.log(f"map_line_items:nci_not_the_profit_attribution "
+                        f"{(li.source_label or '')[:40]!r} page={_page_of(li)} "
+                        f"({'printed again' if again else 'under the total comprehensive income'})")
+        return released
+
+    @staticmethod
+    def _one_total_per_printing(doc: DocumentModel, ontology, ctx: PipelineContext) -> int:
+        """A total bound by two rows of ONE printing with different figures is the last of them.
+
+        Two rows on one line are added. That is right for the parts of a line and wrong for a
+        TOTAL, which a statement prints once: an earlier row bound to it is a block total or a part
+        printed above it. MEASURED: BHP 2026 (p131) binds 'Income tax expense' (7,991) and 'Total
+        taxation expense' (9,388) to the tax line, which then held 17,379; LATAM 2025 (p6) binds the
+        two block totals of its OCI and 'Total Other comprehensive income (loss)' 205,540 to the
+        total OCI line (the check read 410,418); Nokia 2025 (p201) binds 'Total shareholders'
+        equity' 20,967 and 'Total equity' 21,058 to total equity (the rollup check read 42,025).
+
+        For a line the template calls a subtotal or a total, the face rows bound to it in one
+        printed statement (`residual._printing_of`, not the page alone — two statements can share
+        a page) and on one basis, where two of them print different figures in a column both
+        print: the last printed row keeps the line. Each earlier one is recorded as its breakdown
+        (`parent_id`, which the residual refuses as an "of which" breakdown). An owners' subtotal
+        printed above the total equity is released the same way: where the face prints the owners'
+        components it is their sum, a check (`_owners_subtotal_alone` has already moved the one a face
+        prints with no component). Returns rows released.
+        """
+        from app.services.rollups import node_roles
+        from app.stages.residual import _printing_of, _printings
+
+        template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+        if hasattr(template, "model_dump"):
+            template = template.model_dump(mode="json")
+        roles = node_roles(template or {})
+        totals = {k for k, r in roles.items() if (r or "").lower() in ("subtotal", "total")}
+        if not totals:
+            return 0
+        printings = _printings(doc)
+        groups: dict = {}
+        for li in doc.line_items:
+            if li.printed_in is not PrintedIn.FACE or li.canonical_key not in totals:
+                continue
+            where = _printing_of(li, printings)
+            for basis in _bases_of(li):
+                groups.setdefault((li.canonical_key, where, basis), []).append(li)
+        released = 0
+        done: set = set()
+        for (key, where, basis), rows in groups.items():
+            if len(rows) < 2:
+                continue
+            rows.sort(key=lambda li: li.ordinal)
+            last = rows[-1]
+
+            def figures(li, basis=basis):
+                return {p: v for (b, p), v in _slot_figures(li).items() if b == basis}
+
+            keep = figures(last)
+            for li in rows[:-1]:
+                if li.id in done or li.canonical_key != key:
+                    continue
+                mine = figures(li)
+                common = set(mine) & set(keep)
+                if not common or all(mine[p] == keep[p] for p in common):
+                    continue
+                done.add(li.id)
+                li.canonical_key = None
+                li.parent_id = last.id
+                li.confidence.flags.append(f"{ONE_TOTAL_FLAG}:{key}")
+                li.confidence.flags.append(f"component_of:{key}")
+                released += 1
+                ctx.log(f"map_line_items:one_total_per_printing {key} kept "
+                        f"{(last.source_label or '')[:40]!r}; released "
+                        f"{(li.source_label or '')[:40]!r}")
+        return released
+
+    @staticmethod
+    def _bind_cash_flow_foot(doc: DocumentModel, ontology, matcher, statement_of,
+                             ctx: PipelineContext) -> int:
+        """The opening, closing and exchange rows of a cash flow foot, proved by its arithmetic —
+        see `cash_flow_foot`. Returns rows bound."""
+        keys = {m.canonical_key for m in getattr(ontology, "mappings", None) or ()}
+        if not {_BEG_CASH, _END_CASH, _FX_CASH} <= keys:
+            return 0
+        bound = cash_flow_foot(doc, matcher, statement_of)
+        n = 0
+        for li in doc.line_items:
+            key = bound.get(li.id)
+            if not key or li.canonical_key:
+                continue
+            li.canonical_key = key
+            li.confidence.method = MappingMethod.RULE.value
+            li.confidence.mapping = 0.9
+            li.confidence.flags.append(f"{CASH_FOOT_FLAG}:{key}")
+            n += 1
+            ctx.log(f"map_line_items:cash_flow_foot {key} <- {(li.source_label or '')[:60]!r}")
+        return n
 
     @staticmethod
     def _the_total_printed_below_its_part(doc: DocumentModel, ctx: PipelineContext) -> int:

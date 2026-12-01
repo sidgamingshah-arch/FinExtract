@@ -9256,11 +9256,45 @@
    "label": "Changes in Inventories Incr/(Dcr)",
    "definition": "The change in inventories of finished goods and work in progress that a statement of profit or loss presented by nature of expense prints as a row of its own ('Changes in inventories of finished goods and work in progress', 'Increase/(decrease) in inventories'), adjusting the year's production costs to the cost of what was sold. An increase is positive and a decrease negative, as the label says. It is one of the lines this template's rollup adds into Gross Profit. It is not the movement in inventories in the cash flow statement, not raw materials and consumables used (Material Expenses), and not an inventory write-down (Asset impairment loss). A statement presented by function of expense — every CAS income statement, and most HKFRS ones — prints no such row: answer with an empty sources list.",
    "aliases": [
-    "Changes in Inventories Incr/(Dcr)"
+    "Changes in Inventories Incr/(Dcr)",
+    "Changes in inventories of finished goods, work-in-progress and stock-in-trade",
+    "Changes in inventories of finished goods, work-in-progress & stock-in-trade",
+    "Changes in inventories of finished goods, stock-in-trade and work-in-progress",
+    "Changes in inventories of finished goods, stock-in-trade & work-in-progress",
+    "Changes in inventories of work-in-progress, finished goods and stock-in-trade",
+    "Changes in inventories of work-in-progress, finished goods & stock-in-trade",
+    "Changes in inventories of finished goods, work-in-progress and traded goods",
+    "Changes in inventories of finished goods, work-in-progress & traded goods",
+    "Changes in inventories of finished goods and work-in-progress",
+    "Changes in inventories of finished goods & work-in-progress",
+    "Changes in inventories of stock-in-trade",
+    "Changes in inventories of stock-in-trade, finished goods and work-in-progress",
+    "Changes in inventories of stock-in-trade, finished goods & work-in-progress",
+    "Changes in inventories of finished and semi-finished goods, work-in-progress and stock-in-trade",
+    "Changes in inventories of finished & semi-finished goods, work-in-progress & stock-in-trade",
+    "Changes in inventories",
+    "Change in inventories"
    ],
    "aliases_i18n": {
     "en": [
-     "Changes in Inventories Incr/(Dcr)"
+     "Changes in Inventories Incr/(Dcr)",
+     "Changes in inventories of finished goods, work-in-progress and stock-in-trade",
+     "Changes in inventories of finished goods, work-in-progress & stock-in-trade",
+     "Changes in inventories of finished goods, stock-in-trade and work-in-progress",
+     "Changes in inventories of finished goods, stock-in-trade & work-in-progress",
+     "Changes in inventories of work-in-progress, finished goods and stock-in-trade",
+     "Changes in inventories of work-in-progress, finished goods & stock-in-trade",
+     "Changes in inventories of finished goods, work-in-progress and traded goods",
+     "Changes in inventories of finished goods, work-in-progress & traded goods",
+     "Changes in inventories of finished goods and work-in-progress",
+     "Changes in inventories of finished goods & work-in-progress",
+     "Changes in inventories of stock-in-trade",
+     "Changes in inventories of stock-in-trade, finished goods and work-in-progress",
+     "Changes in inventories of stock-in-trade, finished goods & work-in-progress",
+     "Changes in inventories of finished and semi-finished goods, work-in-progress and stock-in-trade",
+     "Changes in inventories of finished & semi-finished goods, work-in-progress & stock-in-trade",
+     "Changes in inventories",
+     "Change in inventories"
     ]
    },
    "keyword_hints": [
@@ -9396,11 +9430,19 @@
    "label": "Goods & Services",
    "definition": "The cost of goods and services bought in, as a statement of profit or loss presented by nature of expense prints it on a row of its own ('Purchases of goods and services', 'Purchases, services and other', 'Goods and services'). It is one of the cost rows this template's rollup adds into Total Cost of Sales, beside Material Expenses. It is not raw materials and consumables used where the statement prints those separately (Material Expenses), not employee costs (Personnel & Benefit Expenses), and not cost of sales printed by function. A statement presented by function of expense prints no such row: answer with an empty sources list.",
    "aliases": [
-    "Goods & Services"
+    "Goods & Services",
+    "Purchases of stock-in-trade",
+    "Purchase of stock-in-trade",
+    "Purchases of traded goods",
+    "Purchase of traded goods"
    ],
    "aliases_i18n": {
     "en": [
-     "Goods & Services"
+     "Goods & Services",
+     "Purchases of stock-in-trade",
+     "Purchase of stock-in-trade",
+     "Purchases of traded goods",
+     "Purchase of traded goods"
     ]
    },
    "keyword_hints": [
@@ -9418,11 +9460,29 @@
    "label": "Material Expenses",
    "definition": "Raw materials and consumables used in the year, as a statement of profit or loss presented by nature of expense prints it on a row of its own ('Raw materials and consumables used', 'Cost of materials', 'Material expenses'). It is one of the cost rows this template's rollup adds into Total Cost of Sales, beside Goods & Services. It is not purchases of goods and services in general (Goods & Services), not the change in inventories (Changes in Inventories Incr/(Dcr)), and not cost of sales printed by function. A statement presented by function of expense prints no such row: answer with an empty sources list.",
    "aliases": [
-    "Material Expenses"
+    "Material Expenses",
+    "Cost of materials consumed",
+    "Cost of raw materials consumed",
+    "Cost of raw material consumed",
+    "Raw materials consumed",
+    "Cost of raw materials and components consumed",
+    "Cost of raw materials & components consumed",
+    "Cost of material consumed",
+    "Materials consumed",
+    "Consumption of raw materials"
    ],
    "aliases_i18n": {
     "en": [
-     "Material Expenses"
+     "Material Expenses",
+     "Cost of materials consumed",
+     "Cost of raw materials consumed",
+     "Cost of raw material consumed",
+     "Raw materials consumed",
+     "Cost of raw materials and components consumed",
+     "Cost of raw materials & components consumed",
+     "Cost of material consumed",
+     "Materials consumed",
+     "Consumption of raw materials"
     ]
    },
    "keyword_hints": [
@@ -9976,7 +10036,13 @@
     "Staff costs",
     "Medical",
     "Employee compensation costs",
-    "Employee benefit expenses"
+    "Employee benefit expenses",
+    "Employee benefits expense",
+    "Employee benefit expense",
+    "Employee benefits expenses",
+    "Employee costs",
+    "Employee cost",
+    "Personnel expenses"
    ],
    "aliases_i18n": {
     "en": [
@@ -9992,7 +10058,13 @@
      "Staff costs",
      "Medical",
      "Employee compensation costs",
-     "Employee benefit expenses"
+     "Employee benefit expenses",
+     "Employee benefits expense",
+     "Employee benefit expense",
+     "Employee benefits expenses",
+     "Employee costs",
+     "Employee cost",
+     "Personnel expenses"
     ],
     "zh": [
      "员工成本",
@@ -10814,7 +10886,8 @@
     "Profit/(loss) from operations",
     "(Loss)/profit from operations",
     "Profit before finance costs",
-    "Income before finance income (expenses), results in equity-accounted investments and income taxes"
+    "Income before finance income (expenses), results in equity-accounted investments and income taxes",
+    "Income before other income (expenses) and income taxes"
    ],
    "aliases_i18n": {
     "en": [
@@ -10829,7 +10902,8 @@
      "Profit/(loss) from operations",
      "(Loss)/profit from operations",
      "Profit before finance costs",
-     "Income before finance income (expenses), results in equity-accounted investments and income taxes"
+     "Income before finance income (expenses), results in equity-accounted investments and income taxes",
+     "Income before other income (expenses) and income taxes"
     ],
     "zh": [
      "息税前利润",
@@ -11620,7 +11694,19 @@
     "Share of results of associate",
     "Share of profit of an associate",
     "Share of profit of associate",
-    "Share of result of associates"
+    "Share of result of associates",
+    "Share of profit of associates & joint ventures",
+    "Share of profit/(loss) of associates and joint ventures",
+    "Share of profit/(loss) of associates & joint ventures",
+    "Share of net profit of associates and joint ventures accounted for using the equity method",
+    "Share of net profit of associates & joint ventures accounted for using the equity method",
+    "Share of profit/(loss) of associates",
+    "Share of profit in associates",
+    "Share in net profit of associates",
+    "Share of net profit of associates",
+    "Share of loss of equity accounted investee (net of tax)",
+    "Share of profit/(loss) of equity accounted investees (net of tax)",
+    "Share of profit of equity accounted investees (net of tax)"
    ],
    "aliases_i18n": {
     "en": [
@@ -11637,7 +11723,19 @@
      "Share of results of associate",
      "Share of profit of an associate",
      "Share of profit of associate",
-     "Share of result of associates"
+     "Share of result of associates",
+     "Share of profit of associates & joint ventures",
+     "Share of profit/(loss) of associates and joint ventures",
+     "Share of profit/(loss) of associates & joint ventures",
+     "Share of net profit of associates and joint ventures accounted for using the equity method",
+     "Share of net profit of associates & joint ventures accounted for using the equity method",
+     "Share of profit/(loss) of associates",
+     "Share of profit in associates",
+     "Share in net profit of associates",
+     "Share of net profit of associates",
+     "Share of loss of equity accounted investee (net of tax)",
+     "Share of profit/(loss) of equity accounted investees (net of tax)",
+     "Share of profit of equity accounted investees (net of tax)"
     ],
     "zh": [
      "对联营企业和合营企业的投资收益",
@@ -12285,7 +12383,13 @@
     "Donation",
     "Ex-gratia allowance received",
     "Disposal of intangible assets",
-    "Operating profit"
+    "Operating profit",
+    "Exceptional items",
+    "Exceptional item",
+    "Exceptional items (net)",
+    "Exceptional items - (expense)/income",
+    "Exceptional (loss)/gain",
+    "Exceptional items: net credit/(charge)"
    ],
    "aliases_i18n": {
     "en": [
@@ -12294,7 +12398,13 @@
      "Donation",
      "Ex-gratia allowance received",
      "Disposal of intangible assets",
-     "Operating profit"
+     "Operating profit",
+     "Exceptional items",
+     "Exceptional item",
+     "Exceptional items (net)",
+     "Exceptional items - (expense)/income",
+     "Exceptional (loss)/gain",
+     "Exceptional items: net credit/(charge)"
     ],
     "zh": []
    },
@@ -12597,14 +12707,24 @@
     "Deferred Income Taxes(NC)",
     "Deferred tax credit",
     "Deferred tax expense",
-    "Deferred income tax"
+    "Deferred income tax",
+    "Deferred tax",
+    "Deferred tax charge",
+    "Deferred tax charge/(credit)",
+    "Deferred tax expense/(credit)",
+    "Deferred tax (credit)/charge"
    ],
    "aliases_i18n": {
     "en": [
      "Deferred Income Taxes(NC)",
      "Deferred tax credit",
      "Deferred tax expense",
-     "Deferred income tax"
+     "Deferred income tax",
+     "Deferred tax",
+     "Deferred tax charge",
+     "Deferred tax charge/(credit)",
+     "Deferred tax expense/(credit)",
+     "Deferred tax (credit)/charge"
     ]
    },
    "keyword_hints": [
@@ -16512,7 +16632,13 @@
     "Exchange rate effects",
     "Currency retranslations",
     "Net effect of currency translation and allowances in cash",
-    "Foreign currency translation effects"
+    "Foreign currency translation effects",
+    "Foreign currency exchange rate changes on cash and cash equivalents",
+    "Effects of variation in the exchange rate on cash and cash equivalents",
+    "Exchange-rate difference in cash and cash equivalents",
+    "Translation effects on cash and cash equivalents",
+    "Impact of foreign currency translation differences on cash and cash equivalents",
+    "Exchange rate fluctuations effect"
    ],
    "aliases_i18n": {
     "en": [
@@ -16537,7 +16663,13 @@
      "Exchange rate effects",
      "Currency retranslations",
      "Net effect of currency translation and allowances in cash",
-     "Foreign currency translation effects"
+     "Foreign currency translation effects",
+     "Foreign currency exchange rate changes on cash and cash equivalents",
+     "Effects of variation in the exchange rate on cash and cash equivalents",
+     "Exchange-rate difference in cash and cash equivalents",
+     "Translation effects on cash and cash equivalents",
+     "Impact of foreign currency translation differences on cash and cash equivalents",
+     "Exchange rate fluctuations effect"
     ],
     "zh": [
      "汇兑调整",
@@ -19982,7 +20114,11 @@
     "Sales from operations",
     "Total sales revenues",
     "Total sales revenue",
-    "Sales revenue"
+    "Sales revenue",
+    "Operating revenue",
+    "Operating revenues",
+    "Revenue from operations",
+    "Revenue from operations (net)"
    ],
    "aliases_i18n": {
     "en": [
@@ -20006,7 +20142,11 @@
      "Sales from operations",
      "Total sales revenues",
      "Total sales revenue",
-     "Sales revenue"
+     "Sales revenue",
+     "Operating revenue",
+     "Operating revenues",
+     "Revenue from operations",
+     "Revenue from operations (net)"
     ],
     "zh": [
      "主营业务收入",
@@ -20015,7 +20155,9 @@
    },
    "match_priority": 14,
    "regex_hints": [
-    "^Sales\\(Revenues\\)$"
+    "^Sales\\(Revenues\\)$",
+    "^(?:net\\s+)?sales\\s+of\\s+(?!.*\\b(?:property|plant|equipment|assets?|investments?|subsidiar\\w*|business(?:es)?|scrap|shares?|interests?)\\b)",
+    "^gross\\s+revenues?\\b"
    ],
    "exclude_criteria": [
     "Other income",
@@ -20046,7 +20188,8 @@
     "row_caption_none": [
      "^\\s*(?:合计|合計|小计|小計|总计|總計|subtotal)",
      "(?:分|按)(?:行业|行業|业务|業務|产品|產品|地区|地區|区域|區域|渠道)|\\bby\\s+(?:product|segment|region|geograph|channel)",
-     "other\\s+(?:income|revenue|gains?)|其他收入|其他收益"
+     "other\\s+(?:income|revenue|gains?)|其他收入|其他收益",
+     "and\\s+other\\s+(?:operating\\s+)?income"
     ],
     "prose_any": [],
     "prose_subject": "",
