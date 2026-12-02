@@ -957,11 +957,16 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
         # 其中：利息费用 2,488.81 and 利息收入 39,890,021.63: Net Interest is their formula,
         # 39,887,532.82, and the printed 财务费用 is its check. It is never left empty because its
         # parts are 其中 rows, never replaced by its printed figure, and never decided by comparing
-        # the two (review R4). The rest of the printed row (exchange differences, fees) that no page
-        # breaks out is read by no line, so the totals above miss print by it and their checks say
-        # so: the rest is the subtotal's printed figure less its parts, the plug the rulebook
-        # forbids (`residual_framework.sweep.plug_behaviour`). The rows stay flagged
-        # (`OF_WHICH_FLAG`) as information; no figure reads the flag.
+        # the two (review R4). The rest of the printed row is everything in it beyond its 其中 rows,
+        # whatever its kind; where no page breaks it out it is read by no line, so the totals above
+        # miss print by it and their checks say so. It can be large: 000709's parent company
+        # leaves 1,244,789,651.61 outside every line, 75% of its printed PBT. No parent-company
+        # note splits it; the consolidated note puts the consolidated rest mostly in 其他
+        # (1,605,313,780.85, against exchange differences of -2,817,711.08), a row the
+        # consolidated column files inside Net Interest. Taking the rest as a part would be the
+        # subtotal's printed figure less its parts, the plug the rulebook forbids
+        # (`residual_framework.sweep.plug_behaviour`). The rows stay flagged (`OF_WHICH_FLAG`) as
+        # information; no figure reads the flag.
         out[key] = calc
     for key in cyclic:
         if key in out:
