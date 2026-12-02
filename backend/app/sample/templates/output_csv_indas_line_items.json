@@ -2105,7 +2105,9 @@
     "Non controlling interests",
     "Minority interests",
     "Minority interest",
-    "Non-controlling interests (NCI)"
+    "Non-controlling interests (NCI)",
+    "Equity attributable to non-controlling interests",
+    "Non-controlling interests in equity"
    ],
    "aliases_i18n": {
     "en": [
@@ -2114,15 +2116,17 @@
      "Non controlling interests",
      "Minority interests",
      "Minority interest",
-     "Non-controlling interests (NCI)"
+     "Non-controlling interests (NCI)",
+     "Equity attributable to non-controlling interests",
+     "Non-controlling interests in equity"
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:non\\s+controlling\\s+interests\\s+nci|non\\s+controlling\\s+interests|non\\s+controlling\\s+interest|minority\\s+interests|minority\\s+interest)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$"
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:equity\\s+attributable\\s+to\\s+non\\s+controlling\\s+interests|non\\s+controlling\\s+interests\\s+in\\s+equity|non\\s+controlling\\s+interests\\s+nci|non\\s+controlling\\s+interests|non\\s+controlling\\s+interest|minority\\s+interests|minority\\s+interest)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$"
    ],
    "exclude_hints": [
     "(?i)share\\s+of",
-    "(?i)attributable",
+    "(?i)attributable(?!\\s+to\\s+non[-\\s]?controlling)",
     "(?i)profit",
     "(?i)loss",
     "(?i)comprehensive"
@@ -3470,6 +3474,10 @@
     "Changes in inventories of stock-in-trade, finished goods & work-in-progress",
     "Changes in inventories of finished and semi-finished goods, work-in-progress and stock-in-trade",
     "Changes in inventories of finished & semi-finished goods, work-in-progress & stock-in-trade",
+    "Changes in inventories of finished goods and semi-finished goods, work-in-progress and stock-in-trade",
+    "Changes in inventories of finished goods & semi-finished goods, work-in-progress & stock-in-trade",
+    "Changes in inventories of finished goods and work-in-progress / contracts in progress",
+    "Changes in inventories of finished goods & work-in-progress / contracts in progress",
     "Changes in inventories",
     "Change in inventories"
    ],
@@ -3490,12 +3498,16 @@
      "Changes in inventories of stock-in-trade, finished goods & work-in-progress",
      "Changes in inventories of finished and semi-finished goods, work-in-progress and stock-in-trade",
      "Changes in inventories of finished & semi-finished goods, work-in-progress & stock-in-trade",
+     "Changes in inventories of finished goods and semi-finished goods, work-in-progress and stock-in-trade",
+     "Changes in inventories of finished goods & semi-finished goods, work-in-progress & stock-in-trade",
+     "Changes in inventories of finished goods and work-in-progress / contracts in progress",
+     "Changes in inventories of finished goods & work-in-progress / contracts in progress",
      "Changes in inventories",
      "Change in inventories"
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:changes\\s+in\\s+inventories\\s+of\\s+finished\\s+and\\s+semi\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+and\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+semi\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+stock\\s+in\\s+trade\\s+and\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+and\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+stock\\s+in\\s+trade\\s+finished\\s+goods\\s+and\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+work\\s+in\\s+progress\\s+finished\\s+goods\\s+and\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+and\\s+traded\\s+goods|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+stock\\s+in\\s+trade\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+stock\\s+in\\s+trade\\s+finished\\s+goods\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+work\\s+in\\s+progress\\s+finished\\s+goods\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+traded\\s+goods|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+and\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories|change\\s+in\\s+inventories)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$"
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+and\\s+semi\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+and\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+and\\s+semi\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+and\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+semi\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+semi\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+and\\s+work\\s+in\\s+progress\\s+contracts\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+contracts\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+stock\\s+in\\s+trade\\s+and\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+and\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+stock\\s+in\\s+trade\\s+finished\\s+goods\\s+and\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+work\\s+in\\s+progress\\s+finished\\s+goods\\s+and\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+and\\s+traded\\s+goods|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+stock\\s+in\\s+trade\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+stock\\s+in\\s+trade\\s+finished\\s+goods\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+work\\s+in\\s+progress\\s+finished\\s+goods\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress\\s+traded\\s+goods|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+and\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+finished\\s+goods\\s+work\\s+in\\s+progress|changes\\s+in\\s+inventories\\s+of\\s+stock\\s+in\\s+trade|changes\\s+in\\s+inventories|change\\s+in\\s+inventories)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$"
    ],
    "exclude_hints": [
     "(?i)raw\\s+materials?",
@@ -4550,11 +4562,13 @@
    },
    "regex_hints": [
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:other\\s+comprehensive\\s+income\\s+loss\\s+for\\s+the\\s+year\\s+net\\s+of\\s+tax|other\\s+comprehensive\\s+income\\s+for\\s+the\\s+year\\s+net\\s+of\\s+tax|other\\s+comprehensive\\s+income\\s+loss\\s+for\\s+the\\s+year|other\\s+comprehensive\\s+loss\\s+income\\s+for\\s+the\\s+year|total\\s+other\\s+comprehensive\\s+income\\s+net\\s+of\\s+tax|other\\s+comprehensive\\s+income\\s+for\\s+the\\s+year|other\\s+comprehensive\\s+income\\s+net\\s+of\\s+tax|total\\s+other\\s+comprehensive\\s+income\\s+loss|total\\s+other\\s+comprehensive\\s+loss\\s+income|total\\s+other\\s+comprehensive\\s+income)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$",
-    "^(?:[ivxl]{1,6}\\s+|[a-h]\\s+)?(?:total\\s+)?other\\s+comprehensive\\s+(?:income|loss|expense)(?:\\s+(?:income|loss|expense))?(?:\\s+for\\s+the\\s+(?:year|period))?(?:\\s+net\\s+of\\s+tax(?:es)?)?(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*$"
+    "^(?:[ivxl]{1,6}\\s+|[a-h]\\s+)?(?:total\\s+)?other\\s+comprehensive\\s+(?:income|loss|expense)(?:\\s+(?:income|loss|expense))?(?:\\s+for\\s+the\\s+(?:year|period))?(?:\\s+net\\s+of\\s+tax(?:es)?)?(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*$",
+    "^(?:[ivxl]{1,6}\\s+|[a-h]\\s+)?total\\s+other\\s+comprehensive\\s+(?:income|loss|expense)(?:\\s+(?:income|loss|expense))?(?:\\s+for\\s+the\\s+(?:year|period))?(?:\\s+net\\s+of\\s+tax(?:es)?)?\\s+attributable\\s+to\\s+(?:the\\s+)?(?:owners|equity\\s+holders|shareholders)\\s+of\\s+the\\s+(?:parent|company|holding\\s+company)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*$"
    ],
    "exclude_hints": [
     "(?i)total\\s+comprehensive\\s+income\\s+for",
-    "(?i)attributable"
+    "(?i)attributable\\s+to\\s*:?\\s*$",
+    "(?i)non[-\\s]?controlling|minority"
    ]
   },
   {
@@ -6111,7 +6125,10 @@
     "Cash and cash equivalents - opening balance",
     "Cash & cash equivalents - opening balance",
     "Add: Cash and cash equivalents at the beginning of the year",
-    "Add: Cash & cash equivalents at the beginning of the year"
+    "Add: Cash & cash equivalents at the beginning of the year",
+    "Balance at the beginning of the year",
+    "Balance at the beginning of the period",
+    "Balance as at the beginning of the year"
    ],
    "aliases_i18n": {
     "en": [
@@ -6126,11 +6143,14 @@
      "Cash and cash equivalents - opening balance",
      "Cash & cash equivalents - opening balance",
      "Add: Cash and cash equivalents at the beginning of the year",
-     "Add: Cash & cash equivalents at the beginning of the year"
+     "Add: Cash & cash equivalents at the beginning of the year",
+     "Balance at the beginning of the year",
+     "Balance at the beginning of the period",
+     "Balance as at the beginning of the year"
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:adjustments\\s+for\\s+changes\\s+in\\s+working\\s+capital|cash\\s+flows\\s+used\\s+in\\s+financing\\s+activities|cash\\s+flows\\s+used\\s+in\\s+investing\\s+activities|cash\\s+flow\\s+used\\s+in\\s+financing\\s+activities|cash\\s+flow\\s+used\\s+in\\s+investing\\s+activities|cash\\s+flows\\s+from\\s+financing\\s+activities|cash\\s+flows\\s+from\\s+investing\\s+activities|cash\\s+flows\\s+from\\s+operating\\s+activities|cash\\s+flow\\s+from\\s+financing\\s+activities|cash\\s+flow\\s+from\\s+investing\\s+activities|cash\\s+flow\\s+from\\s+operating\\s+activities|working\\s+capital\\s+adjustments|changes\\s+in\\s+working\\s+capital|working\\s+capital\\s+changes|financial\\s+liabilities|financial\\s+assets|adjustments\\s+for|adjustment\\s+for|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:add\\s+cash\\s+and\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+and\\s+cash\\s+equivalents\\s+as\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+and\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+period|add\\s+cash\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+and\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+cash\\s+equivalents\\s+as\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+period|cash\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+and\\s+cash\\s+equivalents\\s+opening\\s+balance|cash\\s+cash\\s+equivalents\\s+opening\\s+balance|opening\\s+cash\\s+and\\s+cash\\s+equivalents|opening\\s+cash\\s+cash\\s+equivalents)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$",
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:adjustments\\s+for\\s+changes\\s+in\\s+working\\s+capital|cash\\s+flows\\s+used\\s+in\\s+financing\\s+activities|cash\\s+flows\\s+used\\s+in\\s+investing\\s+activities|cash\\s+flow\\s+used\\s+in\\s+financing\\s+activities|cash\\s+flow\\s+used\\s+in\\s+investing\\s+activities|cash\\s+flows\\s+from\\s+financing\\s+activities|cash\\s+flows\\s+from\\s+investing\\s+activities|cash\\s+flows\\s+from\\s+operating\\s+activities|cash\\s+flow\\s+from\\s+financing\\s+activities|cash\\s+flow\\s+from\\s+investing\\s+activities|cash\\s+flow\\s+from\\s+operating\\s+activities|working\\s+capital\\s+adjustments|changes\\s+in\\s+working\\s+capital|working\\s+capital\\s+changes|financial\\s+liabilities|financial\\s+assets|adjustments\\s+for|adjustment\\s+for|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:add\\s+cash\\s+and\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+and\\s+cash\\s+equivalents\\s+as\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+and\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+period|add\\s+cash\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+and\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+cash\\s+equivalents\\s+as\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+period|cash\\s+cash\\s+equivalents\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|cash\\s+and\\s+cash\\s+equivalents\\s+opening\\s+balance|balance\\s+as\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|balance\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+period|cash\\s+cash\\s+equivalents\\s+opening\\s+balance|balance\\s+at\\s+the\\s+beginning\\s+of\\s+the\\s+year|opening\\s+cash\\s+and\\s+cash\\s+equivalents|opening\\s+cash\\s+cash\\s+equivalents)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$",
     "^(?:add\\s+)?cash\\s+and\\s+cash\\s+equivalents\\s+(?:as\\s+)?(?:at|on)\\s+(?:the\\s+)?(?:beginning|start|commencement|1st\\s+april|1\\s+april)\\b.*$",
     "^(?:add\\s+)?cash\\s+and\\s+cash\\s+equivalents\\s+opening\\s+balances?\\b.*$"
    ]
@@ -6167,7 +6187,18 @@
     "Exchange difference on translation of foreign currency cash & cash equivalents",
     "Effect of exchange differences on translation of foreign currency cash and cash equivalents",
     "Effect of exchange differences on translation of foreign currency cash & cash equivalents",
-    "Effect of foreign exchange rate changes"
+    "Effect of foreign exchange rate changes",
+    "Foreign currency exchange rate changes on cash and cash equivalents",
+    "Foreign currency exchange rate changes on cash & cash equivalents",
+    "Effects of variation in the exchange rate on cash and cash equivalents",
+    "Effects of variation in the exchange rate on cash & cash equivalents",
+    "Exchange-rate difference in cash and cash equivalents",
+    "Exchange-rate difference in cash & cash equivalents",
+    "Translation effects on cash and cash equivalents",
+    "Translation effects on cash & cash equivalents",
+    "Impact of foreign currency translation differences on cash and cash equivalents",
+    "Impact of foreign currency translation differences on cash & cash equivalents",
+    "Exchange rate fluctuations effect"
    ],
    "aliases_i18n": {
     "en": [
@@ -6181,11 +6212,22 @@
      "Exchange difference on translation of foreign currency cash & cash equivalents",
      "Effect of exchange differences on translation of foreign currency cash and cash equivalents",
      "Effect of exchange differences on translation of foreign currency cash & cash equivalents",
-     "Effect of foreign exchange rate changes"
+     "Effect of foreign exchange rate changes",
+     "Foreign currency exchange rate changes on cash and cash equivalents",
+     "Foreign currency exchange rate changes on cash & cash equivalents",
+     "Effects of variation in the exchange rate on cash and cash equivalents",
+     "Effects of variation in the exchange rate on cash & cash equivalents",
+     "Exchange-rate difference in cash and cash equivalents",
+     "Exchange-rate difference in cash & cash equivalents",
+     "Translation effects on cash and cash equivalents",
+     "Translation effects on cash & cash equivalents",
+     "Impact of foreign currency translation differences on cash and cash equivalents",
+     "Impact of foreign currency translation differences on cash & cash equivalents",
+     "Exchange rate fluctuations effect"
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:adjustments\\s+for\\s+changes\\s+in\\s+working\\s+capital|cash\\s+flows\\s+used\\s+in\\s+financing\\s+activities|cash\\s+flows\\s+used\\s+in\\s+investing\\s+activities|cash\\s+flow\\s+used\\s+in\\s+financing\\s+activities|cash\\s+flow\\s+used\\s+in\\s+investing\\s+activities|cash\\s+flows\\s+from\\s+financing\\s+activities|cash\\s+flows\\s+from\\s+investing\\s+activities|cash\\s+flows\\s+from\\s+operating\\s+activities|cash\\s+flow\\s+from\\s+financing\\s+activities|cash\\s+flow\\s+from\\s+investing\\s+activities|cash\\s+flow\\s+from\\s+operating\\s+activities|working\\s+capital\\s+adjustments|changes\\s+in\\s+working\\s+capital|working\\s+capital\\s+changes|financial\\s+liabilities|financial\\s+assets|adjustments\\s+for|adjustment\\s+for|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:effect\\s+of\\s+exchange\\s+differences\\s+on\\s+translation\\s+of\\s+foreign\\s+currency\\s+cash\\s+and\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+differences\\s+on\\s+translation\\s+of\\s+foreign\\s+currency\\s+cash\\s+cash\\s+equivalents|exchange\\s+difference\\s+on\\s+translation\\s+of\\s+foreign\\s+currency\\s+cash\\s+and\\s+cash\\s+equivalents|exchange\\s+difference\\s+on\\s+translation\\s+of\\s+foreign\\s+currency\\s+cash\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+rate\\s+fluctuations\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+rate\\s+fluctuations\\s+on\\s+cash\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+rate\\s+changes\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+differences\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+rate\\s+changes\\s+on\\s+cash\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+differences\\s+on\\s+cash\\s+cash\\s+equivalents|effect\\s+of\\s+foreign\\s+exchange\\s+rate\\s+changes)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$",
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:adjustments\\s+for\\s+changes\\s+in\\s+working\\s+capital|cash\\s+flows\\s+used\\s+in\\s+financing\\s+activities|cash\\s+flows\\s+used\\s+in\\s+investing\\s+activities|cash\\s+flow\\s+used\\s+in\\s+financing\\s+activities|cash\\s+flow\\s+used\\s+in\\s+investing\\s+activities|cash\\s+flows\\s+from\\s+financing\\s+activities|cash\\s+flows\\s+from\\s+investing\\s+activities|cash\\s+flows\\s+from\\s+operating\\s+activities|cash\\s+flow\\s+from\\s+financing\\s+activities|cash\\s+flow\\s+from\\s+investing\\s+activities|cash\\s+flow\\s+from\\s+operating\\s+activities|working\\s+capital\\s+adjustments|changes\\s+in\\s+working\\s+capital|working\\s+capital\\s+changes|financial\\s+liabilities|financial\\s+assets|adjustments\\s+for|adjustment\\s+for|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:effect\\s+of\\s+exchange\\s+differences\\s+on\\s+translation\\s+of\\s+foreign\\s+currency\\s+cash\\s+and\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+differences\\s+on\\s+translation\\s+of\\s+foreign\\s+currency\\s+cash\\s+cash\\s+equivalents|exchange\\s+difference\\s+on\\s+translation\\s+of\\s+foreign\\s+currency\\s+cash\\s+and\\s+cash\\s+equivalents|impact\\s+of\\s+foreign\\s+currency\\s+translation\\s+differences\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|exchange\\s+difference\\s+on\\s+translation\\s+of\\s+foreign\\s+currency\\s+cash\\s+cash\\s+equivalents|impact\\s+of\\s+foreign\\s+currency\\s+translation\\s+differences\\s+on\\s+cash\\s+cash\\s+equivalents|effects\\s+of\\s+variation\\s+in\\s+the\\s+exchange\\s+rate\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|foreign\\s+currency\\s+exchange\\s+rate\\s+changes\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|effects\\s+of\\s+variation\\s+in\\s+the\\s+exchange\\s+rate\\s+on\\s+cash\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+rate\\s+fluctuations\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|foreign\\s+currency\\s+exchange\\s+rate\\s+changes\\s+on\\s+cash\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+rate\\s+fluctuations\\s+on\\s+cash\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+rate\\s+changes\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+differences\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+rate\\s+changes\\s+on\\s+cash\\s+cash\\s+equivalents|effect\\s+of\\s+exchange\\s+differences\\s+on\\s+cash\\s+cash\\s+equivalents|exchange\\s+rate\\s+difference\\s+in\\s+cash\\s+and\\s+cash\\s+equivalents|exchange\\s+rate\\s+difference\\s+in\\s+cash\\s+cash\\s+equivalents|translation\\s+effects\\s+on\\s+cash\\s+and\\s+cash\\s+equivalents|translation\\s+effects\\s+on\\s+cash\\s+cash\\s+equivalents|effect\\s+of\\s+foreign\\s+exchange\\s+rate\\s+changes|exchange\\s+rate\\s+fluctuations\\s+effect)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$",
     "^(?:add\\s+|less\\s+)?(?:net\\s+)?(?:effect|impact)\\s+of\\s+(?:foreign\\s+)?(?:currency\\s+)?exchange\\b.*$",
     "^(?:add\\s+|less\\s+)?(?:net\\s+)?(?:foreign\\s+)?exchange\\s+(?:rate\\s+)?(?:differences?|gains?|loss(?:es)?|fluctuations?)\\b.*\\bcash\\s+and\\s+cash\\s+equivalents\\b.*$"
    ]

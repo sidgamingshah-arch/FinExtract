@@ -362,11 +362,13 @@ LINES = {
           ["Non-controlling interests", "Non-controlling interest", "Non controlling interests",
            "Minority interests", "Minority interest",
            # JSW Steel 2024-25's consolidated balance sheet: 2,170 / 2,107.
-           "Non-controlling interests (NCI)"],
+           "Non-controlling interests (NCI)",
+           # The Hong Kong set's wordings of the same row (fix-all), kept in step.
+           "Equity attributable to non-controlling interests", "Non-controlling interests in equity"],
           "The equity of non-controlling shareholders in subsidiaries, as a consolidated balance "
           "sheet prints it.",
-          sign="either", exclude=[r"share\s+of", r"attributable", r"profit", r"loss",
-                                  r"comprehensive"]),
+          sign="either", exclude=[r"share\s+of", r"attributable(?!\s+to\s+non[-\s]?controlling)",
+                                  r"profit", r"loss", r"comprehensive"]),
         L("bs_equity__total_equity", "Total equity",
           ["Total equity", "Total Equity", "Total equity (A)", "Total shareholders' funds",
            "Shareholders' funds"],
@@ -577,6 +579,11 @@ LINES = {
            "Changes in inventories of stock-in-trade, finished goods and work-in-progress",
            "Changes in inventories of finished and semi-finished goods, work-in-progress and "
            "stock-in-trade",
+           # JSW Steel 2024-25 consolidated words it so: 829 / (3,087).
+           "Changes in inventories of finished goods and semi-finished goods, work-in-progress "
+           "and stock-in-trade",
+           # Mukand 2024-25 standalone: (141.69) / (35.49).
+           "Changes in inventories of finished goods and work-in-progress / contracts in progress",
            "Changes in inventories", "Change in inventories"],
           "Changes in inventories of finished goods, work-in-progress and stock-in-trade, under "
           "expenses: opening less closing stock, so an increase in stock prints negative. Kept as "
@@ -776,8 +783,19 @@ LINES = {
           "compared.",
           regex=[r"^(?:[ivxl]{1,6}\s+|[a-h]\s+)?(?:total\s+)?other\s+comprehensive\s+(?:income|loss|expense)"
                  r"(?:\s+(?:income|loss|expense))?(?:\s+for\s+the\s+(?:year|period))?"
-                 r"(?:\s+net\s+of\s+tax(?:es)?)?" + T],
-          exclude=[r"total\s+comprehensive\s+income\s+for", r"attributable"], sign="either",
+                 r"(?:\s+net\s+of\s+tax(?:es)?)?" + T,
+                 # A consolidated statement that prints no non-controlling share prints its total
+                 # as the owners' (Chemplast Sanmar 2024-25: 'Total other comprehensive income
+                 # attributable to the owners of the parent' 478.21 / 0.55). It is read as the
+                 # check of the items' sum, never in place of it.
+                 r"^(?:[ivxl]{1,6}\s+|[a-h]\s+)?total\s+other\s+comprehensive\s+(?:income|loss|expense)"
+                 r"(?:\s+(?:income|loss|expense))?(?:\s+for\s+the\s+(?:year|period))?"
+                 r"(?:\s+net\s+of\s+tax(?:es)?)?\s+attributable\s+to\s+(?:the\s+)?(?:owners|equity\s+"
+                 r"holders|shareholders)\s+of\s+the\s+(?:parent|company|holding\s+company)" + T],
+          # The heading 'attributable to:' that opens an owners / non-controlling split, and the
+          # non-controlling share, are not the total.
+          exclude=[r"total\s+comprehensive\s+income\s+for", r"attributable\s+to\s*:?\s*$",
+                   r"non[-\s]?controlling|minority"], sign="either",
           role="subtotal", roll=("sum", ["is_oci__other_comprehensive_income_items"])),
         L("is_oci__total_comprehensive_income", "Total comprehensive income for the year",
           ["Total comprehensive income for the year", "Total comprehensive income/(loss) for the year",
@@ -1058,7 +1076,10 @@ LINES = {
            "Cash and cash equivalents at the beginning of the period",
            "Cash and cash equivalents as at the beginning of the year",
            "Opening cash and cash equivalents", "Cash and cash equivalents - opening balance",
-           "Add: Cash and cash equivalents at the beginning of the year"],
+           "Add: Cash and cash equivalents at the beginning of the year",
+           # Mukand 2024-25 standalone: 'Add : Balance at the beginning of the year' 50.37 / 36.58.
+           "Balance at the beginning of the year", "Balance at the beginning of the period",
+           "Balance as at the beginning of the year"],
           "Cash and cash equivalents at the beginning of the year.",
           sign="either"),
         L("cf_financing__net_foreign_exchange_difference", "Effect of exchange rate changes",
@@ -1067,7 +1088,14 @@ LINES = {
            "Effect of exchange rate fluctuations on cash and cash equivalents",
            "Exchange difference on translation of foreign currency cash and cash equivalents",
            "Effect of exchange differences on translation of foreign currency cash and cash equivalents",
-           "Effect of foreign exchange rate changes"],
+           "Effect of foreign exchange rate changes",
+           # The Hong Kong set's wordings of the same row (fix-all), kept in step.
+           "Foreign currency exchange rate changes on cash and cash equivalents",
+           "Effects of variation in the exchange rate on cash and cash equivalents",
+           "Exchange-rate difference in cash and cash equivalents",
+           "Translation effects on cash and cash equivalents",
+           "Impact of foreign currency translation differences on cash and cash equivalents",
+           "Exchange rate fluctuations effect"],
           "The effect of exchange rate changes on cash and cash equivalents held in foreign "
           "currency.",
           sign="either"),

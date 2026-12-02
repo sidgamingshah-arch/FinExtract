@@ -181,6 +181,10 @@ SCOPE_OVERRIDES = {
     "pl_icon__operating_profit_after_interest": ALL_PL,
     "bs_icon__total_outside_liabilities": ["bs_top_level"],
     "bs_icon__total_liabilities_and_net_worth": ["bs_top_level"],
+    # A Schedule III face prints its exceptional items under a heading of their own, after profit
+    # before exceptional items and tax (JSW Steel 2024-25 'VI Exceptional items' 1,304, deducted
+    # by the face's own 'V-VI'): the non-cash expense line that holds them may claim a row there.
+    "pl_icon__non_operating_expense_non_cash_others": ["pl_expenses", "pl_exceptional_items"],
 }
 # Lines a row may also be claimed for from the balance sheet: a contingent-liabilities note the
 # balance sheet cites carries the balance sheet's statement.
@@ -505,7 +509,10 @@ def _alternation(phrases) -> str:
 def _regex_hint(aliases: list[str]) -> list[str]:
     """One rule-tier regex binding the line's own captions behind a leading enumerator, a
     "Less:"/"Add:", a glued Schedule III heading (`_GLUED_BEFORE` / `_GLUED_AFTER`) or a trailing
-    roman cross-reference, on the matcher's normalised text."""
+    roman cross-reference or note reference, on the matcher's normalised text. The trailing
+    reference may end in a letter, as the Ind AS set's hint allows (`build_indas_pair._hint`):
+    IndiGo 2024-25 prints '(i) Lease liabilities 17.b', which normalises to 'i lease liabilities
+    17 b'."""
     from app.services.mapping import normalize_label
 
     alts = {normalize_label(a) for a in aliases if normalize_label(a)}
@@ -514,7 +521,7 @@ def _regex_hint(aliases: list[str]) -> list[str]:
     before = rf"(?:(?:{_alternation(_GLUED_BEFORE)})\s+{_ENUM})?"
     after = rf"(?:\s+(?:{_alternation(_GLUED_AFTER)}))?"
     return [rf"^{_ENUM}{before}(?:less\s+|add\s+)?(?:{_alternation(alts)})"
-            rf"(?:\s+(?:[ivxl]{{1,5}}|\d{{1,2}}))*{after}$"]
+            rf"(?:\s+(?:[ivxl]{{1,5}}|\d{{1,2}}|[a-h]))*{after}$"]
 
 
 # A spelling that normalises to what a GLUED ROW of another line reads as. "Total equity &

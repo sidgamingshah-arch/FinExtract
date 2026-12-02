@@ -3093,18 +3093,26 @@
     "Net sales",
     "Sales",
     "Net product sales",
-    "Product sales"
+    "Product sales",
+    "Product revenue, net",
+    "Product revenues, net",
+    "Net product revenue",
+    "Net product revenues"
    ],
    "aliases_i18n": {
     "en": [
      "Net sales",
      "Sales",
      "Net product sales",
-     "Product sales"
+     "Product sales",
+     "Product revenue, net",
+     "Product revenues, net",
+     "Net product revenue",
+     "Net product revenues"
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:net\\s+product\\s+sales|product\\s+sales|net\\s+sales|sales)$",
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:net\\s+product\\s+revenues|product\\s+revenues\\s+net|net\\s+product\\s+revenue|product\\s+revenue\\s+net|net\\s+product\\s+sales|product\\s+sales|net\\s+sales|sales)$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:net\\s+)?(?:product\\s+)?sales(?:\\s+to\\s+customers)?$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:investment\\s+|asset\\s+)?(?:advisory|management)(?:\\s+(?:and\\s+)?(?:administration|administrative|advisory|management))*\\s+fees$"
    ]
@@ -3541,6 +3549,10 @@
     "Selling & administrative expenses",
     "General and administrative expenses",
     "General & administrative expenses",
+    "Sales, general and administrative",
+    "Sales, general & administrative",
+    "Sales, general and administrative expenses",
+    "Sales, general & administrative expenses",
     "Total selling and administrative expense",
     "Total selling & administrative expense",
     "Total selling and administrative expenses",
@@ -3566,6 +3578,10 @@
      "Selling & administrative expenses",
      "General and administrative expenses",
      "General & administrative expenses",
+     "Sales, general and administrative",
+     "Sales, general & administrative",
+     "Sales, general and administrative expenses",
+     "Sales, general & administrative expenses",
      "Total selling and administrative expense",
      "Total selling & administrative expense",
      "Total selling and administrative expenses",
@@ -3573,7 +3589,7 @@
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:operating\\s+selling\\s+general\\s+and\\s+administrative\\s+expenses|operating\\s+selling\\s+general\\s+administrative\\s+expenses|selling\\s+general\\s+and\\s+administrative\\s+expenses|total\\s+selling\\s+and\\s+administrative\\s+expenses|total\\s+selling\\s+and\\s+administrative\\s+expense|selling\\s+general\\s+administrative\\s+expenses|total\\s+selling\\s+administrative\\s+expenses|marketing\\s+general\\s+and\\s+administrative|total\\s+selling\\s+administrative\\s+expense|general\\s+and\\s+administrative\\s+expenses|selling\\s+and\\s+administrative\\s+expenses|selling\\s+general\\s+and\\s+administrative|marketing\\s+general\\s+administrative|general\\s+administrative\\s+expenses|selling\\s+administrative\\s+expenses|selling\\s+general\\s+administrative|general\\s+and\\s+administrative|general\\s+administrative|selling\\s+and\\s+marketing|sales\\s+and\\s+marketing|selling\\s+marketing|sales\\s+marketing)$",
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:operating\\s+selling\\s+general\\s+and\\s+administrative\\s+expenses|operating\\s+selling\\s+general\\s+administrative\\s+expenses|selling\\s+general\\s+and\\s+administrative\\s+expenses|sales\\s+general\\s+and\\s+administrative\\s+expenses|total\\s+selling\\s+and\\s+administrative\\s+expenses|total\\s+selling\\s+and\\s+administrative\\s+expense|selling\\s+general\\s+administrative\\s+expenses|sales\\s+general\\s+administrative\\s+expenses|total\\s+selling\\s+administrative\\s+expenses|marketing\\s+general\\s+and\\s+administrative|total\\s+selling\\s+administrative\\s+expense|general\\s+and\\s+administrative\\s+expenses|selling\\s+and\\s+administrative\\s+expenses|selling\\s+general\\s+and\\s+administrative|marketing\\s+general\\s+administrative|sales\\s+general\\s+and\\s+administrative|general\\s+administrative\\s+expenses|selling\\s+administrative\\s+expenses|selling\\s+general\\s+administrative|sales\\s+general\\s+administrative|general\\s+and\\s+administrative|general\\s+administrative|selling\\s+and\\s+marketing|sales\\s+and\\s+marketing|selling\\s+marketing|sales\\s+marketing)$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:operating\\s+)?selling\\s+(?:general\\s+)?(?:and\\s+)?(?:administrative|marketing)(?:\\s+and\\s+(?:administrative|general))*(?:\\s+expenses?)?$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:sales|selling)\\s+and\\s+marketing(?:\\s+expenses?)?$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:marketing\\s+)?general\\s+(?:and\\s+)?administrat(?:ive|ion)(?:\\s+expenses?)?$",
@@ -3992,7 +4008,11 @@
     "Other (gains) & losses",
     "Other non-operating income (expense), net",
     "Nonoperating income (expense)",
-    "Other, net"
+    "Other, net",
+    "Loss on extinguishment of debt",
+    "Gain on extinguishment of debt",
+    "Gain (loss) on extinguishment of debt",
+    "Loss (gain) on extinguishment of debt"
    ],
    "aliases_i18n": {
     "en": [
@@ -4007,11 +4027,15 @@
      "Other (gains) & losses",
      "Other non-operating income (expense), net",
      "Nonoperating income (expense)",
-     "Other, net"
+     "Other, net",
+     "Loss on extinguishment of debt",
+     "Gain on extinguishment of debt",
+     "Gain (loss) on extinguishment of debt",
+     "Loss (gain) on extinguishment of debt"
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:other\\s+non\\s+operating\\s+income\\s+expense\\s+net|nonoperating\\s+income\\s+expense|other\\s+income\\s+expense\\s+net|other\\s+gains\\s+and\\s+losses|other\\s+income\\s+expense|other\\s+gains\\s+losses|other\\s+expense\\s+net|other\\s+income\\s+net|other\\s+expense|other\\s+income|other\\s+net)$",
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+|plus\\s+)?(?:other\\s+non\\s+operating\\s+income\\s+expense\\s+net|gain\\s+loss\\s+on\\s+extinguishment\\s+of\\s+debt|loss\\s+gain\\s+on\\s+extinguishment\\s+of\\s+debt|gain\\s+on\\s+extinguishment\\s+of\\s+debt|loss\\s+on\\s+extinguishment\\s+of\\s+debt|nonoperating\\s+income\\s+expense|other\\s+income\\s+expense\\s+net|other\\s+gains\\s+and\\s+losses|other\\s+income\\s+expense|other\\s+gains\\s+losses|other\\s+expense\\s+net|other\\s+income\\s+net|other\\s+expense|other\\s+income|other\\s+net)$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}other\\s+(?:non\\s*operating\\s+)?(?:income|expenses?|gains?|loss(?:es)?)(?:\\s+(?:and\\s+)?(?:income|expenses?|gains?|loss(?:es)?))*(?:\\s+net)?$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}non\\s*operating\\s+(?:income|expenses?)(?:\\s+(?:income|expenses?))*(?:\\s+net)?$",
     "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}other\\s+net$",

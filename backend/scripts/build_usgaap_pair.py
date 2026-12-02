@@ -817,7 +817,10 @@ LINES = {
     ],
     # ── STATEMENT OF OPERATIONS ───────────────────────────────────────────────────────────────
     "is_pl": [
-        L("is_pl__net_sales", "Net sales", ["Net sales", "Sales", "Net product sales", "Product sales"],
+        L("is_pl__net_sales", "Net sales", ["Net sales", "Sales", "Net product sales", "Product sales",
+                                             # Madrigal 2025: 'Product revenue, net' 958,403 / 180,133.
+                                             "Product revenue, net", "Product revenues, net",
+                                             "Net product revenue", "Net product revenues"],
           "Revenue from the sale of goods and services, where the face prints it as a row of its "
           "own above other revenue. A face printing one revenue figure prints it as total revenues. "
           "An asset manager's base fees — investment advisory, administration or management fees "
@@ -908,6 +911,8 @@ LINES = {
            "Sales and marketing", "General and administrative", "Selling and marketing",
            "Marketing, general and administrative", "Operating, selling, general and administrative expenses",
            "Selling and administrative expenses", "General and administrative expenses",
+           # NVIDIA FY2026: 'Sales, general and administrative' 4,579 / 3,491 / 2,654.
+           "Sales, general and administrative", "Sales, general and administrative expenses",
            # Nike's FY2026 face prints its two parts — demand creation and operating overhead —
            # and their total under this caption.
            "Total selling and administrative expense", "Total selling and administrative expenses"],
@@ -995,7 +1000,10 @@ LINES = {
         L("is_pl__other_income_expense", "Other income (expense), net",
           ["Other income (expense), net", "Other income (expense)", "Other income, net", "Other expense, net",
            "Other (income) expense, net", "Other income", "Other expense", "Other (gains) and losses",
-           "Other non-operating income (expense), net", "Nonoperating income (expense)", "Other, net"],
+           "Other non-operating income (expense), net", "Nonoperating income (expense)", "Other, net",
+           # Madrigal 2025: 'Loss on extinguishment of debt' (2,779), under other income (expense).
+           "Loss on extinguishment of debt", "Gain on extinguishment of debt",
+           "Gain (loss) on extinguishment of debt", "Loss (gain) on extinguishment of debt"],
           "Other non-operating income and expense printed as a row of its own, with the sign the "
           "face gives it; an asset manager's net gain or loss on its investments among them.",
           sign="either", bucket="non_operating",

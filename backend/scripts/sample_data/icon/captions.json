@@ -473,7 +473,10 @@
    "Consumption of packing materials",
    "Packing materials consumed",
    "Packing material consumed",
-   "Factory overheads"
+   "Factory overheads",
+   "Mining premium and royalties",
+   "Mining royalties",
+   "Mining royalty"
   ],
   "exclude_hints": [
    "(?i)^\\s*other\\s+manufacturing\\s+expenses",
@@ -589,7 +592,12 @@
    "(Increase)/decrease in inventories of finished goods, work-in-progress & stock-in-trade",
    "(Increase)/decrease in stocks",
    "Decrease/(increase) in inventories",
-   "Decrease/(increase) in stocks"
+   "Decrease/(increase) in stocks",
+   "Changes in inventories of stock-in-trade",
+   "Changes in inventories of stock-in-trade, finished goods and work-in-progress",
+   "Changes in inventories of finished and semi-finished goods, work-in-progress and stock-in-trade",
+   "Changes in inventories of finished goods and semi-finished goods, work-in-progress and stock-in-trade",
+   "Changes in inventories of finished goods and work-in-progress / contracts in progress"
   ],
   "exclude_hints": [
    "(?i)excise",
@@ -1447,17 +1455,28 @@
    "Share of profit in associates",
    "Share of profit in joint ventures",
    "Share of profit of associates and joint ventures",
-   "Gain on termination of leases"
+   "Gain on termination of leases",
+   "Share of profit of associates & joint ventures",
+   "Share of profit/(loss) of associates and joint ventures",
+   "Share of net profit of associates and joint ventures accounted for using the equity method",
+   "Share of profit/(loss) of associates",
+   "Share in net profit of associates",
+   "Share of net profit of associates",
+   "Share of loss of equity accounted investee (net of tax)",
+   "Share of profit/(loss) of equity accounted investees (net of tax)",
+   "Share of profit of equity accounted investees (net of tax)",
+   "Share of profit/(loss) from joint ventures and associates (net)",
+   "Share of profit/(loss) from associates and joint ventures (net)"
   ],
   "exclude_hints": [
-   "\\bloss",
-   "\\btax\\b",
+   "^(?!.*\\bshare\\s+(?:of|in)\\b).*\\bloss",
+   "(?<!net of )\\btax\\b",
    "other\\s+comprehensive|\\boci\\b",
    "investment\\s+propert"
   ],
   "route": null,
   "confidence": "low",
-  "note": "If the orchestrator picks 47 as the is_pl catch-all, it becomes exclusive_residual and is locked out of matching, so these aliases die and the captions become unplaced. FVTPL gains mix realised and unrealised amounts and are placed here by the conventional non-cash reading. Share of profit of associates applies to consolidated statements only.",
+  "note": "If the orchestrator picks 47 as the is_pl catch-all, it becomes exclusive_residual and is locked out of matching, so these aliases die and the captions become unplaced. FVTPL gains mix realised and unrealised amounts and are placed here by the conventional non-cash reading. Share of profit of associates applies to consolidated statements only. The share of associates and joint ventures printed above profit before tax as a signed result ('Share of profit / (loss) from joint ventures and associates (net)', '(net of tax)') binds here and is added as printed, so the loss exclusion and the tax exclusion leave a share-of-results caption alone. A share printed AFTER the tax line has no ICON line and is not aliased.",
   "note_terms": [
    "other income",
    "other non operating income",
@@ -1832,7 +1851,14 @@
    "Short/(excess) provision of tax for earlier years",
    "Short/(Excess) tax provision for earlier years",
    "Tax provision for earlier years",
-   "Adjustment of tax relating to earlier periods"
+   "Adjustment of tax relating to earlier periods",
+   "Tax impact for earlier years",
+   "Tax impact of earlier years",
+   "Tax in respect of earlier years",
+   "Earlier years",
+   "Earlier year",
+   "Relating to earlier years",
+   "In respect of earlier years"
   ],
   "exclude_hints": [
    "deferred",
@@ -2833,7 +2859,10 @@
    "Other financial liabilities",
    "Deferred revenue",
    "Deferred income",
-   "Deferred government grants"
+   "Deferred government grants",
+   "Non-current tax liabilities (net)",
+   "Non-current tax liabilities",
+   "Deferred incentives"
   ],
   "exclude_hints": [
    "current\\s+maturit",
