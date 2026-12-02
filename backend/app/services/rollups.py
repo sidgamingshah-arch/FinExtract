@@ -41,6 +41,8 @@ CARVED_FROM_FACE = "carved_from_face"
 SETTLED_FROM_FACE = "settled_from_face"
 #: A figure printed as a 其中 / of-which row under the row of the subtotal it is a part of, as
 #: `f"{OF_WHICH_FLAG}:<subtotal key>"` on the value (`map_ontology._mark_breakdowns_of_their_own_total`).
+#: Information only: such a row is one of the subtotal's sub line items, and the subtotal is computed
+#: from them like any other parts (see :func:`evaluate`).
 OF_WHICH_FLAG = "of_which_of"
 
 #: A CAS face caption's own sign note SAYING A LOSS IS PRINTED WITH A MINUS: 信用减值损失（损失以“-”号填列）,
@@ -404,19 +406,6 @@ def _readers(rows: list[dict], basis: str, period: str, netted: dict[str, float]
     return groups, reported, overridden, carved, swept, signed
 
 
-def _of_which_reader(groups: dict[str, list[dict]], basis: str, period: str):
-    """``of_which(part, subtotal)``: every row giving ``part`` its figure in this column is a 其中 /
-    of-which row printed under the row of ``subtotal`` (`OF_WHICH_FLAG`)."""
-    def of_which(part: str, subtotal: str) -> bool:
-        flag = f"{OF_WHICH_FLAG}:{subtotal}"
-        figured = [v for x in groups.get(part, []) for v in x.get("values") or ()
-                   if v.get("basis") == basis and v.get("period_label") == period
-                   and v.get("value") is not None]
-        return bool(figured) and all(flag in ((v.get("confidence") or {}).get("flags") or ())
-                                     for v in figured)
-    return of_which
-
-
 def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, period: str,
                   locale: str = "en",
                   netted: dict[str, float] | None = None) -> dict[str, "Calculated"]:
@@ -431,8 +420,7 @@ def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, perio
     return _assembled_is_read(evaluate(template_def, reported, labels=node_labels(template_def, locale),
                                        overridden=overridden, carved=carved, swept=swept,
                                        signed=signed, nil=_printed_nil(rows, basis, period),
-                                       nil_total=_printed_nil_total(rows, basis, period),
-                                       of_which=_of_which_reader(groups, basis, period)),
+                                       nil_total=_printed_nil_total(rows, basis, period)),
                               groups, basis, period)
 
 
@@ -557,8 +545,7 @@ def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, pe
         evaluate(template_def, reported, labels=node_labels(template_def, locale),
                  overridden=overridden, carved=carved, swept=swept, signed=signed,
                  nil=_printed_nil(rows, basis, period),
-                 nil_total=_printed_nil_total(rows, basis, period),
-                 of_which=_of_which_reader(groups, basis, period)),
+                 nil_total=_printed_nil_total(rows, basis, period)),
         groups, basis, period)
     out: dict[str, float] = {}
     for key in groups:
@@ -696,7 +683,7 @@ def _missing_required(rollup: dict, figure, out: dict, reported, overridden,
 def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | None = None,
              prefer_calculated: bool = True, overridden=None,
              carved=None, swept=None, signed=None, nil=None,
-             nil_total=None, of_which=None) -> dict[str, Calculated]:
+             nil_total=None) -> dict[str, Calculated]:
     """Evaluate every calculated line for one (basis, period).
 
     ``reported(key)`` returns the figure the DOCUMENT gives for a canonical key — the extracted
@@ -964,28 +951,17 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
                 calc.no_part_read = True
                 calc.computable = False
                 calc.missing_required = []
-        # A SUBTOTAL WHOSE ONLY PARTS READ ARE THE ROWS PRINTED UNDER ITS OWN ROW (fix-all S6-07,
-        # U2). A 其中 block states some of what the row above it holds, not all of it: 688008's
-        # parent company prints 财务费用 42,877,347.66 and under it 其中：利息费用 2,488.81 and 利息收入
-        # 39,890,021.63, and no page breaks out the rest. Where those rows are every part read, the
-        # formula has read no complete part: the line is published empty with its printed figure as
-        # the check, and its parent reads that printed figure as this part's (`figure`), as for any
-        # total that read no part. Where any part comes from elsewhere (a note, a line of its own)
-        # the formula is unchanged. No plug.
-        #
-        # DECIDED BY WHAT THE PARTS ARE, NEVER BY THE PRINTED FIGURE (review R4). The first version
-        # asked whether the 其中 rows add to the printed row, which let the check decide whether the
-        # formula stood. A breakdown is a breakdown whether or not it happens to add up.
-        if (of_which is not None and nodes[key].get("role") in ("subtotal", "total")
-                and not reported_total_key and calc.value is not None and not calc.no_part_read
-                and not (overridden is not None and overridden(key))):
-            read = [c for c in calc.components if c.value is not None]
-            own = reported(key)
-            if (read and own is not None
-                    and all(of_which(c.canonical_key, key) for c in read)):
-                calc.no_part_read = True
-                calc.computable = False
-                calc.missing_required = []
+        # A SUBTOTAL WHOSE PARTS READ ARE THE ROWS PRINTED UNDER ITS OWN ROW IS COMPUTED FROM THEM
+        # (fix-all r4, the user's answer: "it has to be computed from its sub line items if there
+        # are sub line items"). 688008's parent company prints 财务费用 42,877,347.66 and under it
+        # 其中：利息费用 2,488.81 and 利息收入 39,890,021.63: Net Interest is their formula,
+        # 39,887,532.82, and the printed 财务费用 is its check. It is never left empty because its
+        # parts are 其中 rows, never replaced by its printed figure, and never decided by comparing
+        # the two (review R4). The rest of the printed row (exchange differences, fees) that no page
+        # breaks out is read by no line, so the totals above miss print by it and their checks say
+        # so: the rest is the subtotal's printed figure less its parts, the plug the rulebook
+        # forbids (`residual_framework.sweep.plug_behaviour`). The rows stay flagged
+        # (`OF_WHICH_FLAG`) as information; no figure reads the flag.
         out[key] = calc
     for key in cyclic:
         if key in out:

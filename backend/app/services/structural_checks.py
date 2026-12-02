@@ -49,7 +49,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
-from app.services.rollups import CARVED_FROM_FACE, OF_WHICH_FLAG, prints_loss_with_minus
+from app.services.rollups import CARVED_FROM_FACE, prints_loss_with_minus
 from app.core.models import LineItem, RuleResult, StructuralReport
 from app.core.models.enums import LineRole
 from app.schemas.template import TemplateDefinition
@@ -195,10 +195,6 @@ class MappedValues:
     # (key, slot) a row the mapper or an analyst bound gives a figure to — not the residual sweep's
     # alone (`rollups._readers.swept`).
     claimed: set = field(default_factory=set)
-    # (key, slot, subtotal) where EVERY row giving the key its figure is a 其中 row printed under the
-    # row of that subtotal (`rollups.OF_WHICH_FLAG`); (key, slot) -> how many rows give it at all.
-    of_which: set = field(default_factory=set)
-    _of_which_rows: dict = field(default_factory=dict)
 
     def get(self, key: str, slot: Slot) -> Decimal | None:
         return self.values.get(key, {}).get(slot)
@@ -289,11 +285,6 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
                 printed_at.setdefault(fact, page)
             if CARVED_FROM_FACE in (ev.confidence.flags or ()):
                 out.carved.add((key, slot))
-            subtotals = {f.split(":", 1)[1] for f in (ev.confidence.flags or ())
-                         if f.startswith(f"{OF_WHICH_FLAG}:")}
-            seen_before = out._of_which_rows.get((key, slot))
-            out._of_which_rows[(key, slot)] = (subtotals if seen_before is None
-                                               else seen_before & subtotals)
             (out.signed if printed_signed else unsigned_slots).add((key, slot))
             seen = out.values.setdefault(key, {})
             seen[slot] = val if slot not in seen else seen[slot] + val
@@ -314,8 +305,6 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
         elif li.is_computed:
             out.derived.setdefault(key, "computed")
     out.signed -= unsigned_slots
-    out.of_which = {(key, slot, sub) for (key, slot), subs in out._of_which_rows.items()
-                    for sub in subs}
     return out
 
 
@@ -1444,8 +1433,7 @@ def _as_shown(template: TemplateDefinition, vals: MappedValues, rel) -> MappedVa
             tdef, reported, carved=lambda k, slot=slot: (k, slot) in vals.carved,
             signed=lambda k, slot=slot: (k, slot) in vals.signed,
             swept=lambda k, slot=slot: (vals.get(k, slot) is not None
-                                        and (k, slot) not in vals.claimed),
-            of_which=lambda k, sub, slot=slot: (k, slot, sub) in vals.of_which)
+                                        and (k, slot) not in vals.claimed))
         for k in keys:
             per = view.values.setdefault(k, {})
             c = calc.get(k) if k in calculated else None

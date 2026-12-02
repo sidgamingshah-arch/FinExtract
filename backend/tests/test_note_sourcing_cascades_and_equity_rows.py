@@ -11,8 +11,8 @@ Every page here is a real page of a reference filing, cut as the product's own w
   reads 'Primary business' by year, revenue column (Moutai 2025 note 44, S6-05);
 * a CAS statement of changes in equity is not cut at a numbered movement row, so 提取盈余公积 and
   对所有者的分配 are read under their component headings (688008 2024, S6-06);
-* a subtotal whose only parts read are the 其中 rows printed under it, and which they do not add to,
-  has read no part (688008 2024 parent-company 财务费用, S6-07);
+* a subtotal whose only parts read are the 其中 rows printed under it is computed from them, with
+  its printed row as the check (688008, 300319 and 000709 2024 parent-company 财务费用, S6-07, r4);
 * the share of results printed after the tax line binds its own part (Ahold Delhaize 2025 group
   and company, Nestle 2025, S6-09);
 * a US GAAP comprehensive-income statement opens on its own net income line (NVIDIA 2026, S6-15);
@@ -144,31 +144,75 @@ def test_a_cas_equity_statement_is_not_cut_at_a_numbered_movement_row():
     assert by_column("3．对所有者（或股东）的分配")["未分配利润"] == "-338193337.80"
 
 
-# ── S6-07: a subtotal read only through its own 其中 rows ───────────────────────────────────────
+# ── S6-07 / r4: a subtotal whose parts read are its own 其中 rows is computed from them ──────────
 
-def test_a_subtotal_read_only_through_its_own_of_which_rows_reads_no_part():
-    # 688008 2024 sheet 154, parent company: 财务费用 -42,877,347.66, and under it 其中：利息费用
-    # 2,488.81 and 利息收入 39,890,021.63. Added alone they gave 39,887,532.82, and profit before
-    # tax 342,150,721.32 against the printed 345,140,536.16.
-    doc, _ = _face("s6_688008_company_income_statement")
-    flag = f"{rollups.OF_WHICH_FLAG}:is_pl__net_interest_income_expense"
-    for key in ("is_pl__interest_expense", "is_pl__interest_income"):
-        rows = [li for li in doc.line_items if li.canonical_key == key]
-        assert rows and all(flag in ev.confidence.flags for li in rows
-                            for ev in li.values.values() if ev.value is not None)
+def _normalised_face(*names: str):
+    """The pages through mapping, the residual and normalising (the CAS signs), as one document."""
+    from app.config import get_settings
+    from app.core.stage import PipelineContext
+    from app.services.working_view import build_working_view
+    from app.stages.normalize import NormalizeStage
+    from tests.face_row_harness import shipped
+
+    doc, logs = _face(*names)
+    ctx = PipelineContext(raw_bytes=b"", settings=get_settings())
+    ctx.log = logs.append
+    ctx.ontology = build_working_view(shipped())
+    ctx.line_items = shipped()
+    ctx.template_def = HK_TEMPLATE
+    NormalizeStage().run(doc, ctx)
     rows = []
     for li in doc.line_items:
         row = li.model_dump(mode="json")
         row["values"] = list(row["values"].values()) if isinstance(row["values"], dict) \
             else row["values"]
         rows.append(row)
-    calc = rollups.evaluate_rows(HK_TEMPLATE, rows, "standalone", "current")
+    return doc, rows
+
+
+@pytest.mark.parametrize("pages, period, computed, printed", [
+    # 688008 2024 sheets 154-155, parent company: 财务费用 -42,877,347.66, and under it 其中：利息费用
+    # 2,488.81 and 利息收入 39,890,021.63. No note breaks out the rest (exchange differences, fees).
+    (("r4_688008_company_income_statement", "r4_688008_company_income_statement_continued"),
+     "current", "39887532.82", "42877347.66"),
+    # Its prior year prints no 利息费用: 利息收入 52,741,882.06 alone, under 财务费用 -53,677,730.81.
+    (("r4_688008_company_income_statement", "r4_688008_company_income_statement_continued"),
+     "prior", "52741882.06", "53677730.81"),
+    # 300319 2024 sheets 103-104: 财务费用 -23,955,336.90 / -18,419,726.84, 其中：利息费用 847,412.97 /
+    # -757,766.20 (a credit, printed negative), 利息收入 22,173,690.44 / 17,294,715.02.
+    (("r4_300319_company_income_statement", "r4_300319_company_income_statement_continued"),
+     "current", "21326277.47", "23955336.90"),
+    (("r4_300319_company_income_statement", "r4_300319_company_income_statement_continued"),
+     "prior", "18052481.22", "18419726.84"),
+    # 000709 2024 sheet 87: 财务费用 3,802,382,453.87, 其中：利息费用 2,956,202,632.21 and 利息收入
+    # 398,609,829.95; the rest, -1,244,789,651.61, is printed nowhere else.
+    (("r4_000709_company_income_statement",), "current", "-2557592802.26", "-3802382453.87"),
+])
+def test_a_subtotal_read_through_its_own_of_which_rows_is_computed_from_them(pages, period,
+                                                                             computed, printed):
+    # The user's answer: "it has to be computed from its sub line items if there are sub line
+    # items". The 其中 rows are Net Interest's sub line items, so Net Interest is their formula. It
+    # is not left empty, not replaced by the printed 财务费用, and not decided by comparing the two:
+    # the printed row is the check, and the check says the rows do not add up to it.
+    doc, rows = _normalised_face(*pages)
+    flag = f"{rollups.OF_WHICH_FLAG}:is_pl__net_interest_income_expense"
+    marked = [ev for li in doc.line_items
+              if li.canonical_key in ("is_pl__interest_expense", "is_pl__interest_income")
+              for ev in li.values.values() if ev.value is not None]
+    assert marked and all(flag in ev.confidence.flags for ev in marked)
+
+    calc = rollups.evaluate_rows(HK_TEMPLATE, rows, "standalone", period)
     finance = calc["is_pl__net_interest_income_expense"]
-    assert finance.no_part_read and not finance.computable
-    # Published empty — neither the partial 39,887,532.82 nor the printed figure; the parent reads
-    # the printed 财务费用 as this part (the U2 parent rule), so profit before tax is the print.
-    shown = rollups.figures_as_shown(HK_TEMPLATE, rows, "standalone", "current")
-    assert shown.get("is_pl__net_interest_income_expense") is None
+    assert finance.computable and not finance.no_part_read
+    assert finance.value == pytest.approx(float(computed), abs=0.005)
+    shown = rollups.figures_as_shown(HK_TEMPLATE, rows, "standalone", period)
+    assert shown["is_pl__net_interest_income_expense"] == pytest.approx(float(computed), abs=0.005)
+    assert rollups.check_status(finance, float(printed)) == "differs"
+    # Profit before tax reads the computed figure as this part, never the printed 财务费用.
+    pbt = calc["is_pl__profit_loss_before_tax"]
+    part = next(c for c in pbt.components
+                if c.canonical_key == "is_pl__net_interest_income_expense")
+    assert part.value == pytest.approx(float(computed), abs=0.005)
 
 
 # ── S6-09: the share of results printed after the tax line ──────────────────────────────────────

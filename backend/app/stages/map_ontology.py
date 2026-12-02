@@ -3770,15 +3770,15 @@ class MapOntologyStage:
         """fix-all S6-07 — A 其中 ROW UNDER THE ROW OF ITS OWN SUBTOTAL says so on its figures.
 
         财务费用 -42,877,347.66 is `is_pl__net_interest_income_expense`, and the rows printed under
-        it, 其中：利息费用 2,488.81 and 利息收入 39,890,021.63, are two of that subtotal's parts. On a
-        parent-company income statement whose notes print no finance-cost note, they are the only
-        parts read, and the formula added them alone: 39,887,532.82 against a printed 42,877,347.66,
-        which moved profit before tax by the FX and bank-charge rows no page breaks out.
+        it, 其中：利息费用 2,488.81 and 利息收入 39,890,021.63, are two of that subtotal's parts: its
+        sub line items. The subtotal is computed from them, 39,887,532.82, with the printed
+        42,877,347.66 as its check (fix-all r4); the rest of the row, which no page breaks out, is
+        read by no line.
 
         Each such figure is flagged `OF_WHICH_FLAG:<subtotal>` per (basis, period), where the row it
         is printed under (`LineItem.parent_id`) is bound to a calculated line whose rollup lists the
-        row's own line and has a figure in that column. `rollups.evaluate` reads the flag; nothing
-        here changes a figure."""
+        row's own line and has a figure in that column. The flag is information only: no figure
+        reads it, and nothing here changes a figure."""
         from app.services.rollups import OF_WHICH_FLAG, calculated_nodes
 
         template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
