@@ -2129,22 +2129,36 @@ def _folio_line(line: dict, page_h: float) -> tuple[int, float, str] | None:
 
 
 _NOTE_REFERENCE = re.compile(r"^\d{1,3}(?:\s*[-–]\s*\d{1,3})?$")
+# An amount as a statement's figure columns print it: a decimal point or a thousands separator,
+# bracketed or not. A bare integer (a folio, a count, a useful life in years) is not one.
+_AMOUNT_TEXT = re.compile(r"^[(（-]?\d{1,3}(?:,\d{3})*(?:\.\d+)?[)）]?$")
 
 
 def _note_reference_line(line: dict, lines: list[dict], tol: float = 1.5) -> bool:
     """Whether a line is only a note number (or a range of them) printed in a row's note column: a
-    line on the same baseline that carries words starts to its left, and no other bare number
-    shares the baseline (a row of several is a row of figures, which this does not judge). See
-    `_features`."""
+    line on the same baseline that carries words starts to its left, no other bare number shares
+    the baseline (a row of several is a row of figures, which this does not judge), and the page
+    prints amounts in columns to its RIGHT — a note column stands between the captions and the
+    figures. A lone number that is the rightmost thing on its table is that row's figure, not a
+    reference: Changjiang Pharma 2024 (sheet 173) prints the useful lives '土地使用权  50',
+    '专利权  20', '软件  5' in a one-column table, and taken as references they left that notes
+    page no note evidence, so the decode read sheets 145-182 (the company's equity statement and 33
+    notes pages) as other matter. See `_features`."""
     if "x0" not in line or not _NOTE_REFERENCE.match(line["text"].strip()):
         return False
     y, x0 = float(line.get("y", 0.0)), float(line["x0"])
+    x1 = float(line.get("x1", x0))
     row = [other for other in lines if other is not line and "x0" in other
            and abs(float(other.get("y", 0.0)) - y) <= tol]
     if any(_NOTE_REFERENCE.match((other.get("text") or "").strip()) for other in row):
         return False
-    return any(float(other["x0"]) < x0 - tol
-               and re.search(r"[A-Za-z一-鿿]{2,}", other.get("text") or "") for other in row)
+    if not any(float(other["x0"]) < x0 - tol
+               and re.search(r"[A-Za-z一-鿿]{2,}", other.get("text") or "") for other in row):
+        return False
+    return any(other is not line and "x0" in other and float(other["x0"]) > x1 + tol
+               and (_AMOUNT_TEXT.match((other.get("text") or "").strip())
+                    and re.search(r"[.,]", other.get("text") or ""))
+               for other in lines)
 
 
 def _printed_folio(lines: list[dict], page_h: float) -> str | None:

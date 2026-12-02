@@ -234,6 +234,15 @@ def test_a_note_reference_in_a_rows_note_column_is_no_note_heading():
     cj = json.loads((FIXTURES / "xt_changjiang_equity_statement_lines.json").read_text())["lines"]
     nines = [l for l in cj if l["text"] == "9"]
     assert len(nines) >= 2 and not any(classify._note_reference_line(l, cj) for l in nines)
+    # A lone number that is the rightmost thing on its table is that row's figure, not a reference:
+    # Changjiang Pharma 2024 sheet 173 prints useful lives '土地使用权  50' in a one-column table,
+    # and that page keeps the note evidence it had (the decode needs it to read sheets 145-182).
+    ul = json.loads((FIXTURES / "xt_changjiang_notes_useful_lives_lines.json").read_text())
+    lives = [l for l in ul["lines"] if l["text"] in ("50", "20", "5")]
+    assert len(lives) == 3 and not any(classify._note_reference_line(l, ul["lines"]) for l in lives)
+    g = classify._features(173, ul["lines"], ul["page_height"],
+                           "\n".join(l["text"] for l in ul["lines"]))
+    assert g.note_heading
     # A heading's number printed before its title on its own baseline is not a reference.
     heading = [dict(l, text="14", x0=40.0) for l in lines if l["text"] == "1"]
     assert not classify._note_reference_line(heading[0], [heading[0]] + [
