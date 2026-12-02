@@ -172,7 +172,8 @@ def _normalised_face(*names: str):
 
 @pytest.mark.parametrize("pages, period, computed, printed", [
     # 688008 2024 sheets 154-155, parent company: 财务费用 -42,877,347.66, and under it 其中：利息费用
-    # 2,488.81 and 利息收入 39,890,021.63. No note breaks out the rest (exchange differences, fees).
+    # 2,488.81 and 利息收入 39,890,021.63. No note breaks out the rest (everything in 财务费用
+    # beyond its 其中 rows).
     (("r4_688008_company_income_statement", "r4_688008_company_income_statement_continued"),
      "current", "39887532.82", "42877347.66"),
     # Its prior year prints no 利息费用: 利息收入 52,741,882.06 alone, under 财务费用 -53,677,730.81.
