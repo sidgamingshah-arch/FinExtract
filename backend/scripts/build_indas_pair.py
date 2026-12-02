@@ -1390,6 +1390,11 @@ def build() -> tuple[dict, dict]:
                                "keys": cross, "tolerance": 0.5},
         "prose_grammar": copy.deepcopy(policy["prose_grammar"]),
         "strict_face_route": True,
+        # The lines the balance-sheet sign proofs read (`stages.normalize.sign_keys`): this set's
+        # total equity is not the HK key. The P&L roles are not named: this face's profit lines
+        # are printed lines, not formulas a stored sign would feed, and the HK keys they default
+        # to either are absent here or read as before.
+        "sign_keys": {"total_equity": ["bs_equity__total_equity"]},
     }
     return template, line_items
 

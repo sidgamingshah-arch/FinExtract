@@ -6319,5 +6319,10 @@
    ]
   }
  },
- "strict_face_route": true
+ "strict_face_route": true,
+ "sign_keys": {
+  "total_equity": [
+   "bs_equity__total_equity"
+  ]
+ }
 }

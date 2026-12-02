@@ -11211,5 +11211,23 @@
    ]
   }
  },
- "strict_face_route": true
+ "strict_face_route": true,
+ "sign_keys": {
+  "liability_totals": [
+   "bs_icon__total_current_liabilities",
+   "bs_icon__total_term_liabilities"
+  ],
+  "total_liabilities": [
+   "bs_icon__total_outside_liabilities"
+  ],
+  "total_assets": [
+   "bs_icon__total_assets"
+  ],
+  "total_equity": [
+   "bs_icon__net_worth"
+  ],
+  "total_current_assets": [
+   "bs_icon__total_current_assets"
+  ]
+ }
 }

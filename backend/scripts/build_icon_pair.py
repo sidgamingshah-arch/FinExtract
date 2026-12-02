@@ -799,6 +799,18 @@ def build() -> tuple[dict, dict, dict]:
         # `face` is strict here: a face line takes no component a note itemises either
         # (`LineItemSet.strict_face_route`, `stages.map_ontology.route_fenced_decompositions`).
         "strict_face_route": True,
+        # The lines the balance-sheet sign proofs read (`stages.normalize.sign_keys`), which name
+        # the HK keys by default and so never acted here. The P&L roles are not named: ICON spends
+        # its costs, interest and tax as magnitudes (`op: diff`), the opposite of the HK premise
+        # that a charge is stored negative, so none of those rules may turn an ICON figure.
+        "sign_keys": {
+            "liability_totals": ["bs_icon__total_current_liabilities",
+                                 "bs_icon__total_term_liabilities"],
+            "total_liabilities": ["bs_icon__total_outside_liabilities"],
+            "total_assets": ["bs_icon__total_assets"],
+            "total_equity": ["bs_icon__net_worth"],
+            "total_current_assets": ["bs_icon__total_current_assets"],
+        },
     }
     workbook_map = _workbook_map(draft, keys, labels)
     return template, line_items, workbook_map

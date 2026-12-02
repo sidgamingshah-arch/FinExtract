@@ -1401,6 +1401,24 @@ def _nil_when_absent(template: TemplateDefinition, ontology=None) -> dict[str, s
     return out
 
 
+def _through_its_formulas(rel, vals: MappedValues, computed: frozenset[str]) -> bool:
+    """Whether a rollup is checked on the figures its parts' FORMULAS give (`_as_shown`).
+
+    The ICON profit before tax is the operating profit after interest plus the net non-operating
+    income, and no Indian face prints either: both are lines ICON computes from the costs, interest
+    and other income a face does print. The check read printed figures only, so it skipped on every
+    filing (`component_signs_not_established`, then nothing printed to add), and a regression that
+    put Asian Paints' profit before tax at -14,028.76 against 6,003.44 printed failed no check.
+    Where EVERY part of a rollup is a computed line with no printed figure in any slot, its parts
+    take the value the grid shows for them, and the printed target is checked against that — the
+    printed figure as the check on the formula, which is what it is. Their signs are the formulas'
+    own, so the sign gate does not apply. Not the balance sheet, whose totals read an unprinted
+    subtotal through its printed parts (`_sum_of_printed_parts`).
+    """
+    return (rel.kind == "rollup" and rel.statement != "balance_sheet" and bool(rel.components)
+            and all(c in computed and not vals.slots(c) for c in rel.components))
+
+
 def _as_shown(template: TemplateDefinition, vals: MappedValues, rel) -> MappedValues:
     """The figures an ONTOLOGY IDENTITY is checked on: the figures the grid shows (review R2).
 
@@ -1520,11 +1538,17 @@ def evaluate_structure(template: TemplateDefinition,
     every_rollup = {rel.target: rel.components for rel in declared if rel.kind == "rollup"}
 
     base_vals = vals
+    computed_keys = frozenset(
+        n.canonical_key for n in template.all_nodes()
+        if n.canonical_key and getattr(n, "rollup", None) is not None
+        and (n.rollup.children or getattr(n.rollup, "reported_total_key", None)))
     for rel in declared:
         keys = (rel.target, *rel.components)
-        # An ontology identity is checked on the figures the grid shows (`_as_shown`).
-        vals = (_as_shown(template, base_vals, rel) if rel.kind == "ontology_identity"
-                and not rel.broken else base_vals)
+        # An ontology identity is checked on the figures the grid shows (`_as_shown`), and so is a
+        # rollup whose parts are all computed lines no face prints (`_through_its_formulas`).
+        through = _through_its_formulas(rel, base_vals, computed_keys)
+        vals = (_as_shown(template, base_vals, rel)
+                if (rel.kind == "ontology_identity" or through) and not rel.broken else base_vals)
         if rel.broken:
             # A SECTION WITH NO PRINTED SUBTOTAL SAYS SO FIRST. The rulebook names that case
             # itself — "itemised, flagged unreconciled, never a gap invented against a subtotal
@@ -1605,7 +1629,7 @@ def evaluate_structure(template: TemplateDefinition,
             report.results.append(_skip(rel, [], reason, {}))
             continue
         # A SIGNED SUM NEEDS THE SIGNS — see the comment above the derived-input test.
-        if (rel.kind == "rollup" and rel.op == "sum" and not rel.signs
+        if (rel.kind == "rollup" and rel.op == "sum" and not rel.signs and not through
                 and not _signs_established(rel, section_of, established, costs)
                 and not _signed_by_their_own_rules(rel, vals, costs, oriented)):
             report.results.append(_skip(rel, [], "component_signs_not_established", {

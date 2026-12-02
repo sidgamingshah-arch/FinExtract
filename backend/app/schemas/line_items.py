@@ -2317,6 +2317,15 @@ class ProseGrammar(BaseModel):
     subjects: dict[str, list[str]] = Field(default_factory=dict)
 
 
+# The roles `LineItemSet.sign_keys` may name — one per line a sign rule of `stages.normalize` reads.
+SIGN_KEY_ROLES = frozenset({
+    "profit_before_tax", "tax_charge", "tax_total", "tax_lines", "tax_block_parts",
+    "profit_for_the_year", "pl_subtotals", "revenue_lines", "exceptional_line", "inventory_change",
+    "nci_share", "liability_totals", "total_liabilities", "total_assets", "total_equity",
+    "total_current_assets",
+})
+
+
 class LineItemSet(BaseModel):
     """A whole set of definitions, with the things that are true of the set rather than an item.
 
@@ -2450,7 +2459,30 @@ class LineItemSet(BaseModel):
     # the split is declined and the face row keeps its printed figure. False is the default and
     # changes nothing for a set that does not say it.
     strict_face_route: bool = False
+    # WHICH OF THIS SET'S LINES THE SIGN RULES READ (`stages.normalize.sign_keys`), by role: role ->
+    # the keys of this set that hold that line. A role the set does not name keeps the Hong Kong
+    # set's keys (`normalize.SIGN_KEY_DEFAULTS`), which is how every set read before this block
+    # existed; an empty list says the rule does not apply to this set's formulas. Each named key
+    # must be a line of this set and each role one of `SIGN_KEY_ROLES`.
+    sign_keys: dict[str, list[str]] = Field(default_factory=dict)
     items: list[LineItemDef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _sign_keys_name_this_sets_lines(self):
+        """A role nobody reads, or a key this set does not carry, would make a rule silently stop
+        acting — the failure this block exists to end — so both are refused at load."""
+        if not self.sign_keys:
+            return self
+        stray = sorted(set(self.sign_keys) - SIGN_KEY_ROLES)
+        if stray:
+            raise ValueError(f"sign_keys names unknown role(s): {', '.join(stray)}")
+        known = {d.key for d in self.items}
+        missing = sorted({k for keys in self.sign_keys.values() for k in keys} - known)
+        if missing:
+            raise ValueError(
+                f"sign_keys names {len(missing)} line item(s) this set does not have: "
+                + ", ".join(missing[:10]))
+        return self
 
     @model_validator(mode="after")
     def _others_master_marks_its_lines(self):

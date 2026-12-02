@@ -1629,6 +1629,13 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
         if (not value_words and label_words and _STANDARD_NUMBER.match(tok)
                 and _names_a_standard(label_words)):
             label_words.append(row[i]); i += 1; continue
+        # …AND SO IS THE DASH SET BETWEEN THEM. Indigo 2024-25 (sheets 157 and 237) ends a cash-flow
+        # footnote "… as set out in Ind AS - 7": the dash was read as a nil figure and the 7 as the
+        # prior-year amount of a row that prints none.
+        if (not value_words and label_words and tok in ("-", "–", "—") and i + 1 < len(row)
+                and _STANDARD_NUMBER.match(row[i + 1].text.strip())
+                and _names_a_standard(label_words)):
+            label_words.extend(row[i:i + 2]); i += 2; continue
         if (not value_words and _AGE_COUNT.match(tok) and i + 1 < len(row)
                 and _AGE_UNIT.match(row[i + 1].text.strip())
                 and _tight_after(row[i], row[i + 1])):
@@ -1666,9 +1673,21 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
         # (p4) prints "Translation adjustments in investees (1)" with the mark tight after the last
         # word, smaller and raised; '(1)' parses as minus one, and the row was published with -1 in
         # the 2025 column and swept into OCI. A bracketed one- or two-digit integer printed tight
-        # after a caption word, in smaller type and above its baseline, is caption text.
+        # after a caption word, in smaller type and above its baseline, is no figure — and no word
+        # of the caption either: kept, it read 'Services (1)' and 'China (1)' on Apple's revenue
+        # and segment notes, where the caption is 'Services' and 'China'. The mark is dropped.
         if (not value_words and label_words and i and row[i - 1] is label_words[-1]
                 and _FOOTNOTE_MARK.match(tok) and _is_superscript_after(row[i - 1], row[i])):
+            i += 1
+            continue
+        # A SUBSECTION'S NUMBER AFTER ITS 'Total'. A Schedule III face numbers its subsections '(1)
+        # Non-Current Liabilities', '(2) Current Liabilities' and closes each 'Total (1)', 'Total
+        # (2)', as it closes '(A)' with 'Total (A)' (Mukand 2024-25, sheet 119). Read as a figure,
+        # the '(2)' set tight after 'Total' became -2 in a column of its own at the caption's edge,
+        # and that column, which no heading dates, put the page's periods back on position.
+        if (not value_words and label_words and i and row[i - 1] is label_words[-1]
+                and label_words[-1].text.strip().lower() == "total"
+                and _FOOTNOTE_MARK.match(tok) and _tight_after(row[i - 1], row[i])):
             label_words.append(row[i])
             i += 1
             continue
@@ -4405,6 +4424,9 @@ def _looks_like_wrapped_tail(caption: str) -> bool:
             or _closes_a_bracket_it_never_opened(caption))
 
 
+_ENUMERATED_START = re.compile(r"^[(（]?(?:\d{1,2}|[A-Za-z]|[IVXivx]{1,4}|[一二三四五六七八九十]{1,2})[)）.、]\s*\S")
+
+
 def _completes_the_caption_above(prev_label: list[Word], label_words: list[Word],
                                  steps: tuple[tuple[str, object], ...],
                                  known: frozenset[str]) -> bool:
@@ -4455,6 +4477,16 @@ def _completes_the_caption_above(prev_label: list[Word], label_words: list[Word]
     fragment = _join_words(label_words).strip()
     if fragment.endswith((":", "：")) and _LATIN.search(fragment) and not _HAN.search(fragment):
         return False
+    # …NOR A NUMBERED SECTION HEADING. Mukand 2024-25 (sheet 119) closes its non-current
+    # liabilities 'Total (1)  166.55  1,485.75' and opens the next block '(2) Current Liabilities'
+    # on the line below; the two read as the known "Total current liabilities", and every current
+    # liability was kept in the non-current section. A fragment that opens on its own enumerator
+    # and names a section is that section's heading.
+    if _ENUMERATED_START.match(fragment):
+        from app.services.mapping import section_of_banner_only
+
+        if section_of_banner_only(fragment) is not None:
+            return False
     joined = _join_words(list(prev_label) + list(label_words))
     for text in (normalize_label(apply_pipeline(joined, steps)),
                  # …and the caption as PRINTED, for the same reason `_is_known_caption` tries it:
@@ -5827,6 +5859,8 @@ _CJK_DATE = r"(?:[〇零一二三四五六七八九十]{1,4}[年月日])+"
 _DATEISH_WORD = re.compile(
     rf"^(?:{_MONTHS}|{_CJK_DATE}|{_MIXED_DATE}|\d{{1,4}}(?:st|nd|rd|th)?|"
     r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|(?:19|20)\d{2}[-/]\d{2}(?:\d{2})?|"    # "2025-26": a financial year
+    # "31-Mar-25": a day, a month and a two-digit year (Mukand 2024-25's standalone faces)
+    rf"\d{{1,2}}[./-](?:{_MONTHS})[./-]\d{{2,4}}|"
     r"as|at|year|years?|period|ended|ending|for|the|fy|q[1-4]|h[12]|,)$", re.IGNORECASE)
 # A phrase only counts as a period header if it actually carries a year or month name. The CJK
 # year belongs here too: without it the comparative columns of a Chinese filing carried no
@@ -5844,9 +5878,12 @@ _YEAR_ONLY = re.compile(r"(?:19|20)\d{2}")
 # A word a date ends on — a year, "31.03.2026", a financial year "2025-26" — and a word one opens
 # with: a month, a day, or a whole numeric date or year standing alone ("31.03.2026  31.03.2025",
 # "2025-26  2024-25" on Asian Paints' faces).
-_ENDS_A_DATE = re.compile(r"(?:19|20)\d{2}(?:[-/]\d{2,4})?$")
+# …and a whole "31-Mar-25", which both ends one heading and opens the next ("31-Mar-25  31-Mar-24",
+# 0.047 of the page apart on Mukand's standalone faces, were read as one heading).
+_DAY_MONTH_YEAR = rf"\d{{1,2}}[./-](?:{_MONTHS})[./-]\d{{2,4}}"
+_ENDS_A_DATE = re.compile(rf"(?:19|20)\d{{2}}(?:[-/]\d{{2,4}})?$|^{_DAY_MONTH_YEAR}$", re.IGNORECASE)
 _DATE_OPENER = re.compile(rf"^(?:{_MONTHS}|\d{{1,2}}(?:st|nd|rd|th)?|\d{{1,2}}[./-]\d{{1,2}}[./-]\d{{2,4}}"
-                          r"|(?:19|20)\d{2}(?:[-/]\d{2,4})?)$", re.IGNORECASE)
+                          rf"|{_DAY_MONTH_YEAR}|(?:19|20)\d{{2}}(?:[-/]\d{{2,4}})?)$", re.IGNORECASE)
 
 
 def _period_bands(rows: list[list[Word]], fmt=None) -> list[tuple[str, float]]:
@@ -7921,6 +7958,9 @@ def _cjk_number(text: str) -> int | None:
     return out
 
 
+_DAY_MONTH_YY = re.compile(r"(?<![\d.,])(\d{1,2})[-/.]([A-Za-z]{3,9})\.?[-/.](\d{2})(?![\d.,])")
+
+
 def _period_date(text: str) -> tuple[int, int, int] | None:
     """``(year, month, day)`` read from a column heading, or None when it names no year.
 
@@ -7939,6 +7979,16 @@ def _period_date(text: str) -> tuple[int, int, int] | None:
         if m:
             year = _cjk_number(m.group(1)) or 0
     if not year:
+        # A DAY-MONTH-YEAR HEADING WITH A TWO-DIGIT YEAR: Mukand 2024-25 heads its standalone
+        # balance sheet '31-Mar-25' and '31-Mar-24 Restated *'. Unread, its four columns (an inner
+        # and an outer one per year) were labelled by position and the comparative subtotals went
+        # to a third and fourth period nothing reads. Only the separated day-month-year shape is
+        # read: a bare two-digit number names no year.
+        dm = _DAY_MONTH_YY.search(t)
+        if dm and dm.group(2).lower()[:3] in _MONTH_NAMES:
+            yy = int(dm.group(3))
+            return (2000 + yy if yy < 70 else 1900 + yy,
+                    _MONTH_NAMES.index(dm.group(2).lower()[:3]) + 1, int(dm.group(1)))
         return None
     mn = re.search(r"([〇零一二三四五六七八九十]{1,3})月", t)
     if mn:
@@ -8135,7 +8185,7 @@ def _column_periods(basis_cols: dict[Basis, list[int]], value_bands: list[float]
             col_flags: list[str] = [RESTATED_FLAG] if flags[c] else []
             held_by = owner.get(label)
             if (label in used and by_date and together is not None and held_by is not None
-                    and abs(c - held_by) == 1 and not flags[c] and not flags[held_by]
+                    and abs(c - held_by) == 1
                     and frozenset((c, held_by)) not in together
                     and min(counts.get(c, 0), counts.get(held_by, 0)) >= _COL_MIN_ROWS):
                 # TWO COLUMNS OF ONE PERIOD, side by side under its heading: an Ind AS cash flow
@@ -8147,6 +8197,15 @@ def _column_periods(basis_cols: dict[Basis, list[int]], value_bands: list[float]
                 # tax paid alone. No row prints a figure in both, and each holds a column's worth
                 # of rows, so both are the period. Columns a row prints in both (a gross and a net
                 # amount) or a stray beside the heading (a note number, a DIN) keep their own.
+                # …AND A RESTATED COMPARATIVE IS PRINTED THE SAME WAY. Mukand 2024-25 (sheets
+                # 119 and 122) centres one 'Restated *' over its two 2023-24 columns, so only the
+                # column nearer the marker was flagged; the two were then read as a restated
+                # column and its original, and the outer one's subtotals went to
+                # `prior_original`. A restated column and the original it replaces print a figure
+                # in the same rows, which `together` refuses above; two columns no row prints in
+                # both are one period, restated when either is.
+                if flags[held_by] and RESTATED_FLAG not in col_flags:
+                    col_flags.append(RESTATED_FLAG)
                 if log:
                     log(f"extract:page={page_index}:period_selection=one_period_two_columns"
                         f"({basis.value}/{label}:{held_by}+{c})")

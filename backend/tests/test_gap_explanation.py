@@ -450,7 +450,12 @@ def test_the_review_route_serves_it_and_the_remap_closes_it(client):
     rows = _rows(total_expenses=None)
     doc_id = _seed(rows, pages=[{"index": 3, "statement": "profit_and_loss"}])
     review = client.get(f"/api/v1/documents/{doc_id}/review").json()
-    card = next(c for c in review["checks"] if c["id"] == "chk-calc-consolidated-pl_pbt")
+    # Both inputs of the profit before tax are computed lines no face prints, so the rollup is now
+    # checked on the figures their formulas give (`structural_checks._through_its_formulas`) and its
+    # card, stating the same difference, stands in for the calculated one.
+    card = next(c for c in review["checks"]
+                if c["id"] in ("chk-calc-consolidated-pl_pbt",
+                               "chk-structural-rollup:pl_pbt-consolidated/current"))
     ref = card["explained_by"]["row_ref"]
     r = client.post(f"/api/v1/documents/{doc_id}/review/remap",
                     json={"row_ref": ref, "canonical_key": "pl_materials",

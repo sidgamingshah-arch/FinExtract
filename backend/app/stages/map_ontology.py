@@ -353,6 +353,46 @@ _CF_TOTAL_OF = {
     "cash_flow_from_investing_activities": "cf_investing__cash_flows_from_invest_activities",
     "cash_flow_from_financing_activities": "cf_financing__cash_flows_from_finance_activities",
 }
+def section_totals(matcher) -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """``(balance-sheet totals, cash-flow totals, cash-flow total of each activity)`` for the ACTIVE
+    line-item set: ``{total key: section}``, ``{total key: activity}``, ``{activity: total key}``.
+
+    The keys above (`_BS_SECTION_TOTALS`, `_CF_SECTION_TOTALS`) are the Hong Kong set's. Another set
+    names its section totals its own way: the Ind AS and US GAAP 'Total equity' is
+    bs_equity__total_equity, ICON's is bs_icon__net_worth and its non-current liabilities total
+    bs_icon__total_term_liabilities. With only the Hong Kong keys, a printed 'Total Equity' closed no
+    block on Ind AS and Mukand 2024-25's equity rows were read in the non-current liabilities under
+    it (cons. non-current liabilities 1,125.04 against 174.42 printed). Each section's total is
+    the key the set itself binds to the total's own name ("Total" and the section's name, or "Net
+    cash flows from …"), under that section's gate: the Hong Kong set answers with the keys above,
+    so it reads exactly as before. A Hong Kong key the set also carries (the direct-method
+    operating total) is kept. Cached on the matcher.
+    """
+    got = getattr(matcher, "_section_totals_cache", None)
+    if got is not None:
+        return got
+    keys = {m.canonical_key for m in getattr(getattr(matcher, "ontology", None), "mappings", ()) or ()}
+    bs = {k: v for k, v in _BS_SECTION_TOTALS.items() if k in keys}
+    cf = {k: v for k, v in _CF_SECTION_TOTALS.items() if k in keys}
+    cf_of = {v: k for v, k in _CF_TOTAL_OF.items() if k in keys}
+    for section, label in _BS_SECTION_LABEL.items():
+        res = matcher.match(f"Total {label}", statement="balance_sheet", section=label)
+        if res is not None and res.canonical_key and section not in bs.values():
+            bs[res.canonical_key] = section
+    for activity, label in _CF_SECTION_LABEL.items():
+        res = matcher.match(label.replace("Cash flows from", "Net cash flows from"),
+                            statement="cash_flow", section=label)
+        if res is not None and res.canonical_key and activity not in cf.values():
+            cf[res.canonical_key] = activity
+            cf_of.setdefault(activity, res.canonical_key)
+    got = (bs, cf, cf_of)
+    try:
+        matcher._section_totals_cache = got
+    except Exception:                       # a matcher that takes no attribute: ask again next time
+        pass
+    return got
+
+
 _CF_HEADING_CAPTION = re.compile(
     r"(?i)^\W*cash\s+flows?\s+(?:from|used\s+in|from\s*/\s*\(?used\s+in\)?)\s+(?:the\s+)?"
     r"(operating|investing|investment|financing)\s+activities\W*$")
@@ -360,6 +400,9 @@ _CF_WORD = {"operating": "cash_flow_from_operating_activities",
             "investing": "cash_flow_from_investing_activities",
             "investment": "cash_flow_from_investing_activities",
             "financing": "cash_flow_from_financing_activities"}
+
+
+_TOTAL_WORD = re.compile(r"^\W*total\s+", re.IGNORECASE)
 
 
 def _ends_the_cash_flow(caption: str, statement_total) -> bool:
@@ -408,9 +451,10 @@ def balance_sheet_sections_by_position(doc, matcher, statement_of) -> tuple[dict
 
     where: dict[int, set] = {}
     named: dict[int, str] = {}
+    bs_totals, cf_totals, cf_total_of = section_totals(matcher)
     for statement in ("balance_sheet", "cash_flow"):
         blocks, _ = _face_blocks(doc, want={statement})
-        totals = _BS_SECTION_TOTALS if statement == "balance_sheet" else _CF_SECTION_TOTALS
+        totals = bs_totals if statement == "balance_sheet" else cf_totals
         labels = _BS_SECTION_LABEL if statement == "balance_sheet" else _CF_SECTION_LABEL
         for (_st, _entity, part, _set), members in blocks.items():
             if part:
@@ -459,18 +503,28 @@ def balance_sheet_sections_by_position(doc, matcher, statement_of) -> tuple[dict
                 figured = [li for li in open_rows if _bs_slot_figures(li)]
                 if total_of is None and row.values and len(figured) >= 2:
                     if statement == "balance_sheet":
-                        tok = section_of_banner_only(caption.rstrip(":："))
+                        # The section's name alone, or "Total" and its name where the active set
+                        # binds no line to that total (`section_totals`).
+                        tok = section_of_banner_only(_TOTAL_WORD.sub("", caption.rstrip(":：")))
                         if tok in labels and tok not in printed and _bs_sums_to(
                                 row, _without_subtotals(
                                     [li for li in figured if getattr(li, "parent_id", None) is None])):
                             total_of = tok
-                            named[id(row)] = next(k for k, v in totals.items() if v == tok)
+                            # It closes its section whether or not the active set has a line for
+                            # that total: ICON has none for the non-current assets, and Mukand
+                            # 2024-25's 'Total Non-Current Assets' 835.35 (sheet 177), left
+                            # unclosed, put every row above it in the current assets that 'Total
+                            # Current Assets' closes (PPE 536.74 read as an other current asset).
+                            key = next((k for k, v in totals.items() if v == tok), None)
+                            if key is not None:
+                                named[id(row)] = key
                     else:
                         m = _CF_HEADING_CAPTION.match(caption)
                         tok = _CF_WORD[m.group(1).lower()] if m else None
-                        if tok is not None and tok not in printed and tok not in closed:
+                        if (tok is not None and tok not in printed and tok not in closed
+                                and tok in cf_total_of):
                             total_of = tok
-                            named[id(row)] = _CF_TOTAL_OF[tok]
+                            named[id(row)] = cf_total_of[tok]
                 if total_of is None:
                     # A GRAND TOTAL ("Total assets", "Net current assets") ENDS THE BLOCK and closes
                     # no section: the rows above it are not the next section total's. So does a row
@@ -487,8 +541,20 @@ def balance_sheet_sections_by_position(doc, matcher, statement_of) -> tuple[dict
                     elif row.values:
                         open_rows.append(row)
                     continue
-                for li in open_rows:
-                    li_own = section_of_banner(li.section_hint or "")
+                # ROWS PRINTED ABOVE THE SECTION'S OWN BANNER are not its rows. A 10-K that prints
+                # no total of its long-term liabilities ('Long-term debt', 'Asset retirement
+                # obligations' under the current liabilities' total, then 'Equity:' and 'Total
+                # equity') left them open, and once the active set's own 'Total equity' closed the
+                # equity block (US GAAP and Ind AS now do) they were read as equity. A row still
+                # carrying an earlier closed section's banner, above the first row the section's
+                # own banner heads, keeps its place for the residual to decide.
+                owns = [section_of_banner(li.section_hint or "") for li in open_rows]
+                opened_at = next((i for i, own in enumerate(owns) if own == total_of), None)
+                for i, li in enumerate(open_rows):
+                    li_own = owns[i]
+                    if (opened_at is not None and i < opened_at and li_own is not None
+                            and li_own in closed and li_own != total_of):
+                        continue
                     # fix-all S5 (S5-04): ON A CASH FLOW A BANNER NAMING NO CASH-FLOW SECTION SETS
                     # NONE. Repsol 2025 (sheet 17) prints no activity banners, only totals, and its
                     # figure-printing sub-heading 'Proceeds from and (payments for) equity
@@ -645,12 +711,13 @@ def bind_section_total(li, res, matcher, *, block_totals, named, reader_flag, st
     if res is not None and res.canonical_key:
         return res, outcome
     total_key = named.get(id(li))
-    if total_key is not None:
-        if total_key in _BS_SECTION_TOTALS:
-            label = _BS_SECTION_LABEL[_BS_SECTION_TOTALS[total_key]]
+    bs_totals, cf_totals, _cf_of = section_totals(matcher)
+    if total_key is not None and (total_key in bs_totals or total_key in cf_totals):
+        if total_key in bs_totals:
+            label = _BS_SECTION_LABEL[bs_totals[total_key]]
             alt = matcher.match(f"Total {label}", statement="balance_sheet", section=label)
         else:
-            label = _CF_SECTION_LABEL[_CF_SECTION_TOTALS[total_key]]
+            label = _CF_SECTION_LABEL[cf_totals[total_key]]
             alt = matcher.match(label.replace("Cash flows from", "Net cash flows from"),
                                 statement="cash_flow", section=label)
         if alt is not None and alt.canonical_key == total_key:
@@ -2045,7 +2112,7 @@ class MapOntologyStage:
                 ctx.emit_step(done, total_rows, "row")
         mapped += self._revenue_block_parts(doc, ontology, _statement_of, ctx)
         mapped += self._revenue_rows_above_their_printed_total(doc, ontology, _statement_of, ctx)
-        mapped += self._owners_subtotal_alone(doc, ontology, _statement_of, ctx)
+        mapped += self._owners_subtotal_alone(doc, ontology, _statement_of, ctx, matcher=matcher)
         mapped += self._closing_total_once(doc, ontology, matcher, _statement_of, ctx)
         self._the_total_printed_below_its_part(doc, ctx)
         mapped += self._bind_cash_flow_foot(doc, ontology, matcher, _statement_of, ctx)
@@ -2463,7 +2530,7 @@ class MapOntologyStage:
 
     @staticmethod
     def _owners_subtotal_alone(doc: DocumentModel, ontology, statement_of,
-                               ctx: PipelineContext) -> int:
+                               ctx: PipelineContext, matcher=None) -> int:
         """The owners' equity printed as ONE row, on a face printing no owners' component, is a part.
 
         Stage S8 (cause owners-equity-subtotal-has-no-line). ICL 2025 (il) prints 'Total
@@ -2487,6 +2554,10 @@ class MapOntologyStage:
             return 0
         from app.services.mapping import section_of_row
 
+        # The set's own total-equity line (`section_totals`); the HK key where no matcher is given.
+        total_equity = next((k for k, v in (section_totals(matcher)[0] if matcher is not None
+                                            else {}).items() if v == "equity"), _TOTAL_EQUITY)
+
         face = sorted((li for li in doc.line_items
                        if li.printed_in is PrintedIn.FACE
                        and statement_of(li) == "balance_sheet"), key=lambda li: li.ordinal)
@@ -2502,12 +2573,12 @@ class MapOntologyStage:
             candidates = [li for li in rows
                           if _OWNERS_SUBTOTAL.match(normalize_label(li.source_label or ""))
                           and li.role is not LineRole.HEADER
-                          and li.canonical_key in (None, _TOTAL_EQUITY)]
+                          and li.canonical_key in (None, total_equity)]
             if len(candidates) != 1:
                 continue
             owners = candidates[0]
-            totals = [li for li in rows if li.canonical_key == _TOTAL_EQUITY and li is not owners]
-            if owners.canonical_key == _TOTAL_EQUITY and not totals:
+            totals = [li for li in rows if li.canonical_key == total_equity and li is not owners]
+            if owners.canonical_key == total_equity and not totals:
                 continue
             if not totals:
                 continue
@@ -2655,6 +2726,17 @@ class MapOntologyStage:
         totals = {k for k, r in roles.items() if (r or "").lower() in ("subtotal", "total")}
         if not totals:
             return 0
+        # A subtotal the template marks `printed_alone_is_the_line` is a line a filing may print as
+        # ONE row or as its parts, each bound to the line because the template has no finer key
+        # for them (ICON: 'Revenue from Sale of Products' and '… of Services' both reach
+        # pl_icon__gross_sales_total; 'Cost of materials consumed' and 'Purchases of stock-in-trade'
+        # both reach pl_icon__raw_materials). Those rows are the line's parts and are added. Only a
+        # last row printed AS a total ('Total taxation expense' below 'Income tax expense', BHP)
+        # makes the earlier ones its breakdown.
+        from app.services.rollups import calculated_nodes
+        from app.stages.residual import _reads_as_total
+        row_or_parts = {k for k, node in calculated_nodes(template or {}).items()
+                        if k in totals and (node.get("rollup") or {}).get("printed_alone_is_the_line")}
         printings = _printings(doc)
         groups: dict = {}
         for li in doc.line_items:
@@ -2670,6 +2752,10 @@ class MapOntologyStage:
                 continue
             rows.sort(key=lambda li: li.ordinal)
             last = rows[-1]
+            if key in row_or_parts and not (
+                    last.role in (LineRole.SUBTOTAL, LineRole.TOTAL)
+                    or _reads_as_total(last.source_label or "") is not None):
+                continue
 
             def figures(li, basis=basis):
                 return {p: v for (b, p), v in _slot_figures(li).items() if b == basis}

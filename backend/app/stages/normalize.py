@@ -870,6 +870,25 @@ _NET_ASSETS = re.compile(r"^\W*net\s+assets\W*$", re.IGNORECASE)
 LIABILITIES_PRINTED_NEGATIVE_FLAG = "liabilities_printed_negative"
 
 
+def sign_keys(ctx, role: str) -> tuple[str, ...]:
+    """The keys the sign rules of this module read for ``role``, from the ACTIVE line-item set.
+
+    Each rule below names the lines its proof reads: the profit before tax, the tax charge, the
+    liabilities totals. Those names are the Hong Kong set's (`SIGN_KEY_DEFAULTS`), and another set
+    calls its lines otherwise (Ind AS 'Total equity' is bs_equity__total_equity; ICON's total
+    assets is bs_icon__total_assets), so a rule never acted there. A set names its own lines in
+    `LineItemSet.sign_keys`; a role it does not name keeps the Hong Kong keys, which is how every
+    set read before. A set names a role only where the rule's premise holds for its own formulas:
+    the tax rule stores a charge NEGATIVE because the Hong Kong profit for the year ADDS the tax
+    line, and a set whose profit SUBTRACTS it (ICON) or is a printed line (Ind AS, US GAAP) names an
+    empty list instead, or leaves the role to keys it does not carry.
+    """
+    declared = getattr(getattr(ctx, "line_items", None), "sign_keys", None) or {}
+    if role in declared:
+        return tuple(declared[role])
+    return SIGN_KEY_DEFAULTS[role]
+
+
 def orient_liabilities_printed_negative(doc: DocumentModel, ctx: PipelineContext) -> int:
     """A balance sheet that prints its liabilities in brackets is read as liabilities.
 
@@ -889,6 +908,11 @@ def orient_liabilities_printed_negative(doc: DocumentModel, ctx: PipelineContext
     negatives, and never reaches the test.
     """
     from app.services.mapping import section_of_row
+
+    liability_totals = sign_keys(ctx, "liability_totals")
+    total_liabilities = set(sign_keys(ctx, "total_liabilities"))
+    total_assets = set(sign_keys(ctx, "total_assets"))
+    total_equity = set(sign_keys(ctx, "total_equity"))
 
     def _page(li):
         for ev in (li.values or {}).values():
@@ -913,14 +937,14 @@ def orient_liabilities_printed_negative(doc: DocumentModel, ctx: PipelineContext
             g = groups.setdefault((page, _basis(ev)), {"liab": {}, "slots": {}})
             slot = ev.period_label or ""
             key = li.canonical_key or ""
-            name = ("ta" if key == _TOTAL_ASSETS else "tl" if key == _TOTAL_LIABILITIES
-                    else "te" if key == _TOTAL_EQUITY
+            name = ("ta" if key in total_assets else "tl" if key in total_liabilities
+                    else "te" if key in total_equity
                     else "na" if _NET_ASSETS.match(li.source_label or "") else None)
             if name not in ("ta", "te", "na") and (
-                    section_of_row(li) in _LIABILITY_SECTIONS or key in _LIABILITY_TOTALS
-                    or key == _TOTAL_LIABILITIES):
+                    section_of_row(li) in _LIABILITY_SECTIONS or key in liability_totals
+                    or key in total_liabilities):
                 g["liab"].setdefault(id(li), (li, []))[1].append(ev)
-            if name is None and key in _LIABILITY_TOTALS:
+            if name is None and key in liability_totals:
                 name = key
             if name is not None:
                 g["slots"].setdefault(slot, {}).setdefault(name, ev.value)
@@ -932,7 +956,7 @@ def orient_liabilities_printed_negative(doc: DocumentModel, ctx: PipelineContext
         figures = [ev.value for _li, evs in rows for ev in evs]
         if not figures or any(v >= 0 for v in figures):
             continue
-        if not any((li.canonical_key or "") in (*_LIABILITY_TOTALS, _TOTAL_LIABILITIES)
+        if not any((li.canonical_key or "") in (*liability_totals, *total_liabilities)
                    for li, _evs in rows):
             continue
         proved = 0
@@ -940,8 +964,8 @@ def orient_liabilities_printed_negative(doc: DocumentModel, ctx: PipelineContext
         for slot, s in g["slots"].items():
             ta = s.get("ta")
             tl = s.get("tl")
-            if tl is None and all(k in s for k in _LIABILITY_TOTALS):
-                tl = sum((s[k] for k in _LIABILITY_TOTALS), Decimal(0))
+            if tl is None and liability_totals and all(k in s for k in liability_totals):
+                tl = sum((s[k] for k in liability_totals), Decimal(0))
             net = s.get("na", s.get("te"))
             if ta is None or tl is None or net is None:
                 continue
@@ -991,6 +1015,7 @@ def _orient_current_liabilities_by_net_current(doc: DocumentModel, ctx: Pipeline
     from app.services.mapping import section_of_row
     from app.services.row_reconstruct import FACE_SECTION_TOTAL_FLAG
 
+    total_current_assets = set(sign_keys(ctx, "total_current_assets"))
     groups: dict[tuple, dict] = {}
     for li in doc.line_items:
         if li.printed_in is not PrintedIn.FACE:
@@ -1002,7 +1027,7 @@ def _orient_current_liabilities_by_net_current(doc: DocumentModel, ctx: Pipeline
             basis = str(getattr(ev.basis, "value", ev.basis))
             g = groups.setdefault((int(page), basis), {"cl": {}, "ca": {}, "net": {}})
             slot = ev.period_label or ""
-            if li.canonical_key == _TOTAL_CURRENT_ASSETS:
+            if li.canonical_key in total_current_assets:
                 g["ca"].setdefault(slot, ev.value)
             elif _NET_CURRENT.match(li.source_label or ""):
                 g["net"].setdefault(slot, ev.value)
@@ -1340,9 +1365,10 @@ class NormalizeStage:
         does not, the charge is stored negative. A credit (PBT + tax = profit) and a charge already
         printed negative are left as printed; so is a figure another rule has already oriented.
         """
-        keys_pbt = {"is_pl__profit_loss_before_tax"}
-        keys_tax = {"is_pl__total_income_tax", "is_pl__current_income_taxes"}
-        keys_net = {"is_pl__profit_loss_bef_extraord_items"}
+        keys_pbt = set(sign_keys(ctx, "profit_before_tax"))
+        keys_tax = set(sign_keys(ctx, "tax_charge"))
+        keys_net = set(sign_keys(ctx, "profit_for_the_year"))
+        keys_total = set(sign_keys(ctx, "tax_total"))
 
         def face_slots(keys):
             out: dict = {}
@@ -1357,7 +1383,7 @@ class NormalizeStage:
             return out
 
         pbt, tax, net = face_slots(keys_pbt), face_slots(keys_tax), face_slots(keys_net)
-        parts = face_slots(set(_TAX_CHARGES) | {"is_pl__prior_year_tax_adj"})
+        parts = face_slots(set(sign_keys(ctx, "tax_block_parts")))
         flipped = 0
         for slot, taxes in tax.items():
             if slot not in pbt or slot not in net:
@@ -1369,7 +1395,7 @@ class NormalizeStage:
             # block's sign as the one tax row decides it below, and its parts, printed on its page
             # in the same convention, take the same turn: each part's printed sign is kept relative
             # to the total (an excess provision printed (13.39) reduces the charge).
-            totals = [(li, ev) for li, ev in taxes if li.canonical_key == "is_pl__total_income_tax"]
+            totals = [(li, ev) for li, ev in taxes if li.canonical_key in keys_total]
             block: list = []
             if len(taxes) != 1:
                 if len(totals) != 1:
@@ -1618,6 +1644,9 @@ def _orient_rows_between_printed_subtotals(doc: DocumentModel, ctx: PipelineCont
 
     statement_of = statement_resolver(doc)
     costs = _cost_magnitude_keys(ctx)
+    pl_subtotals = set(sign_keys(ctx, "pl_subtotals"))
+    tax_lines = set(sign_keys(ctx, "tax_lines"))
+    revenue_lines = set(sign_keys(ctx, "revenue_lines"))
     pages: dict = {}
     for li in doc.line_items:
         if li.printed_in is not PrintedIn.FACE or not li.canonical_key:
@@ -1635,19 +1664,19 @@ def _orient_rows_between_printed_subtotals(doc: DocumentModel, ctx: PipelineCont
     changed = 0
     for page, rows in pages.items():
         rows.sort(key=lambda li: li.ordinal)
-        marks = [i for i, li in enumerate(rows) if li.canonical_key in _PL_SUBTOTALS]
+        marks = [i for i, li in enumerate(rows) if li.canonical_key in pl_subtotals]
         pairs = list(pairwise(marks))
         # …AND FROM THE HEAD OF THE STATEMENT TO ITS FIRST PRINTED SUBTOTAL, where the page opens
         # on the revenue: an Ind AS face prints no gross or operating profit, only the profit
         # before tax. Chemplast Sanmar 2024-25 (p220) prints 'Changes in inventories ... (165.54)'
         # under 'Expenses', where a bracket is a stock increase that REDUCES the costs; added as
         # printed, the profit before tax came to (500.15) against the (169.07) printed.
-        if marks and any(li.canonical_key in _REVENUE_LINES for li in rows[:marks[0]]):
+        if marks and any(li.canonical_key in revenue_lines for li in rows[:marks[0]]):
             pairs.insert(0, (None, marks[0]))
         for a, b in pairs:
             top, bottom = (rows[a] if a is not None else None), rows[b]
             between = [li for li in rows[(a + 1 if a is not None else 0):b]
-                       if li.role is LineRole.LINE and li.canonical_key not in _PL_SUBTOTALS
+                       if li.role is LineRole.LINE and li.canonical_key not in pl_subtotals
                        and not li.canonical_key.startswith("engine_")]
             if not between:
                 continue
@@ -1657,7 +1686,7 @@ def _orient_rows_between_printed_subtotals(doc: DocumentModel, ctx: PipelineCont
                     raw = ev.value_raw if ev.value_raw is not None else ev.value
                     if ev.sign_normalised:
                         continue
-                    if ((li.canonical_key in _TAX_CHARGES and ev.value > 0)
+                    if ((li.canonical_key in tax_lines and ev.value > 0)
                             or (li.canonical_key not in costs and ev.value < 0 and raw < 0)):
                         candidates.append((li, col, ev))
             if not candidates:
@@ -1735,6 +1764,8 @@ def _orient_exceptional_items_by_printed_profits(doc: DocumentModel, ctx: Pipeli
     from app.services.buckets import statement_resolver
 
     statement_of = statement_resolver(doc)
+    pbt_keys = set(sign_keys(ctx, "profit_before_tax"))
+    exceptional = set(sign_keys(ctx, "exceptional_line"))
     pages: dict = {}
     for li in doc.line_items:
         if li.printed_in is not PrintedIn.FACE or statement_of(li) != "profit_and_loss":
@@ -1750,7 +1781,7 @@ def _orient_exceptional_items_by_printed_profits(doc: DocumentModel, ctx: Pipeli
     for page, rows in pages.items():
         rows.sort(key=lambda li: li.ordinal)
         for b, bottom in enumerate(rows):
-            if bottom.canonical_key != "is_pl__profit_loss_before_tax":
+            if bottom.canonical_key not in pbt_keys:
                 continue
             a = next((i for i in range(b - 1, -1, -1)
                       if _BEFORE_EXCEPTIONAL.match(rows[i].source_label or "")), None)
@@ -1758,7 +1789,7 @@ def _orient_exceptional_items_by_printed_profits(doc: DocumentModel, ctx: Pipeli
                 continue
             between = [li for li in rows[a + 1:b] if li.canonical_key
                        and not li.canonical_key.startswith("engine_")]
-            if not between or any(li.canonical_key != _NON_OPERATING_LINE for li in between):
+            if not between or any(li.canonical_key not in exceptional for li in between):
                 continue
             top_s, bottom_s = slots(rows[a]), slots(bottom)
             proved, refuted = 0, False
@@ -1817,6 +1848,7 @@ def _orient_inventory_change_among_unsigned_costs(doc: DocumentModel, ctx: Pipel
     (``value_raw`` keeps the print). A by-nature IFRS face that prints the change right after its
     revenue, above its costs, is not touched."""
     costs = _cost_magnitude_keys(ctx)
+    inventory_change = set(sign_keys(ctx, "inventory_change"))
     by_page: dict = {}
     for li in doc.line_items:
         if li.printed_in is not PrintedIn.FACE or not li.canonical_key:
@@ -1826,7 +1858,7 @@ def _orient_inventory_change_among_unsigned_costs(doc: DocumentModel, ctx: Pipel
             by_page.setdefault(page, []).append(li)
     changed = 0
     for page, rows in by_page.items():
-        changes = [li for li in rows if li.canonical_key == _INVENTORY_CHANGE_LINE
+        changes = [li for li in rows if li.canonical_key in inventory_change
                    and not _INCREASE_FIRST.match(li.source_label or "")]
         if not changes:
             continue
@@ -1859,6 +1891,26 @@ def _orient_inventory_change_among_unsigned_costs(doc: DocumentModel, ctx: Pipel
 _NCI_LINE = "is_pl__minority_interests_pl"
 _PROFIT_LINE = "is_pl__profit_loss_bef_extraord_items"
 _PER_SHARE_ROW = re.compile(r"per\s+(?:ordinary\s+|equity\s+)?share|\beps\b", re.IGNORECASE)
+# THE HONG KONG SET'S LINES FOR EACH ROLE THE SIGN RULES READ — the default of `sign_keys`, and the
+# whole of it for a set that names none. The roles are `line_items.SIGN_KEY_ROLES`.
+SIGN_KEY_DEFAULTS: dict[str, tuple[str, ...]] = {
+    "profit_before_tax": ("is_pl__profit_loss_before_tax",),
+    "tax_charge": ("is_pl__total_income_tax", "is_pl__current_income_taxes"),
+    "tax_total": ("is_pl__total_income_tax",),
+    "tax_lines": tuple(sorted(_TAX_CHARGES)),
+    "tax_block_parts": tuple(sorted(set(_TAX_CHARGES) | {"is_pl__prior_year_tax_adj"})),
+    "profit_for_the_year": (_PROFIT_LINE,),
+    "pl_subtotals": _PL_SUBTOTALS,
+    "revenue_lines": tuple(sorted(_REVENUE_LINES)),
+    "exceptional_line": (_NON_OPERATING_LINE,),
+    "inventory_change": (_INVENTORY_CHANGE_LINE,),
+    "nci_share": (_NCI_LINE,),
+    "liability_totals": _LIABILITY_TOTALS,
+    "total_liabilities": (_TOTAL_LIABILITIES,),
+    "total_assets": (_TOTAL_ASSETS,),
+    "total_equity": (_TOTAL_EQUITY,),
+    "total_current_assets": (_TOTAL_CURRENT_ASSETS,),
+}
 _OWNERS_ROW = re.compile(
     r"\b(?:group\s+share|owners?\b|equity\s+holders|(?:share|stock)holders\s+of|parent\b)",
     re.IGNORECASE)
@@ -1883,9 +1935,11 @@ def _orient_nci_by_owners_line(doc: DocumentModel, ctx: PipelineContext) -> int:
         page = next((_page_of(ev) for ev in li.values.values() if _page_of(ev) is not None), None)
         if page is not None:
             by_page.setdefault(page, []).append(li)
+    nci_share = set(sign_keys(ctx, "nci_share"))
+    profit_keys = set(sign_keys(ctx, "profit_for_the_year"))
     profit: dict = {}
     for li in doc.line_items:
-        if li.canonical_key == _PROFIT_LINE and li.printed_in is PrintedIn.FACE:
+        if li.canonical_key in profit_keys and li.printed_in is PrintedIn.FACE:
             for ev in li.values.values():
                 if ev.value is not None:
                     profit.setdefault(_col_of(ev), set()).add(Decimal(str(ev.value)))
@@ -1893,10 +1947,10 @@ def _orient_nci_by_owners_line(doc: DocumentModel, ctx: PipelineContext) -> int:
     for page, rows in by_page.items():
         rows.sort(key=lambda li: li.ordinal)
         for i, li in enumerate(rows):
-            if li.canonical_key != _NCI_LINE:
+            if li.canonical_key not in nci_share:
                 continue
             near = [r for r in rows[max(0, i - 3):i + 4]
-                    if r is not li and r.canonical_key != _NCI_LINE
+                    if r is not li and r.canonical_key not in nci_share
                     and _OWNERS_ROW.search(r.source_label or "")
                     and not _PER_SHARE_ROW.search(r.source_label or "")]
             if len(near) != 1:

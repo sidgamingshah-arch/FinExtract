@@ -2128,6 +2128,25 @@ def _folio_line(line: dict, page_h: float) -> tuple[int, float, str] | None:
     return None
 
 
+_NOTE_REFERENCE = re.compile(r"^\d{1,3}(?:\s*[-–]\s*\d{1,3})?$")
+
+
+def _note_reference_line(line: dict, lines: list[dict], tol: float = 1.5) -> bool:
+    """Whether a line is only a note number (or a range of them) printed in a row's note column: a
+    line on the same baseline that carries words starts to its left, and no other bare number
+    shares the baseline (a row of several is a row of figures, which this does not judge). See
+    `_features`."""
+    if "x0" not in line or not _NOTE_REFERENCE.match(line["text"].strip()):
+        return False
+    y, x0 = float(line.get("y", 0.0)), float(line["x0"])
+    row = [other for other in lines if other is not line and "x0" in other
+           and abs(float(other.get("y", 0.0)) - y) <= tol]
+    if any(_NOTE_REFERENCE.match((other.get("text") or "").strip()) for other in row):
+        return False
+    return any(float(other["x0"]) < x0 - tol
+               and re.search(r"[A-Za-z一-鿿]{2,}", other.get("text") or "") for other in row)
+
+
 def _printed_folio(lines: list[dict], page_h: float) -> str | None:
     """The page's own printed page number, if it prints one.
 
@@ -2701,9 +2720,22 @@ def _features(index: int, lines: list[dict], page_h: float, text: str, *,
     #   Lai Sun — its five-year summary (sheets 54-55, printed 53-54) becomes a face naming no
     #     statement. A face naming none is not read (`page_reading._is_target`), and the whole-PDF
     #     plan is the same (98 + 98 pages, and the same 12 asked alone).
+    #
+    # …NOR IS A NOTE REFERENCE PRINTED IN A ROW'S NOTE COLUMN. Mukand 2024-25 closes each face with
+    # "Material Accounting Policies  1" and "Notes forming part of … Financial Statements  2 - 53",
+    # the numbers in the note column to the right of the captions. The page's lines put the '1'
+    # before its caption, so the text read "1\nMaterial Accounting Policies" — note 1's heading to
+    # both note tests. On the consolidated cash flow's untitled second sheet (181) that was all the
+    # note evidence there was, and the page was read as notes: its financing activities (net cash
+    # used (85.76) / (152.33)) and its closing cash were lost. A bare number with a caption on its
+    # own baseline that STARTS TO ITS LEFT is that row's reference; a heading's number is printed
+    # before its title, and a number on a line of its own keeps counting as it did.
     body = text
-    if any(_folio_line(line, page_h) is not None for line in printed):
-        body = "\n".join(line["text"] for line in printed if _folio_line(line, page_h) is None)
+    dropped = [line for line in printed if _folio_line(line, page_h) is not None
+               or _note_reference_line(line, printed)]
+    if dropped:
+        body = "\n".join(line["text"] for line in printed
+                          if not any(line is d for d in dropped))
     f.note_heading = (bool(_NUMBERED_HEADING.search(body))
                       or _opens_with_zh_note_heading(lines)
                       # "Note 6 – …" / "Note 15.    …" — see `_US_10K_NOTE_HEADING`

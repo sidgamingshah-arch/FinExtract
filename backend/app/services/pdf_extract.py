@@ -148,8 +148,28 @@ def shifted_fonts(spans) -> frozenset[str]:
     return frozenset(str(sp.get("font") or "") for sp in spans if is_shifted(_span_text(sp)))
 
 
+# A SPAN THAT IS ALREADY PLAIN TEXT in a font name the page also uses shifted. The shifted subset and
+# the plain font can carry one name (Mukand 2024-25 sets its note numbers '7', '11', '16' and its
+# roman headings 'I', 'II.' in a plain ArialMT and Arial-BoldMT on the same sheets as the shifted
+# ones), and every character of a figure, a note number or a list label sits inside the shifted
+# range. Decoded, '7' read 'T', '11' read 'NN' and 'I.' read 'fK', so the note column held letters
+# and its figures were read one column to the right. A span made only of digits and figure
+# punctuation, a roman numeral of I, V and X, or a one-letter list label is left as printed: a real
+# shifted figure is made of control characters ('\x17\x18' = '45'), and none of these shapes
+# decodes to a word.
+# Only a real space pads it: the shifted font's own brackets are control characters ('\x0bI\x0c' is
+# '(f)'), and `\s` would read them as padding. A figure holds a digit (or is a lone nil dash) and a
+# roman numeral at least one letter, so punctuation alone ('.', '(', ',' — a shifted 'K', 'E', 'I')
+# is still decoded.
+_PLAIN_SPAN = re.compile(
+    r"[ (\[]*(?:[\d.,%/\-\u2013]*\d[\d.,%/\-\u2013]*|[-\u2013]|(?=[IVX])X{0,3}(?:IX|IV|V?I{0,3})\.?"
+    r"|[A-H]\)|\([A-H]\)|[A-H]\.)[)\] .:]*")
+
+
 def in_shifted_font(span: dict, fonts: frozenset[str]) -> bool:
-    return str(span.get("font") or "") in fonts and _shifted_codes_only(_span_text(span))
+    text = _span_text(span)
+    return (str(span.get("font") or "") in fonts and _shifted_codes_only(text)
+            and not _PLAIN_SPAN.fullmatch(text))
 
 
 def unshift_spans(spans) -> int:
