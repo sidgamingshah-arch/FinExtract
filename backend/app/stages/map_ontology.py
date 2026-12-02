@@ -75,6 +75,10 @@ REVENUE_BLOCK_FLAG = "revenue_block_part"
 _CLOSING_TOTAL = "is_pl__profit_loss_bef_extraord_items"
 #: The share of results a face prints after its tax line (`MapOntologyStage._after_the_tax_line_only`).
 AFTER_TAX_SHARE_KEY = "sub__share_of_results_after_tax"
+#: The line the template keeps below the operating profit, and the operating profit itself
+#: (`MapOntologyStage._non_operating_above_the_operating_profit`).
+_NON_OPERATING_LINE = "is_pl__other_non_operating_inc_exp"
+_OPERATING_PROFIT_LINE = "is_pl__net_operating_profit"
 # A revenue caption that says it is the total or the net of the rows above it.
 _PRINTED_REVENUE_TOTAL = re.compile(
     r"^(?:total|net)\s+(?:operating\s+)?(?:revenues?|sales|turnover)\b|^(?:revenues?|sales),?\s+net$")
@@ -2135,6 +2139,7 @@ class MapOntologyStage:
 
         # Whole-document rules, which need every row to have a concept first.
         mapped -= self._after_the_tax_line_only(doc, ctx)
+        mapped -= self._non_operating_above_the_operating_profit(doc, ctx)
         mapped -= self._enforce_containment(doc, ontology, ctx)
         mapped -= self._unfile_equity_statement_lumps(doc, ctx)
         self._check_equivalence(doc, ontology, ctx)
@@ -2951,8 +2956,11 @@ class MapOntologyStage:
         bound to the part is kept only where, on its own page, a row bound to the income tax is
         printed above it and a row bound to the profit for the year (or the profit after tax) below
         it; anywhere else it is unbound. Returns rows unbound."""
-        tax_keys = {"is_pl__total_income_tax", "is_pl__current_income_tax",
-                    "is_pl__deferred_income_tax"}
+        # The income-tax lines of every shipped set (the HK set's current-tax line is
+        # `is_pl__current_income_taxes`, which its own aliases bind 'Taxation' and 'Current tax'
+        # to), plus the prior-year adjustment the HK set prints as a tax row of its own.
+        from app.stages.normalize import _TAX_CHARGES
+        tax_keys = set(_TAX_CHARGES) | {"is_pl__prior_year_tax_adj"}
         profit_keys = {"is_pl__profit_for_the_year", "is_pl__profit_loss_bef_extraord_items"}
 
         def page(li):
@@ -2965,16 +2973,55 @@ class MapOntologyStage:
                 continue
             here = page(li)
             on_page = [x for x in doc.line_items if x is not li and page(x) == here]
-            tax_above = any(x.canonical_key in tax_keys and x.ordinal < li.ordinal
-                            for x in on_page)
+            taxes = [x.ordinal for x in on_page
+                     if x.canonical_key in tax_keys and x.ordinal < li.ordinal]
             profit_below = any(x.canonical_key in profit_keys and x.ordinal > li.ordinal
                                for x in on_page)
-            if tax_above and profit_below:
+            # …OR A PROFIT AFTER TAX PRINTED BETWEEN THE TAX AND THE SHARE (review P3): the Ind AS
+            # face prints 'VI. Profit for the year before share of profit/(loss) from associates',
+            # then 'VII. Share of profit/(loss) ..., net of tax', then 'VIII. Profit for the year
+            # after share ...' (Laurus Labs 2025-26 sheet 137).
+            profit_between = bool(taxes) and any(
+                x.canonical_key in profit_keys and min(taxes) < x.ordinal < li.ordinal
+                for x in on_page)
+            if taxes and (profit_below or profit_between):
                 continue
             li.canonical_key = None
             li.confidence.flags.append("after_tax_share_refused:not_between_tax_and_profit")
             ctx.log(f"map_line_items:after_tax_share_refused {(li.source_label or '')[:50]!r} "
                     f"(page {here}): not printed between the income tax and the profit for the year")
+            unbound += 1
+        return unbound
+
+    @staticmethod
+    def _non_operating_above_the_operating_profit(doc: DocumentModel, ctx: PipelineContext) -> int:
+        """review R5 — A ROW THE FACE PRINTS ABOVE ITS OWN OPERATING PROFIT IS OPERATING.
+
+        Other Non-Operating Inc(Exp) is a line the template keeps BELOW the operating profit, and a
+        caption binds it wherever it is printed ('Exceptional items', added for the Ind AS faces
+        that print it between the profit before exceptional items and the profit before tax).
+        Singtel 2026 (sheet 143) prints 'Exceptional items' 3,079.4 / 984.9 ABOVE 'Profit on
+        operating activities' 4,583.0 / 2,366.2, which it is part of: bound below, the operating
+        profit came to 1,503.6 / 1,381.3. A row bound to the line, printed on the same page above a
+        row bound to the operating profit, is unbound, so the sweep places it among the operating
+        rows it is printed with. Returns rows unbound."""
+        def page(li):
+            return next((ev.provenance.page_index for ev in li.values.values()
+                         if ev.provenance is not None), None)
+
+        unbound = 0
+        for li in doc.line_items:
+            if li.canonical_key != _NON_OPERATING_LINE:
+                continue
+            here = page(li)
+            if here is None or not any(
+                    x.canonical_key == _OPERATING_PROFIT_LINE and page(x) == here
+                    and (x.ordinal or 0) > (li.ordinal or 0) for x in doc.line_items):
+                continue
+            li.canonical_key = None
+            li.confidence.flags.append("non_operating_refused:printed_above_the_operating_profit")
+            ctx.log(f"map_line_items:non_operating_refused {(li.source_label or '')[:50]!r} "
+                    f"(page {here}): printed above the operating profit")
             unbound += 1
         return unbound
 

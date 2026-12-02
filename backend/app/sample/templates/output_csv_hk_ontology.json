@@ -13664,7 +13664,8 @@
     "Prior Year Tax Adj(-)"
    ],
    "regex_hints": [
-    "^Prior\\s+Year\\s+Tax\\s+Adj\\([\\-–—]?\\)$"
+    "^Prior\\s+Year\\s+Tax\\s+Adj\\([\\-–—]?\\)$",
+    "^(?:\\(?[a-z]\\)\\s*)?(?:(?:short|excess|under|over)\\s*(?:/\\s*\\(?\\s*(?:short|excess|under|over)\\s*\\)?\\s*)?)?(?:(?:income\\s+)?tax(?:es|ation)?\\s+(?:(?:provision|impact|adjustments?|expense|charge)\\s+)?|provision\\s+)(?:(?:for|of|in|relating\\s+to|in\\s+respect\\s+of|pertaining\\s+to)\\s+)?(?:the\\s+)?(?:earlier|prior|previous)\\s+(?:years?|periods?)$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Prior Year Tax Adj(-) in Income Statement / is_pl."
@@ -13779,7 +13780,8 @@
     "^(?:consolidated )?net (?:profit|income|earnings|result)s?(?: loss)?(?: (?:for|of) the (?:financial )?(?:year|period))?(?: before (?:minority|non controlling) interests?)?$",
     "^(?:consolidated )?(?:profit|income|earnings|loss)(?: (?:loss|profit))? (?:for|of) the (?:financial )?(?:year|period)$",
     "^(?:net )?(?:profit|income|earnings)(?: loss)? after (?:income )?tax(?:es|ation)?(?: for the (?:year|period))?$",
-    "^profit$"
+    "^profit$",
+    "^(?:profit|loss|\\(?profit\\)?\\s*/\\s*\\(?loss\\)?)\\s+for\\s+the\\s+(?:year|period)\\s+before\\s+share\\s+of\\b"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Profit(Loss) Bef Extraord Items in Income Statement / is_pl."

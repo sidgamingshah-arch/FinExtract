@@ -475,6 +475,20 @@ def select_rows(item, notes, periods: set[str] | None = None,
                            if i not in own_split
                            and (m := _matches_any(getattr(r, "raw_label", "") or "",
                                                   other_portions))}
+            # A PART THAT COUNTS ONLY SOME OF THE NOTE'S ROWS (the derivative rows of an FVTPL
+            # note) is not read from a note that splits its WHOLE balance by maturity: the split
+            # row is the whole note's current (or non-current) portion, and the part's own share
+            # of it is not printed. Measured (review R1): Far East Horizon note 20 'Current portion'
+            # 3,467,958 / 1,735,854, Hon Kwok note 21 'Current assets' 6,918 / 7,406 and Lai Sun
+            # note 26 'Less: Portion classified as current' 174,822 / 70,948 are equity and debt
+            # investments, and all three were read as current derivative assets, a printed column.
+            # A part whose row patterns admit the split row itself counts the whole note and reads
+            # the split as before.
+            split_rows = set(own_split) | set(other_split)
+            if split_rows and not all(
+                    _matches_any(getattr(rows_here[i], "raw_label", "") or "", counts)
+                    for i in split_rows):
+                continue
             if own_split:
                 only = set(own_split)
                 forced = {i: (1, m) for i, m in own_split.items()}

@@ -31,13 +31,25 @@ SEED = REPO / "app" / "sample" / "templates" / "output_csv_hk_line_items.json"
 TEMPLATE_KEY = "output_csv_hk_v1"
 
 
-def _provision(db: pathlib.Path):
-    """A database as a fresh container would have it: the shipped seed, published at boot."""
+def _provision(db: pathlib.Path, seed: pathlib.Path | None = None):
+    """A database as a fresh container would have it: the shipped seed, published at boot.
+
+    ``seed`` boots from that file IN PLACE OF the shipped one, inside the child process only. The
+    shipped file is never rewritten: a test that wrote it in place left it empty, then edited, for
+    the length of a boot, and a second test process (or a product run) reading the same tree in
+    that window read an empty seed (measure m1, two shards: tests/test_trails_add_up.py failed with
+    a JSONDecodeError).
+    """
     env_url = f"sqlite:///{db}"
+    swap = ("" if seed is None else
+            "import app.sample.reference as _ref;"
+            f"_ref._LINE_ITEMS=__import__('pathlib').Path({str(seed)!r});"
+            "_ref._EXTRA_PAIRS[0]=(_ref._EXTRA_PAIRS[0][0], _ref._LINE_ITEMS);")
     code = (
         "import os, sys, json;"
         f"os.environ['FINEX_DATABASE_URL']={env_url!r};"
         f"sys.path.insert(0, {str(REPO)!r});"
+        f"{swap}"
         "from app.db.base import SessionLocal, init_db;"
         "from app.sample.reference import ensure_reference_data;"
         "init_db();"
@@ -138,30 +150,27 @@ def test_an_edit_survives_into_a_cold_boot_of_a_new_database(db, seed_copy, tmp_
     inventories = next(i for i in exported["items"] if i["key"] == "bs_ca__inventories")
     assert "Stock on hand" in inventories["aliases"]
 
-    # …and a COLD BOOT against an empty database serves it. The shipped seed is swapped for the
-    # exported file for the duration, because `ensure_reference_data` reads that path.
-    backup = SEED.read_text(encoding="utf-8")
-    SEED.write_text(seed_copy.read_text(encoding="utf-8"), encoding="utf-8")
-    try:
-        fresh = tmp_path / "fresh.db"
-        _provision(fresh)
-        code = (
-            "import os, sys;"
-            f"os.environ['FINEX_DATABASE_URL']={f'sqlite:///{fresh}'!r};"
-            f"sys.path.insert(0, {str(REPO)!r});"
-            "from app.db.base import SessionLocal;"
-            "from app.services import config_select;"
-            "s=SessionLocal();"
-            f"row=config_select.select_for_template(s, {TEMPLATE_KEY!r});"
-            "inv=next(i for i in row.definition['items'] if i['key']=='bs_ca__inventories');"
-            "print('YES' if 'Stock on hand' in inv['aliases'] else 'NO')"
-        )
-        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                             cwd=REPO)
-        assert out.returncode == 0, out.stderr
-        assert out.stdout.strip().endswith("YES"), out.stdout
-    finally:
-        SEED.write_text(backup, encoding="utf-8")
+    # …and a COLD BOOT against an empty database serves it. The boot reads the exported file in
+    # place of the shipped seed (see `_provision`); the shipped file is not touched.
+    shipped = SEED.read_text(encoding="utf-8")
+    fresh = tmp_path / "fresh.db"
+    _provision(fresh, seed=seed_copy)
+    code = (
+        "import os, sys;"
+        f"os.environ['FINEX_DATABASE_URL']={f'sqlite:///{fresh}'!r};"
+        f"sys.path.insert(0, {str(REPO)!r});"
+        "from app.db.base import SessionLocal;"
+        "from app.services import config_select;"
+        "s=SessionLocal();"
+        f"row=config_select.select_for_template(s, {TEMPLATE_KEY!r});"
+        "inv=next(i for i in row.definition['items'] if i['key']=='bs_ca__inventories');"
+        "print('YES' if 'Stock on hand' in inv['aliases'] else 'NO')"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         cwd=REPO)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip().endswith("YES"), out.stdout
+    assert SEED.read_text(encoding="utf-8") == shipped
 
 
 def test_the_written_file_keeps_the_seeds_own_formatting(db, seed_copy):

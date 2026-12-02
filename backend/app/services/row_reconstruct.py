@@ -9905,7 +9905,12 @@ LINE_CODE_STATEMENTS: frozenset[str] = frozenset({"cash_flow"})
 _DOT_GROUPED = re.compile(r"^(\(?)([1-9]\d{0,2}(?:\.\d{3})+)(\)?)$")
 _COMMA_GROUPED = re.compile(r"^\(?-?[1-9]\d{0,2}(?:,\d{3})+\)?$")
 _DOT_DECIMAL = re.compile(r"^\(?-?\d+\.\d{1,2}\)?$")
-_PER_SHARE_ROW = re.compile(r"per\s+share|\beps\b|earnings\s+per|每股|per\s+unit|%", re.IGNORECASE)
+# A per-share row in any of its printed forms: 'per share', 'per ordinary share', 'per common
+# share', 'per equity share of Rs 10'; a book value or net asset value per share (Air Astana 2025
+# sheet 119 'Book value per ordinary share (in USD)' 1.025 / 1.104, a figure in US dollars printed
+# under a column of comma-grouped thousands).
+_PER_SHARE_ROW = re.compile(r"per\s+(?:[\w-]+\s+){0,2}shares?\b|book\s+value|net\s+asset\s+value|\bnav\b"
+                            r"|\beps\b|earnings\s+per|每股|per\s+unit|%", re.IGNORECASE)
 
 
 def _dot_grouped_in_a_comma_column(words: list[Word], fmt=None, log=None,

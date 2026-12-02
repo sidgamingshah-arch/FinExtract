@@ -284,6 +284,15 @@ def test_an_attribution_that_names_its_owners_is_still_one():
         assert _ATTRIBUTION.search(caption), caption
     assert not _ATTRIBUTION.search("Change in fair value of financial liability attributable to "
                                    "change in credit risk of liability")
+    # Review CR-3: the IFRS 9 own-credit-risk OCI line is commonly printed with the entity's
+    # possessive, and a hedge's fair value 'attributable to interest rate risk'; neither names who
+    # the money belongs to.
+    for caption in (("Change in fair value of financial liabilities attributable to changes in the "
+                     "Group's own credit risk"),
+                    "Fair value changes attributable to the Company’s own credit risk",
+                    "Fair value gain on hedges attributable to interest rate risk"):
+        assert not _ATTRIBUTION.search(caption), caption
+    assert _ATTRIBUTION.search("Profit attributable to Company's shareholders")
 
 
 # ── S5-06: the profit that opens a separate OCI statement ─────────────────────────────────────
@@ -309,11 +318,34 @@ def test_income_rows_above_the_income_total_are_other_operating_income():
 
 def test_the_schedule_iii_revenue_rows_leave_the_expense_line():
     # Asian Paints 2025-26 sheet 232 (the statement half of the spread): above 'Total Income (I)'.
+    # Review P5: the revenue rows are revenue (Schedule III adds them into revenue from
+    # operations), so they go to the face's revenue part, and Other Operating Income keeps the
+    # printed 'Other Income' 723.80 / 572.61 alone.
     doc, _ = _run("s5_asianpaints_income_statement")
     for caption in ("Revenue from Sale of Products", "Revenue from Sale of Services",
                     "Other Operating Revenue"):
-        assert _row(doc, caption).canonical_key == "is_pl__other_operating_income", caption
+        assert _row(doc, caption).canonical_key == "sub__face_principal_revenue", caption
     assert _row(doc, "Other Expenses").canonical_key == "is_pl__other_operating_expenses"
+    assert [str(v.value) for v in _row(doc, "Other Income").values.values()][:2] == \
+        ["723.80", "572.61"]
+    assert _keys(doc, "Other Income") == ["is_pl__other_operating_income"]
+
+
+def test_an_expenses_subtotal_captioned_income_is_no_income_block():
+    # Review R3. Petrobras 2025 sheet 3 totals its operating expenses as 'Income (expenses)'
+    # -91,128: selling, G&A, exploration, R&D, other taxes, impairment losses and 'Other income and
+    # expenses, net' add to it exactly. Read as an income block's total, it moved three cost rows
+    # onto Other Operating Income. The captions are the ones the product reads off the two pages.
+    from app.services.mapping import strip_face_numbering
+    from app.stages.residual import _INCOME_BLOCK_TOTAL
+
+    petrobras, _ = read("fix_br_petrobras_income_statement")
+    asian_paints, _ = read("s5_asianpaints_income_statement")
+    caption = next(li.source_label for li in petrobras if li.source_label == "Income (expenses)")
+    assert not _INCOME_BLOCK_TOTAL.match(strip_face_numbering(caption))
+    caption = next(li.source_label for li in asian_paints
+                   if (li.source_label or "").startswith("Total Income"))
+    assert _INCOME_BLOCK_TOTAL.match(strip_face_numbering(caption)), caption
 
 
 # ── S5-08: a total-first balance sheet ────────────────────────────────────────────────────────

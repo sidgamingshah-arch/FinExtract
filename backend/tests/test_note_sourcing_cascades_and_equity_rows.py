@@ -194,6 +194,27 @@ def test_the_share_of_results_after_the_tax_line_binds_its_own_part(name, captio
     assert [str(ev.value) for ev in li.values.values()][:2] == figures
 
 
+def test_the_share_after_a_tax_row_bound_to_the_current_tax_line_binds_its_own_part(monkeypatch):
+    # Review CR-1: the rule must know every tax line of the set. The same real Nestle 2025 sheet 5,
+    # its tax row captioned 'Taxation' as UK / HK / SG faces print it: the HK set binds that caption
+    # to is_pl__current_income_taxes, not to is_pl__total_income_tax. The share 1,143 / 1,249 is
+    # still printed between the tax row and the profit for the year, so it keeps its part.
+    from tests import b2_page
+
+    fx = json.loads(json.dumps(fixture("s6_nestle_income_statement")))
+    for w in fx["words"]:
+        if w[0] == "Taxes":
+            w[0] = "Taxation"
+    monkeypatch.setattr(b2_page, "fixture", lambda name: fx)
+    doc, _ = _face("s6_nestle_income_statement")
+    tax = next(i for i in doc.line_items if (i.source_label or "") == "Taxation")
+    assert tax.canonical_key == "is_pl__current_income_taxes"
+    share = next(i for i in doc.line_items
+                 if (i.source_label or "").startswith("Income from associates and joint ventures"))
+    assert share.canonical_key == "sub__share_of_results_after_tax"
+    assert [str(ev.value) for ev in share.values.values()][:2] == ["1143", "1249"]
+
+
 # ── S6-15: US GAAP comprehensive income opens on its net income ─────────────────────────────────
 
 def test_a_us_gaap_comprehensive_income_statement_reads_its_net_income():

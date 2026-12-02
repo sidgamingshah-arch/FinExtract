@@ -10781,7 +10781,11 @@
       }
      ],
      "note": "The cash flow statement's own depreciation line, less the cost-of-sales share — where the add-back binds to that line rather than the part (a CAS supplement).",
-     "carved_from_face": true
+     "carved_from_face": true,
+     "lent_caption_none": [
+      "impair",
+      "write.?(?:ups?|downs?|backs?)"
+     ]
     }
    ],
    "rollup": "alternatives",
@@ -12791,7 +12795,11 @@
    "face_only": false,
    "match_priority": 10,
    "namespace": "template",
-   "route": "face"
+   "route": "face",
+   "regex_hints": [
+    "^Prior\\s+Year\\s+Tax\\s+Adj\\([\\-–—]?\\)$",
+    "^(?:\\(?[a-z]\\)\\s*)?(?:(?:short|excess|under|over)\\s*(?:/\\s*\\(?\\s*(?:short|excess|under|over)\\s*\\)?\\s*)?)?(?:(?:income\\s+)?tax(?:es|ation)?\\s+(?:(?:provision|impact|adjustments?|expense|charge)\\s+)?|provision\\s+)(?:(?:for|of|in|relating\\s+to|in\\s+respect\\s+of|pertaining\\s+to)\\s+)?(?:the\\s+)?(?:earlier|prior|previous)\\s+(?:years?|periods?)$"
+   ]
   },
   {
    "key": "is_pl__total_income_tax",
@@ -12936,7 +12944,8 @@
     "^(?:consolidated )?net (?:profit|income|earnings|result)s?(?: loss)?(?: (?:for|of) the (?:financial )?(?:year|period))?(?: before (?:minority|non controlling) interests?)?$",
     "^(?:consolidated )?(?:profit|income|earnings|loss)(?: (?:loss|profit))? (?:for|of) the (?:financial )?(?:year|period)$",
     "^(?:net )?(?:profit|income|earnings)(?: loss)? after (?:income )?tax(?:es|ation)?(?: for the (?:year|period))?$",
-    "^profit$"
+    "^profit$",
+    "^(?:profit|loss|\\(?profit\\)?\\s*/\\s*\\(?loss\\)?)\\s+for\\s+the\\s+(?:year|period)\\s+before\\s+share\\s+of\\b"
    ]
   },
   {
@@ -13007,7 +13016,9 @@
     "Share of profit of equity-accounted investees, net of tax",
     "Share of results of associates and joint ventures, net of tax",
     "Income from subsidiaries and investments in joint ventures after income taxes",
-    "Income from subsidiaries after income taxes"
+    "Income from subsidiaries after income taxes",
+    "Share of profit/(loss) from associates and joint venture, net of tax",
+    "Share of profit/(loss) from associates and joint ventures, net of tax"
    ],
    "aliases_i18n": {
     "en": [
@@ -13018,7 +13029,9 @@
      "Share of profit of equity-accounted investees, net of tax",
      "Share of results of associates and joint ventures, net of tax",
      "Income from subsidiaries and investments in joint ventures after income taxes",
-     "Income from subsidiaries after income taxes"
+     "Income from subsidiaries after income taxes",
+     "Share of profit/(loss) from associates and joint venture, net of tax",
+     "Share of profit/(loss) from associates and joint ventures, net of tax"
     ]
    }
   },
@@ -19708,7 +19721,8 @@
     "row_caption_none": [
      "total|sub.?total|合計|合计|總計|总计|小計|小计|總額|总额",
      "other\\s+receivables?|其他應收|其他应收",
-     "non.?current|^\\s*current\\b|非流[動动]|^\\s*流[動动]|portion"
+     "non.?current|^\\s*current\\b|非流[動动]|^\\s*流[動动]|portion",
+     "liabilit|負債|负债"
     ],
     "portion_row_any": [
      "^\\s*(?:less\\s*[:：]?\\s*)?(?:the\\s+)?current\\s+portion\\b",

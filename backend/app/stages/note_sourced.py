@@ -81,6 +81,7 @@ class NoteSourcedStage(Stage):
             ctx.log("note_sourced: the face declares no period labels — every note column allowed")
         else:
             ctx.log(f"note_sourced: face periods {sorted(periods)}")
+        folios = _page_folios(doc)
 
         all_items = getattr(line_item_set, "items", None) or []
         # WHICH NOTES EACH BY-MEANING LINE READS, one sibling per note — resolved once for the run
@@ -152,6 +153,7 @@ class NoteSourcedStage(Stage):
             hits = ([] if route_of(item) == "prose"
                     else note_sourced.select_rows(item, doc.notes, periods, note_sections,
                                                   claimed, sides))
+            hits = _without_page_folios(hits, folios, item.key, ctx.log)
             if model_cited and hits:
                 # Before any rescale, so each amount is the figure as printed. A line whose every
                 # row the model placed elsewhere reads nothing — not a sentence in their stead.
@@ -1203,6 +1205,86 @@ def _larger_than_the_face_row_citing_it(doc: DocumentModel, ctx: PipelineContext
     return out
 
 
+def _lent_lines_the_line_refuses(parent_def, defs: dict, doc: DocumentModel) -> dict:
+    """``{(basis, period): {template line}}`` — per column, the template lines a cascade rung of
+    ``parent_def`` reads whose every printed row there carries a caption the rung's own
+    ``lent_caption_none`` refuses (`CascadeRung.lent_caption_none`).
+
+    A rung that reads another template line takes that line's printed figure as this line's. It is
+    the same figure only where the caption says the same thing: Depreciation in operating expenses
+    excludes impairment by its definition, and its last rung is the cash flow statement's
+    depreciation add-back, which OMV 2025 prints as 'Depreciation, amortization, impairments and
+    write ups' 2,508 / 3,079 and Equinor 2025 as 'Depreciation, amortisation and net impairment'
+    12,473 / 9,906, against 2,311 / 2,457 and 12,318 / 9,835 in their income statements.
+
+    PER COLUMN, so a column whose own row is plain depreciation still lends it: Mukand 2024-25
+    prints '(1) Depreciation' 50.62 / 49.72 in its standalone cash flow and
+    'Depreciation/Amortisation/Impairment Expenses' 50.73 / 49.72 in its consolidated one."""
+    out: dict = {}
+    for rung in parent_def.cascade or ():
+        refuse = [str(x) for x in (getattr(rung, "lent_caption_none", None) or ()) if x]
+        if not refuse:
+            continue
+        for term in getattr(rung, "terms", None) or ():
+            ref = str(getattr(term, "ref", "") or "")
+            target = defs.get(ref)
+            if (not ref or ref == parent_def.key or target is None
+                    or str(getattr(target, "namespace", "") or "") != "template"):
+                continue
+            verdicts: dict = {}
+            for row in doc.line_items:
+                if row.canonical_key != ref:
+                    continue
+                no = any(re.search(ex, str(row.source_label or ""), re.IGNORECASE)
+                         for ex in refuse)
+                for ev in (row.values or {}).values():
+                    if ev.value is None:
+                        continue
+                    slot = (_basis(ev), str(getattr(ev, "period_label", "") or ""))
+                    verdicts.setdefault(slot, []).append(no)
+            for slot, said in verdicts.items():
+                if said and all(said):
+                    out.setdefault(slot, set()).add(ref)
+    return out
+
+
+def _page_folios(doc: DocumentModel) -> dict[int, Decimal]:
+    """{page index: the page number printed on it}, for the pages whose number was read."""
+    out: dict[int, Decimal] = {}
+    for page in getattr(doc, "pages", None) or ():
+        raw = str(getattr(page, "printed_page", "") or "").strip()
+        if raw.isdigit():
+            out[page.index] = Decimal(raw)
+    return out
+
+
+def _without_page_folios(hits: list, folios: dict[int, Decimal], key: str, log) -> list:
+    """review P6 — A NOTE ROW WHOSE ONE FIGURE IS ITS PAGE'S PRINTED NUMBER IS THE PAGE'S RUNNING
+    HEADER, not a figure of the note. BHP 2026 (sheet 155) opens with the running header
+    'Operating and Financial Review Sustainability Report Governance Financial Statements ... 151',
+    read as a row of note 11 (property, plant and equipment, continued) printing 151 in the current
+    column, and the depreciation part took 151 as the year's charge. A row printing ONE figure, on a
+    caption with no figure of its own, equal to the printed page number of the page it was read
+    from, is refused."""
+    if not folios or not hits:
+        return hits
+    out = []
+    for h in hits:
+        page = getattr(getattr(h.value, "provenance", None), "page_index", None)
+        folio = folios.get(page) if page is not None else None
+        row = next((r for r in (getattr(h.table, "items", None) or ())
+                    if any(v is h.value for v in (r.values or {}).values())), None)
+        figures = [v for v in ((row.values or {}).values() if row is not None else ())
+                   if v.value is not None]
+        if (folio is not None and abs(h.amount) == folio and len(figures) == 1
+                and not re.search(r"\d", h.caption or "")):
+            log(f"note_sourced:{key}: refused {str(h.caption)[:40]!r} {h.amount} — the printed "
+                f"page number of page {page}, read as a figure")
+            continue
+        out.append(h)
+    return out
+
+
 def _in_dependency_order(children_of: dict[str, list], defs: dict) -> list[tuple[str, list]]:
     """The parents, each after any parent its own cascade depends on.
 
@@ -1703,7 +1785,7 @@ def _column_figures(doc: DocumentModel) -> tuple[dict, dict]:
                 if str(getattr(r.printed_in, "value", r.printed_in)) == "face"
                 and _row_page(r) == page and page is not None
                 and _band_of(r) == _band_of(lead)
-                and (r.confidence.method or "") not in ("residual", "")
+                and ((r.confidence.method or "") not in ("residual", "") or _income_block_row(r))
                 and not _heading_years(r)]
         ids = {id(r) for r, _ev in band}
         band = [(r, ev) for r, ev in band if not (getattr(r, "parent_id", None)
@@ -1721,6 +1803,18 @@ def _column_figures(doc: DocumentModel) -> tuple[dict, dict]:
         slots[slot][key] = _fold_printed_subtotals([ev.value for _r, ev in distinct])
         sources.get(slot, {}).pop(key, None)
     return slots, sources
+
+
+def _income_block_row(row) -> bool:
+    """A row the sweep placed by WHERE it is printed: inside the income block of an
+    income-and-expense face, above the printed total of that block (`residual._rows_of_an_income_block`).
+
+    It is as much the concept's printed row as one a caption bound. Asian Paints 2025-26 (sheet
+    232) prints its revenue from operations as three rows, 'Revenue from Sale of Products'
+    35,416.25, '... of Services' 100.12 and 'Other Operating Revenue' 67.17, and no total of them:
+    left out of the band, Sales(Revenues) read the first row alone (review P5)."""
+    from app.stages.residual import INCOME_BLOCK_FLAG
+    return any(str(f).startswith(INCOME_BLOCK_FLAG) for f in (row.confidence.flags or ()))
 
 
 def _face_weight(doc: DocumentModel) -> dict[int, int]:
@@ -1919,6 +2013,16 @@ def _fill_by_cascade(parent_def, kids: list, by_key: dict, doc: DocumentModel,
     # term names a concept and not a parenthood — and `_children_by_parent` is still what decides
     # which children a parent OWNS, which is a different question.
     slots, sources = _column_figures(doc)
+    # A FACE LINE LENDS ITS FIGURE ONLY WHERE THE ASKING LINE WOULD TAKE ITS CAPTION (review P6).
+    refused = _lent_lines_the_line_refuses(parent_def, defs or {}, doc)
+    for slot, refs in refused.items():
+        known = slots.get(slot)
+        if known is None:
+            continue
+        for ref in refs:
+            known.pop(ref, None)
+        ctx.log(f"note_sourced:{parent_def.key}[{slot[0]}:{slot[1]}]: not read from "
+                f"{', '.join(sorted(refs))} — its printed caption is one the rung refuses")
     # Where each of those figures was printed, per column — for the trail's page chips only.
     cells = _column_provenance(doc)
     # A COLUMN WITH NO CHILD FIGURE AT ALL IS NOT THIS PARENT'S TO FILL. Widening `known` above

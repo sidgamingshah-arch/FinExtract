@@ -360,6 +360,22 @@ class CascadeRung(BaseModel):
     # move), or where the remainder would fall below zero under `refuse_negative` — and then the
     # part's own line does not take it either, so the section total cannot move.
     deducts_from_printed: bool = False
+    # A TERM THAT READS ANOTHER TEMPLATE LINE TAKES THAT LINE'S PRINTED FIGURE ONLY WHERE THE ROW'S
+    # CAPTION IS THE SAME THING (review P6). Regexes; a lent row whose printed caption matches one
+    # is not this rung's input. Depreciation in operating expenses excludes impairment by its
+    # definition, and its last rung reads the cash flow statement's depreciation add-back, which
+    # OMV 2025 prints as 'Depreciation, amortization, impairments and write ups'. Empty — every
+    # rung declared before the field — reads every lent row as before.
+    lent_caption_none: list[str] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _lent_caption_none_only_when_set(self, handler):
+        # Written only where it is declared, so every stored rung that predates the field reads
+        # back exactly as it was authored.
+        out = handler(self)
+        if isinstance(out, dict) and not self.lent_caption_none:
+            out.pop("lent_caption_none", None)
+        return out
 
     @model_validator(mode="after")
     def _one_relation_to_the_printed_row(self):

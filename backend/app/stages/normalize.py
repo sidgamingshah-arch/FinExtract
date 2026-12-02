@@ -1198,6 +1198,9 @@ class NormalizeStage:
             self._negate_unsigned_expenses(doc, ctx, expected_sign)
         self._orient_tax_by_bottom_line(doc, ctx)
         _negate_swept_costs_below_the_cut(doc, ctx)
+        # BEFORE the subtotal proof, so the proof adds the inventory change as the formulas will.
+        _orient_inventory_change_among_unsigned_costs(doc, ctx)
+        _orient_exceptional_items_by_printed_profits(doc, ctx)
         # AFTER the swept costs are oriented: the proof adds the rows as the formulas will.
         _orient_rows_between_printed_subtotals(doc, ctx)
         _orient_nci_by_owners_line(doc, ctx)
@@ -1354,10 +1357,29 @@ class NormalizeStage:
             return out
 
         pbt, tax, net = face_slots(keys_pbt), face_slots(keys_tax), face_slots(keys_net)
+        parts = face_slots(set(_TAX_CHARGES) | {"is_pl__prior_year_tax_adj"})
         flipped = 0
         for slot, taxes in tax.items():
-            if len(taxes) != 1 or slot not in pbt or slot not in net:
+            if slot not in pbt or slot not in net:
                 continue
+            # A TAX BLOCK THAT PRINTS ITS OWN TOTAL (review P3): Asian Paints 2025-26 (sheet 232)
+            # prints 'Current Tax 1,523.02', 'Short/(Excess) tax provision for earlier years 27.05',
+            # 'Deferred Tax 58.68', 'Total tax expense 1,608.75', all unsigned, between 'PROFIT
+            # BEFORE TAX 6,003.44' and 'PROFIT AFTER TAX 4,394.69'. The printed total decides the
+            # block's sign as the one tax row decides it below, and its parts, printed on its page
+            # in the same convention, take the same turn: each part's printed sign is kept relative
+            # to the total (an excess provision printed (13.39) reduces the charge).
+            totals = [(li, ev) for li, ev in taxes if li.canonical_key == "is_pl__total_income_tax"]
+            block: list = []
+            if len(taxes) != 1:
+                if len(totals) != 1:
+                    continue
+                li, ev = totals[0]
+                here = _page_of(ev)
+                block = [(pl, pe) for pl, pe in parts.get(slot, ())
+                         if pl is not li and _page_of(pe) == here and here is not None
+                         and (not pe.sign_normalised or _only_contra_normalised(pe))]
+                taxes = totals
             li, ev = taxes[0]
             t = Decimal(str(ev.value))
             if t <= 0 or ev.sign_normalised:
@@ -1375,6 +1397,18 @@ class NormalizeStage:
                 if "tax_oriented_by_bottom_line" not in li.confidence.flags:
                     li.confidence.flags.append("tax_oriented_by_bottom_line")
                 flipped += 1
+                for pl, pe in block:
+                    # From the print: a part the contra rule stored as -|figure| (Prior Year Tax
+                    # Adj(-)) is turned from what the page printed, so an over-provision printed
+                    # as a credit (JSW Steel 2024-25 'Tax impact for earlier years' (218)) reduces
+                    # the charge.
+                    printed = pe.value_raw if pe.value_raw is not None else pe.value
+                    pe.value = -(printed if _only_contra_normalised(pe) else pe.value)
+                    pe.sign_normalised = True
+                    pe.confidence.flags.append("tax_oriented_by_bottom_line")
+                    if "tax_oriented_by_bottom_line" not in pl.confidence.flags:
+                        pl.confidence.flags.append("tax_oriented_by_bottom_line")
+                    flipped += 1
         if flipped:
             ctx.log(f"normalize:tax_oriented_by_bottom_line={flipped} (profit before tax less the "
                     f"unsigned tax equals the printed profit)")
@@ -1663,6 +1697,162 @@ def _orient_rows_between_printed_subtotals(doc: DocumentModel, ctx: PipelineCont
             ctx.log(f"normalize:oriented_between_printed_subtotals page={page} "
                     f"{top.canonical_key if top is not None else 'head'}->{bottom.canonical_key} rows="
                     + ", ".join(sorted({(li.source_label or '')[:30] for li, _c, _e in candidates})))
+    return changed
+
+
+def _only_contra_normalised(ev) -> bool:
+    """Whether the one rule that turned this figure is the template's contra convention."""
+    rules = [f for f in ev.confidence.flags if f.startswith(f"{_SIGN_RULE_FLAG}:")]
+    return bool(ev.sign_normalised and rules == [f"{_SIGN_RULE_FLAG}:natural_negative"]
+                and len([f for f in ev.confidence.flags if f != "sign_normalised"]) == 1)
+
+
+_NON_OPERATING_LINE = "is_pl__other_non_operating_inc_exp"
+EXCEPTIONAL_ORIENTED_FLAG = "exceptional_items_oriented_by_printed_profits"
+#: The Schedule III profit printed above the exceptional items: 'V Profit before exceptional items
+#: and tax (III-IV)' (JSW Steel), 'PROFIT BEFORE EXCEPTIONAL ITEMS AND TAX' (Asian Paints).
+_BEFORE_EXCEPTIONAL = re.compile(
+    r"^\W*(?:[IVX]{1,5}\s*[.)]?\s+)?(?:profit|loss|earnings?|\(?(?:profit|loss)\)?\s*/\s*\(?(?:profit|loss)\)?)"
+    r"\s+before\s+exceptional\s+items?\b", re.IGNORECASE)
+
+
+def _orient_exceptional_items_by_printed_profits(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """review P3 — EXCEPTIONAL ITEMS PRINTED AS A DEDUCTION BETWEEN TWO PRINTED PROFITS.
+
+    A Schedule III face prints 'V Profit before exceptional items and tax (III-IV)', then 'VI
+    Exceptional items' unsigned, then 'VII Profit before tax (V-VI)': the row is deducted by its
+    place, and kept positive it was added. JSW Steel 2024-25 standalone (sheet 218) prints 1,304;
+    Asian Paints 2025-26 (sheet 232) 'PROFIT BEFORE EXCEPTIONAL ITEMS AND TAX 6,161.05',
+    'Exceptional Items 157.61', 'PROFIT BEFORE TAX 6,003.44'.
+
+    Per page and column: where the rows bound to the non-operating line between the printed profit
+    before exceptional items and the row bound to profit before tax are the only bound rows there,
+    and the lower profit is the upper one LESS them and not plus them in every column that prints
+    both (at least one), they are negated (``value_raw`` keeps the print). The profits stay the
+    formulas' values; their printed figures are only the proof. Each figure is negated as printed,
+    so an exceptional GAIN printed in brackets under 'V-VI' (JSW Steel 2024-25 consolidated, prior
+    year: 12,791 - (589) = 13,380) comes out positive. A row that adds as printed is left as it is."""
+    from app.services.buckets import statement_resolver
+
+    statement_of = statement_resolver(doc)
+    pages: dict = {}
+    for li in doc.line_items:
+        if li.printed_in is not PrintedIn.FACE or statement_of(li) != "profit_and_loss":
+            continue
+        page = next((_page_of(ev) for ev in li.values.values() if _page_of(ev) is not None), None)
+        if page is not None:
+            pages.setdefault(page, []).append(li)
+
+    def slots(li) -> dict:
+        return {_col_of(ev): ev for ev in li.values.values() if ev.value is not None}
+
+    changed = 0
+    for page, rows in pages.items():
+        rows.sort(key=lambda li: li.ordinal)
+        for b, bottom in enumerate(rows):
+            if bottom.canonical_key != "is_pl__profit_loss_before_tax":
+                continue
+            a = next((i for i in range(b - 1, -1, -1)
+                      if _BEFORE_EXCEPTIONAL.match(rows[i].source_label or "")), None)
+            if a is None:
+                continue
+            between = [li for li in rows[a + 1:b] if li.canonical_key
+                       and not li.canonical_key.startswith("engine_")]
+            if not between or any(li.canonical_key != _NON_OPERATING_LINE for li in between):
+                continue
+            top_s, bottom_s = slots(rows[a]), slots(bottom)
+            proved, refuted = 0, False
+            for col, bev in bottom_s.items():
+                tev = top_s.get(col)
+                if tev is None:
+                    continue
+                figures = [slots(li).get(col) for li in between]
+                figures = [ev for ev in figures if ev is not None]
+                if not figures or any(ev.sign_normalised for ev in figures):
+                    refuted = True
+                    continue
+                total = sum((Decimal(str(ev.value)) for ev in figures), Decimal(0))
+                top, want = Decimal(str(tev.value)), Decimal(str(bev.value))
+                tol = max(Decimal("1.5"), abs(want) * Decimal("0.0005"))
+                less, plus = abs(top - total - want) <= tol, abs(top + total - want) <= tol
+                if less and not plus:
+                    proved += 1
+                elif not plus:
+                    refuted = True
+            if not proved or refuted:
+                continue
+            for li in between:
+                for ev in li.values.values():
+                    if ev.value is None or ev.sign_normalised:
+                        continue
+                    ev.value = -ev.value
+                    ev.sign_normalised = True
+                    ev.confidence.flags.append(EXCEPTIONAL_ORIENTED_FLAG)
+                    changed += 1
+                if EXCEPTIONAL_ORIENTED_FLAG not in li.confidence.flags:
+                    li.confidence.flags.append(EXCEPTIONAL_ORIENTED_FLAG)
+            ctx.log(f"normalize:exceptional_items_oriented page={page} rows="
+                    + ", ".join((li.source_label or "")[:30] for li in between))
+    return changed
+
+
+_INVENTORY_CHANGE_LINE = "is_pl__changes_in_inventories_incr_dcr"
+INVENTORY_CHANGE_AS_COST_FLAG = "inventory_change_printed_as_a_cost"
+# A caption that names the increase first ('Increase/(decrease) in inventories') states its own
+# sign and is kept as printed.
+_INCREASE_FIRST = re.compile(r"^\W*increase\b", re.IGNORECASE)
+
+
+def _orient_inventory_change_among_unsigned_costs(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """review P2 — A CHANGE IN INVENTORIES PRINTED AMONG UNSIGNED COSTS IS PRINTED AS A COST.
+
+    The line is increase-positive and the template adds it into gross profit as stored. A face
+    that prints its costs unsigned and puts the inventory change among them (Schedule III:
+    'Expenses / Cost of materials consumed / Purchases of stock-in-trade / Changes in inventories
+    ... / Employee benefits expense ...') prints it as a cost too: a positive figure is a stock
+    DECREASE, a figure in brackets an increase. HUL 2024-25 (sheet 185) prints (153) / (11); kept
+    as printed, profit before tax came to 14,109 / 13,904 against 14,415 / 13,926, two times the
+    row short. Where the row is printed BETWEEN two rows bound to cost lines the template spends as
+    magnitudes on its own page, and every such row on that page prints positive, the row is negated
+    (``value_raw`` keeps the print). A by-nature IFRS face that prints the change right after its
+    revenue, above its costs, is not touched."""
+    costs = _cost_magnitude_keys(ctx)
+    by_page: dict = {}
+    for li in doc.line_items:
+        if li.printed_in is not PrintedIn.FACE or not li.canonical_key:
+            continue
+        page = next((_page_of(ev) for ev in li.values.values() if _page_of(ev) is not None), None)
+        if page is not None:
+            by_page.setdefault(page, []).append(li)
+    changed = 0
+    for page, rows in by_page.items():
+        changes = [li for li in rows if li.canonical_key == _INVENTORY_CHANGE_LINE
+                   and not _INCREASE_FIRST.match(li.source_label or "")]
+        if not changes:
+            continue
+        cost_rows = [li for li in rows if li.canonical_key in costs]
+        printed = [ev.value_raw if ev.value_raw is not None else ev.value
+                   for li in cost_rows for ev in li.values.values() if ev.value is not None]
+        if len(cost_rows) < 2 or not printed or any(v < 0 for v in printed):
+            continue
+        low = min(li.ordinal for li in cost_rows)
+        high = max(li.ordinal for li in cost_rows)
+        for li in changes:
+            if not low < li.ordinal < high:
+                continue
+            turned = 0
+            for ev in li.values.values():
+                if ev.value is None or ev.sign_normalised:
+                    continue
+                ev.value = -ev.value
+                ev.sign_normalised = True
+                ev.confidence.flags.append(INVENTORY_CHANGE_AS_COST_FLAG)
+                turned += 1
+            if turned:
+                li.confidence.flags.append(INVENTORY_CHANGE_AS_COST_FLAG)
+                changed += turned
+                ctx.log(f"normalize:inventory_change_printed_as_a_cost page={page} "
+                        f"{(li.source_label or '')[:40]!r} slots={turned}")
     return changed
 
 

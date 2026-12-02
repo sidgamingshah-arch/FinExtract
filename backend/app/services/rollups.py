@@ -967,19 +967,22 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
         # A SUBTOTAL WHOSE ONLY PARTS READ ARE THE ROWS PRINTED UNDER ITS OWN ROW (fix-all S6-07,
         # U2). A 其中 block states some of what the row above it holds, not all of it: 688008's
         # parent company prints 财务费用 42,877,347.66 and under it 其中：利息费用 2,488.81 and 利息收入
-        # 39,890,021.63, and no page breaks out the rest. Where those rows are every part read and
-        # they do not add to the printed row, the formula has read no complete part: the line is
-        # published empty with its printed figure as the check, and its parent reads that printed
-        # figure as this part's (`figure`), as for any total that read no part. Where any part
-        # comes from elsewhere (a note, a line of its own) the formula is unchanged. No plug.
+        # 39,890,021.63, and no page breaks out the rest. Where those rows are every part read, the
+        # formula has read no complete part: the line is published empty with its printed figure as
+        # the check, and its parent reads that printed figure as this part's (`figure`), as for any
+        # total that read no part. Where any part comes from elsewhere (a note, a line of its own)
+        # the formula is unchanged. No plug.
+        #
+        # DECIDED BY WHAT THE PARTS ARE, NEVER BY THE PRINTED FIGURE (review R4). The first version
+        # asked whether the 其中 rows add to the printed row, which let the check decide whether the
+        # formula stood. A breakdown is a breakdown whether or not it happens to add up.
         if (of_which is not None and nodes[key].get("role") in ("subtotal", "total")
                 and not reported_total_key and calc.value is not None and not calc.no_part_read
                 and not (overridden is not None and overridden(key))):
             read = [c for c in calc.components if c.value is not None]
             own = reported(key)
             if (read and own is not None
-                    and all(of_which(c.canonical_key, key) for c in read)
-                    and abs(float(own) - float(calc.value)) > _PARTS_TOLERANCE):
+                    and all(of_which(c.canonical_key, key) for c in read)):
                 calc.no_part_read = True
                 calc.computable = False
                 calc.missing_required = []

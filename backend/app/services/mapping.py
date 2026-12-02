@@ -867,6 +867,7 @@ def label_segments(text: str, patterns: CaptionPatterns | None = None) -> list[s
         bare = _ENGLISH_SIGN_NOTE.sub("", bare).strip()
         if not has_han(part):
             bare = _ARABIC_LINE_NUMBER.sub("", bare).strip()
+            bare = _LEADING_ENUMERATOR.sub("", bare).strip()
         if bare and bare != part:
             out.append(bare)
     # …AND WITHOUT A FOOTNOTE MARKER GLUED TO THE LAST WORD, and without a Schedule III line's
@@ -911,6 +912,13 @@ _ENGLISH_LINE_MARKERS = re.compile(
     r"^\s*(?:(?:[IVX]{1,5}|[A-H])\.\s+)?(?:(?i:less|add|including|of\s+which)\s*:\s*)?")
 _ENGLISH_SIGN_NOTE = re.compile(r"\(\s*or\s+less\s*:[^)]*\)\s*$", re.IGNORECASE)
 _ARABIC_LINE_NUMBER = re.compile(r"^\s*\d{1,2}\.\s+(?=[A-Za-z])")
+#: review P3 — A NOTE REFERENCE READ INTO THE CAPTION: '21.a Current tax' (Indigo 2024-25 sheet
+#: 233, the note column glued to the tax row). Latin-only captions, and only as one more spelling
+#: tried for an exact alias. A letter enumerator alone ('(a) Property, plant and equipment', 'b)
+#: Earlier years') is NOT taken off: measured, binding JSW Steel's '(a)'/'(i)' balance-sheet rows by
+#: their names left its two 'a) Total outstanding dues ...' trade-payable rows outside every line,
+#: and total current liabilities fell from 60,626 to 48,608 against the 60,626 printed.
+_LEADING_ENUMERATOR = re.compile(r"^\s*\d{1,3}\.?[a-z]\.?\s+(?=[A-Za-z])")
 
 
 @dataclass

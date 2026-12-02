@@ -259,11 +259,13 @@ def test_an_ind_as_stock_increase_printed_under_expenses_reduces_the_costs():
     # Chemplast Sanmar 2024-25 p220: no gross or operating profit printed; 'Changes in inventories
     # ... (165.54)' under 'Expenses' is a stock increase. 4,346.07 + 47.05 - 2,918.46 + 165.54
     # - 259.31 - 235.88 - 198.91 - 1,115.17 = (169.07), the printed profit before tax.
-    doc, logs = _run("s3_chemplast_profit_and_loss")
+    doc, _ = _run("s3_chemplast_profit_and_loss")
     row = next(li for li in doc.line_items
                if (li.source_label or "").startswith("Changes in inventories"))
     assert _figures(row) == ["165.54", "8.49"]
-    assert any("head->is_pl__profit_loss_before_tax" in line for line in logs)
+    # Turned as a cost printed among the unsigned costs (review P2), before the subtotal proof
+    # needs to: the proof then has nothing left to turn.
+    assert "inventory_change_printed_as_a_cost" in row.confidence.flags
 
 
 def test_bracketed_current_liabilities_are_read_by_the_net_current_line():

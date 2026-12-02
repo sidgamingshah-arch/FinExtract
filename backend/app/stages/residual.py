@@ -113,6 +113,9 @@ FALLBACK_ALLOC = "fallback_combined"
 # 2), so it lands in the same bucket by the only way in; this flag says the figure IS the filing's
 # own Others line, so the review queue does not list it as a row swept there for want of a home.
 REPORTED_OTHER = "reported_other"
+#: The flag the mapper leaves on a row whose own caption's concept it refused by the row's printed
+#: position (see `MapOntologyStage._non_operating_above_the_operating_profit`).
+_REFUSED_BY_POSITION = "non_operating_refused:"
 _ATTRIBUTION_LINE = re.compile(
     r"\b(non[-\s]?controlling|minorit(?:y|ies)|owners?\s+of\s+the\s+"
     r"(?:parent|company)|profit\s+attributable|loss\s+attributable|"
@@ -216,9 +219,12 @@ _ATTRIBUTION = re.compile(
     # items, and refused as attribution captions they left total OCI 2024 at -5,833,792 against
     # -5,595,351 printed.
     r"^\W*attributable\s+to\b"
+    # The owner word is a WHOLE word and not a possessive or a risk: 'attributable to changes in the
+    # Group's own credit risk' and 'attributable to interest rate risk' name a cause of an OCI
+    # movement, not who the money belongs to (review CR-3).
     r"|attributable\s+to\s+(?:[\w'’.&-]+\s+){0,3}?(?:owners?|(?:share|stock)\s*-?\s*holders?|"
     r"(?:equity\s+)?holders?|members?|parent|company|group|interests?|minorit\w*|"
-    r"non-?\s*controlling\b)"
+    r"non-?\s*controlling)\b(?!['’]s)(?!\s+rates?\b)"
     r"|owners of the (parent|company)|non-?controlling interests?:"
     r"|归属于|歸屬於|母公司拥有人|母公司擁有人|本公司拥有人|本公司擁有人"
     # 归属母公司所有者的其他综合收益 — THE SAME PHRASE WITHOUT 于, which a mainland OCI block
@@ -2383,14 +2389,31 @@ def _rows_above_a_bound_total(ordered: list, cuts: list[_Cut], by_section: dict,
 #: fix-all S5 (S5-07): the printed total of an income-and-expense face's INCOME block — 'INCOME',
 #: 'Total income (I)', 'III Total income (I + II)', 'Total revenues and other income' — its Schedule
 #: III number and its bracketed formula aside.
+#: The bracketed aside is a formula or a number ('(I)', '(I + II)'), never the other side of the
+#: face: Petrobras 2025 (sheet 3) totals its block of operating EXPENSES as 'Income (expenses)'
+#: -91,128, and read as an income total it moved exploration costs, impairment losses and other
+#: income and expenses onto the income line (review R3).
 _INCOME_BLOCK_TOTAL = re.compile(
     r"^\W*(?:total\s+)?(?:incomes?|revenues?(?:\s+and\s+(?:other\s+)?income)?)\W*"
-    r"(?:[(（][^)）]*[)）]\W*)?$", re.IGNORECASE)
+    r"(?:[(（](?![^)）]*(?:expens|cost|loss|charge|支出|费用|費用|损失|損失))[^)）]*[)）]\W*)?$",
+    re.IGNORECASE)
 #: The line an income row the sweep took for an operating cost goes to.
 _OTHER_INCOME_LINE = "is_pl__other_operating_income"
+#: The flag on a row placed by `_rows_of_an_income_block`, followed by the block total's caption.
+INCOME_BLOCK_FLAG = "residual_printed_in_income_block:"
+#: …unless its caption names revenue or sales, which is the revenue the face prints row by row
+#: (Asian Paints 2025-26 sheet 232: 'Revenue from Sale of Products', '... of Services', 'Other
+#: Operating Revenue' above 'Total Income (I)', which Schedule III adds into revenue from
+#: operations). It goes to the face's revenue part, so Sales(Revenues) reads it by its cascade and
+#: Other Operating Income keeps the printed 'Other Income' alone. 'Other revenue' and 'Other
+#: income and revenues' are other income, as the HK set's own aliases have them.
+_REVENUE_ROW = re.compile(r"\b(?:revenues?|sales?|turnover)\b", re.IGNORECASE)
+_OTHER_NOT_REVENUE = re.compile(r"^\W*other\s+(?!operating\s+revenues?\b)", re.IGNORECASE)
+_FACE_REVENUE_PART = "sub__face_principal_revenue"
 
 
-def _rows_of_an_income_block(ordered: list, by_section: dict, statement_of, printings, ctx) -> int:
+def _rows_of_an_income_block(ordered: list, by_section: dict, statement_of, printings, ctx,
+                             revenue_key: str | None = None) -> int:
     """fix-all S5 (S5-07) — AN INCOME ROW OF AN INCOME-AND-EXPENSE FACE IS NOT AN OPERATING COST.
 
     A face that prints its income block and totals it ('INCOME', 'Total income (I)') before its
@@ -2441,8 +2464,10 @@ def _rows_of_an_income_block(ordered: list, by_section: dict, statement_of, prin
             main.components = [c for c in main.components
                                if not (c.get("source_row_label") == label
                                        and c.get("value") == values)]
-            li.canonical_key = _OTHER_INCOME_LINE
-            li.confidence.flags.append(f"residual_printed_in_income_block:{_label(total)[:40]}")
+            caption = strip_face_numbering(_label(li))
+            li.canonical_key = (revenue_key if revenue_key and _REVENUE_ROW.search(caption)
+                                and not _OTHER_NOT_REVENUE.match(caption) else _OTHER_INCOME_LINE)
+            li.confidence.flags.append(f"{INCOME_BLOCK_FLAG}{_label(total)[:40]}")
             n += 1
     if n:
         ctx.log(f"residual:rows_of_an_income_block moved={n}")
@@ -3191,8 +3216,13 @@ class ResidualStage:
             # Prohibition 4: this caption IS a dedicated concept of the section, so the concept
             # would have claimed the row had it been asked. Absorbing it instead leaves the section
             # tying while a named figure is filed as unexplained remainder.
+            # …UNLESS THE MAPPER ALREADY TESTED IT and refused the concept by where the row is
+            # printed (`MapOntologyStage._non_operating_above_the_operating_profit`): the caption
+            # is that concept's, and the row is still not that concept's money.
             untested = (_untested_dedicated(captions, target.section, li.source_label or "")
-                        if "never_untested" in terms.prohibitions else None)
+                        if "never_untested" in terms.prohibitions
+                        and not any(f.startswith(_REFUSED_BY_POSITION)
+                                    for f in li.confidence.flags) else None)
             if untested is not None:
                 ineligible += 1
                 li.confidence.flags.append(f"residual_dedicated_not_tested:{untested}")
@@ -3217,7 +3247,9 @@ class ResidualStage:
             swept += 1
 
         _rows_above_a_bound_total(ordered, cuts, by_section, statement_of, printings or {}, ctx)
-        _rows_of_an_income_block(ordered, by_section, statement_of, printings or {}, ctx)
+        _rows_of_an_income_block(ordered, by_section, statement_of, printings or {}, ctx,
+                                 revenue_key=(_FACE_REVENUE_PART
+                                              if _FACE_REVENUE_PART in section_by_key else None))
         for res in cut_res.values():
             if res.rows:
                 ctx.log(f"residual:itemised_below_cut({res.key}) components={len(res.components)} "
