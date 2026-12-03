@@ -63,6 +63,8 @@ _NAMES_A_SPLIT_TOTAL = re.compile(
 _CLOSING_BALANCE = re.compile(r"^(?:at\b|closing\s+(?:balance|net)|net\s+(?:book|carrying))",
                               re.IGNORECASE)
 
+# A row that ends the revenue block walk by its caption: a Roman or CJK spine number, or "Total".
+_SPINE_OR_TOTAL = re.compile(r"^\W*(?:[IVX]{1,5}\.\s|[一二三四五六七八九十]+、|total\b)", re.IGNORECASE)
 # THE REVENUE BLOCK — see `MapOntologyStage._revenue_block_parts`.
 _REVENUE_PART = "sub__face_principal_revenue"
 _COST_OF_SALES = "is_pl__cost_of_sales"
@@ -2237,6 +2239,7 @@ class MapOntologyStage:
         # exactly the condition that makes it decline.
         mapped += self._split_from_disclosure(doc, ontology, matcher, ctx)
         mapped += self._infer_sole_components(doc, ontology, ctx)
+        self._bind_parents_by_their_sub_line_items(doc, ctx)
         self._adopt_template_roles(doc, ctx)
         self._carve_breakdowns_beside_their_total(doc, ctx)
         self._mark_breakdowns_of_their_own_total(doc, ctx)
@@ -2329,8 +2332,14 @@ class MapOntologyStage:
             return any(re.search(h, t, re.IGNORECASE) for h in refused_hints
                        for t in (raw.lower(), norm))
 
+        # A NUMBERED SPINE LINE OR A PRINTED TOTAL ends it too, whatever role the reader gave it:
+        # Kweichow Moutai 2025 (sheet 81) prints "I. Total operating revenue" over "Including:
+        # Operating revenue" and "Interest income", then "II. Total operating cost" over "Including:
+        # Operating cost". Read as rows of the block, both totals and the column-heading line above
+        # them were bound to the face's revenue.
         def ends_walk(li) -> bool:
-            return li.role is not LineRole.LINE or not figured(li)
+            return (li.role is not LineRole.LINE or not figured(li)
+                    or bool(_SPINE_OR_TOTAL.match(li.source_label or "")))
 
         # The excluded row is refused only where it is printed directly above the cost of sales
         # (Nestle). Elsewhere — UCB 2025 (p190) prints 'Other revenue' between 'Royalty income and
@@ -3888,6 +3897,64 @@ class MapOntologyStage:
         if promoted:
             ctx.log(f"map_line_items:template_roles_adopted={promoted}")
         return promoted
+
+    @staticmethod
+    def _bind_parents_by_their_sub_line_items(doc: DocumentModel, ctx: PipelineContext) -> int:
+        """fix-all r3 lane C — A ROW PRINTED WITH ITS SUB LINE ITEMS UNDER IT IS THE TOTAL THEY MAKE.
+
+        Kweichow Moutai 2025 publishes its CAS statements in English: "Financial expenses
+        -1,017,357,824.20" with "Including: Interest expenses 5,035,669.04" and "Interest income
+        1,015,862,460.02" under it (sheet 83). The Chinese face prints the same as 财务费用 / 其中：利息费用
+        / 利息收入, and 财务费用 binds the net interest line, a total computed from those two rows with
+        the printed figure as its check. "Financial expenses" names no line of the set (European faces
+        print it for gross finance costs, so it cannot be an alias), and the residual swept it into
+        other operating expenses, where it was taken off profit as a cost while its interest income
+        was added again beside it.
+
+        The rows under it decide: where at least two rows printed as its breakdown (`parent_id`) are
+        bound to two different lines that one calculated line of the template adds, and the row
+        itself holds no line or a line that calculated line does not add, the row is bound to that
+        calculated line. Its figure is then that line's printed check; the line is computed from the
+        rows under it. Income statement only, and only where the template names the calculated line.
+        """
+        from app.services.rollups import calculated_nodes
+
+        template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+        if hasattr(template, "model_dump"):
+            template = template.model_dump(mode="json")
+        nodes = calculated_nodes(template or {})
+        if not nodes:
+            return 0
+        kids_of = {key: set((node.get("rollup") or {}).get("children") or ())
+                   for key, node in nodes.items()}
+        by_id = {li.id: li for li in doc.line_items}
+        children: dict[str, list] = {}
+        for li in doc.line_items:
+            pid = getattr(li, "parent_id", None)
+            if pid and li.canonical_key and li.canonical_key.startswith("is_pl__"):
+                children.setdefault(pid, []).append(li)
+        bound = 0
+        for pid, rows in children.items():
+            parent = by_id.get(pid)
+            if parent is None or not any(ev.value is not None for ev in parent.values.values()):
+                continue
+            own = parent.canonical_key or ""
+            if own in nodes:
+                continue
+            keys = {r.canonical_key for r in rows}
+            if len(keys) < 2:
+                continue
+            fits = [k for k, kids in kids_of.items() if k.startswith("is_pl__") and keys <= kids
+                    and own not in kids]
+            if len(fits) != 1:
+                continue
+            parent.canonical_key = fits[0]
+            if "bound_by_its_sub_line_items" not in parent.confidence.flags:
+                parent.confidence.flags.append("bound_by_its_sub_line_items")
+            bound += 1
+            ctx.log(f"map_line_items:bound_by_its_sub_line_items:{fits[0]}"
+                    f" ({parent.source_label!r} over {sorted(keys)})")
+        return bound
 
     @staticmethod
     def _carve_breakdowns_beside_their_total(doc: DocumentModel, ctx: PipelineContext) -> int:

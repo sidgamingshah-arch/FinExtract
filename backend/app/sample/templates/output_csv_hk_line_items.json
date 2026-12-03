@@ -9397,7 +9397,8 @@
     "Direct labour cost",
     "Cost of operations",
     "Cost of revenue",
-    "Cost of revenues"
+    "Cost of revenues",
+    "Operating cost"
    ],
    "aliases_i18n": {
     "en": [
@@ -9407,7 +9408,8 @@
      "Direct labour cost",
      "Cost of operations",
      "Cost of revenue",
-     "Cost of revenues"
+     "Cost of revenues",
+     "Operating cost"
     ],
     "zh": [
      "主营业务成本",
@@ -10282,13 +10284,17 @@
    "aliases": [
     "Asset impairment loss",
     "Impairment loss on other assets",
-    "Write down to net realisable value of completed properties held for sale and properties under development"
+    "Write down to net realisable value of completed properties held for sale and properties under development",
+    "Assets impairment loss",
+    "Asset impairment losses"
    ],
    "aliases_i18n": {
     "en": [
      "Asset impairment loss",
      "Impairment loss on other assets",
-     "Write down to net realisable value of completed properties held for sale and properties under development"
+     "Write down to net realisable value of completed properties held for sale and properties under development",
+     "Assets impairment loss",
+     "Asset impairment losses"
     ],
     "zh": [
      "资产减值损失"
@@ -10480,7 +10486,9 @@
     "Impairment loss recognised on trade receivables",
     "Impairment loss of finance lease receivables",
     "Impairment loss of loan receivables",
-    "Impairment loss of credit"
+    "Impairment loss of credit",
+    "Credit impairment loss",
+    "Credit impairment losses"
    ],
    "aliases_i18n": {
     "en": [
@@ -10491,7 +10499,9 @@
      "Impairment loss recognised on trade receivables",
      "Impairment loss of finance lease receivables",
      "Impairment loss of loan receivables",
-     "Impairment loss of credit"
+     "Impairment loss of credit",
+     "Credit impairment loss",
+     "Credit impairment losses"
     ],
     "zh": [
      "信用减值损失"
@@ -11493,12 +11503,14 @@
    "definition": "The finance costs charged to profit or loss for the year as the statement of profit or loss prints them: on an HKFRS statement the row 'Finance costs' (融资成本, 财务成本, 財務費用) or 'Interest expense'; on a CAS income statement the row 其中：利息费用 printed under 财务费用 — the interest only, not the whole 财务费用, whose interest income, exchange and bank-charge rows reach Interest Income, Rlzd Forex Translation G(L) and Other Debt Service Expenses(-). It is one of the lines this template's rollup adds into Net Interest Income(Expense). Cite the printed row as it stands; do not deduct from it yourself the components the filing breaks it into — interest on lease liabilities, on bank borrowings, on bonds, interest capitalised — which reach lines of their own. It is not interest paid in the cash flow statement. Where the statement prints no such row, answer with an empty sources list.",
    "aliases": [
     "Interest Expense(-)",
-    "Finance costs"
+    "Finance costs",
+    "Interest expenses"
    ],
    "aliases_i18n": {
     "en": [
      "Interest Expense(-)",
-     "Finance costs"
+     "Finance costs",
+     "Interest expenses"
     ],
     "zh": [
      "利息开支",
@@ -11632,7 +11644,9 @@
    "sign_rule": {
     "flip_if_label_matches": [
      "财务费用",
-     "財務費用"
+     "財務費用",
+     "Financial expenses",
+     "Financial expense"
     ]
    },
    "inherits": "is_pl",
@@ -12141,7 +12155,8 @@
     "Impairment gain/loss on financial assets",
     "Fair value change on debt instruments",
     "Fair value change on debt investments",
-    "Fair value change on securities"
+    "Fair value change on securities",
+    "Gains on changes in fair value"
    ],
    "aliases_i18n": {
     "en": [
@@ -12151,7 +12166,8 @@
      "Impairment gain/loss on financial assets",
      "Fair value change on debt instruments",
      "Fair value change on debt investments",
-     "Fair value change on securities"
+     "Fair value change on securities",
+     "Gains on changes in fair value"
     ],
     "zh": [
      "公允价值变动损益",
@@ -12257,13 +12273,15 @@
    "aliases": [
     "Gain(Loss) Disp of Fixed Assets",
     "Gain/Loss on disposal of property, plants and equipments / contruction in progress / right-of-use assets",
-    "Write off of property, plant and equipments /construction in progress / right-of-use assets"
+    "Write off of property, plant and equipments /construction in progress / right-of-use assets",
+    "Gains on asset disposal"
    ],
    "aliases_i18n": {
     "en": [
      "Gain(Loss) Disp of Fixed Assets",
      "Gain/Loss on disposal of property, plants and equipments / contruction in progress / right-of-use assets",
-     "Write off of property, plant and equipments /construction in progress / right-of-use assets"
+     "Write off of property, plant and equipments /construction in progress / right-of-use assets",
+     "Gains on asset disposal"
     ],
     "zh": [
      "资产处置损益",
@@ -12398,7 +12416,9 @@
    "sign_rule": {
     "flip_if_label_matches": [
      "税金及附加",
-     "稅金及附加"
+     "稅金及附加",
+     "Taxes and surcharges",
+     "Tax and surcharges"
     ]
    },
    "inherits": "is_pl",

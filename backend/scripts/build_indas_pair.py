@@ -325,7 +325,7 @@ LINES = {
           "swept here and itemised.",
           aliases=["Other current assets"]),
         L("bs_ca__assets_related_to_disc_ops", "Assets classified as held for sale",
-          ["Assets classified as held for sale", "Assets held for sale",
+          ["Assets classified as held for sale", "Assets held for sale", "Asset held for sale",
            "Non-current assets classified as held for sale", "Non-current assets held for sale",
            "Assets of disposal group classified as held for sale"],
           "Assets, or disposal groups, classified as held for sale, as the balance sheet prints "

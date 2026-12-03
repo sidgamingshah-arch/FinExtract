@@ -1780,6 +1780,7 @@
    "aliases": [
     "Assets classified as held for sale",
     "Assets held for sale",
+    "Asset held for sale",
     "Non-current assets classified as held for sale",
     "Non-current assets held for sale",
     "Assets of disposal group classified as held for sale"
@@ -1788,13 +1789,14 @@
     "en": [
      "Assets classified as held for sale",
      "Assets held for sale",
+     "Asset held for sale",
      "Non-current assets classified as held for sale",
      "Non-current assets held for sale",
      "Assets of disposal group classified as held for sale"
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:assets\\s+of\\s+disposal\\s+group\\s+classified\\s+as\\s+held\\s+for\\s+sale|non\\s+current\\s+assets\\s+classified\\s+as\\s+held\\s+for\\s+sale|assets\\s+classified\\s+as\\s+held\\s+for\\s+sale|non\\s+current\\s+assets\\s+held\\s+for\\s+sale|assets\\s+held\\s+for\\s+sale)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$"
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:assets\\s+of\\s+disposal\\s+group\\s+classified\\s+as\\s+held\\s+for\\s+sale|non\\s+current\\s+assets\\s+classified\\s+as\\s+held\\s+for\\s+sale|assets\\s+classified\\s+as\\s+held\\s+for\\s+sale|non\\s+current\\s+assets\\s+held\\s+for\\s+sale|assets\\s+held\\s+for\\s+sale|asset\\s+held\\s+for\\s+sale)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$"
    ],
    "exclude_hints": [
     "(?i)liabilit"

@@ -119,16 +119,23 @@ def test_a_breakdown_under_a_line_with_no_figure_has_nothing_to_be_inside():
     assert rows["永续债"].parent_id is None
 
 
-def test_an_english_of_which_opens_no_group():
-    """MAINLAND ONLY. An HKEX face's "of which" is English, whose character widths say nothing
-    about where the caption after the marker starts — and the HKEX filings must not move."""
+def test_an_english_of_which_opens_a_group_too():
+    """fix-all r3 lane C: an English marker ("Of which:", "Including:") is a word of its own, so the
+    caption after it starts at the next word, and the group's further lines are set inboard of the
+    marker line's start. Kweichow Moutai's English CAS face prints 其中 so (see
+    tests/test_row_reading_and_binding.py, on the real pages); a line back at the parent's margin
+    still ends the group."""
     rows = _page([
         (0.10, "Other receivables", "100"),
         (0.12, "of which: interest", "10"),
         (0.18, "dividends", "5"),
+        (0.10, "Inventories", "50"),
     ], char=0.008)
 
-    assert all(r.parent_id is None for r in rows.values())
+    parent = rows["Other receivables"].id
+    assert rows["of which: interest"].parent_id == parent
+    assert rows["dividends"].parent_id == parent
+    assert rows["Inventories"].parent_id is None
 
 
 # ── the sweep ─────────────────────────────────────────────────────────────────────────────────

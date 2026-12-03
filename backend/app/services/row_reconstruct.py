@@ -928,6 +928,10 @@ def _is_banner_line(text: str, steps: tuple[tuple[str, object], ...]) -> bool:
     caption whole — a truncated caption maps to whatever its tail resembles, which is worse than a
     missing section.
     """
+    # A bare list number ahead of the banner ("1 Non-Current Liabilities") is the line's list label,
+    # not a word of the banner — see `_scan_row`.
+    if _FACE_ROWS.get():
+        text = _BARE_LIST_LABEL.sub("", text, count=1)
     head = _CONTINUED_MARK.sub("", text).strip()
     if head and head != text.strip():
         return _is_continued_banner(head, steps)
@@ -1111,6 +1115,15 @@ def _split_banner_prefix(label_words: list[Word], steps: tuple[tuple[str, object
 # filing only (`services.regime`, set by `stages.extract` through `enumerated_rows`).
 _ENUMERATED_ROWS: ContextVar[bool] = ContextVar("enumerated_rows", default=False)
 _ROW_ENUMERATOR = re.compile(r"^(?:\(\d{1,2}\)|\d{1,2}[.)])$")
+_BARE_LIST_NUMBER = re.compile(r"^\d{1,2}$")
+_BARE_LIST_LABEL = re.compile(r"^\s*\d{1,2}\s+(?=[^\W\d_])", re.UNICODE)
+# FACE ROWS ONLY. A note prints its own number the same way ("7 Trade and other payables"), and
+# reading it as that note's label changes which note tables the note cascades find: Sasol 2026
+# (za) then summed the COMPANY's note 7 ('Trade payables 52', page 126, a page that names no
+# basis) into the group's trade payables (28,660 printed, 28,712 read). That is a defect of the
+# note's basis, not of this reading, and it is held back until a page knows its basis; set by
+# `_build_line_items` from its `on_face`.
+_FACE_ROWS: ContextVar[bool] = ContextVar("face_rows", default=False)
 _OPENS_A_WORD = re.compile(r"^[^\W\d_]", re.UNICODE)
 
 
@@ -1478,6 +1491,20 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
     note_list_open: str | bool = False
     if (_ENUMERATED_ROWS.get() and len(row) > 1 and _ROW_ENUMERATOR.match(row[0].text.strip())
             and _OPENS_A_WORD.match(row[1].text.strip())):
+        label_words.append(row[0])
+        i = 1
+    # A BARE LIST NUMBER IN FRONT OF A CAPTION is the caption's list label, not an amount. Mukand
+    # 2024-25 (consolidated balance sheet, sheet 177) numbers its Schedule III subsections in the
+    # caption column: '1 Non-Current Liabilities' and '2 Current Liabilities' print no figure, and
+    # '3 Asset Held For Sale 15.b 7.57 23.24' prints its own. Read as a figure, the '1' became the
+    # amount of the 'Liabilities' banner above it (1.00, bound to a liability line), the banners
+    # named no section, and the '3' pushed the held-for-sale figures a column right, so the row was
+    # lost. A figure is printed after its caption: a one- or two-digit number that opens the row,
+    # directly before a capitalised word, with no figure until a word of the caption has been
+    # printed, is the caption's. Cased scripts only: a CJK or Arabic caption gives no such sign.
+    elif (_FACE_ROWS.get() and len(row) > 1 and _BARE_LIST_NUMBER.match(row[0].text.strip())
+            and row[1].text.strip()[:1].isupper() and _OPENS_A_WORD.match(row[1].text.strip())
+            and not _is_money_like(row[1].text, fmt)):
         label_words.append(row[0])
         i = 1
     while i < len(row):
@@ -2532,6 +2559,12 @@ def _opens_a_caption(words: list[Word], numbered: bool = False) -> bool:
         if numbered and len(ordered) > 1 and (_ROW_ENUMERATOR.match(ordered[0].text.strip())
                                               or _ROW_BULLET.match(ordered[0].text.strip())):
             ordered = ordered[1:]
+    # A BARE LIST NUMBER that `_scan_row` kept as a figure-less line's label ("1 Non-Current
+    # Liabilities") is that line's own list label, whatever the heading above it: the line opens a
+    # caption of its own. Mukand 2024-25 (consolidated, sheet 177) prints "Liabilities" over it; read
+    # as the head of a wrap, the banner took both list lines and the first figure row beneath them.
+    if _FACE_ROWS.get() and len(ordered) > 1 and _BARE_LIST_NUMBER.match(ordered[0].text.strip()):
+        ordered = ordered[1:]
     first = ordered[0].text.strip()
     text = " ".join(w.text for w in ordered)
     return bool(first[:1]) and first[:1].isupper() and not _CONT_STARTS.match(text)
@@ -3085,6 +3118,25 @@ def _merge_wrapped_labels(rows: list[list[Word]], fmt=None,
                 out.append(head_words + list(tail[0]) + list(row))
                 pending = []
                 skip_next.add(idx + 1)
+                continue
+            # …AND A FIGURES LINE WHOSE NOTE REFERENCES GO ON FROM THE CAPTION LINE ABOVE IT: Grupo
+            # Bimbo 2025 (cash flows, sheet 16) prints "Depreciation and amortization  8, 9, 11," and,
+            # half a line lower, "22, 24  24,838  23,051  18,929". The list above ends on its comma,
+            # so it is not finished. Read apart, the caption line held no figure and was lost, and the
+            # figures were filed under the caption "22," with the "24" taken as a fourth figure:
+            # depreciation bound no line, so operating cash flow came to 22,915 against 47,753
+            # printed. One caption, one note list, one row of figures.
+            head_label = _scan_row(head, fmt)[0] if head else []
+            last = max(head, key=lambda w: w.bbox.x1) if head else None
+            if (head and last is not None and head_label
+                    and not all(_NOTE_LIST_TOKEN.match(w.text.strip()) for w in head_label)
+                    and _NOTE_LIST_TOKEN.match(last.text.strip())
+                    and last.text.strip().endswith(",")
+                    and _figures_beside(_row_box(head), _row_box(row))):
+                if not pending:
+                    out.pop()
+                out.append(list(head) + list(row))
+                pending = []
                 continue
         # ON A MAINLAND FACE, A LINE SET RIGHT OF THE PENDING CAPTION'S LAST LINE STARTS A CAPTION
         # OF ITS OWN — the layout wraps to the left; see `_HANG_MIN`.
@@ -9507,9 +9559,14 @@ _BLOCK_HEAD_X0 = -1e9
 # decides what that means. A concept may still map a breakdown line by its caption (利息收入 under
 # 财务费用 is `is_pl__interest_income`), exactly as for a 其中：-captioned one.
 #
-# MAINLAND ONLY. An HKEX face writes "of which", and an English caption's character widths say
-# nothing about where the caption after "of which:" begins.
-_BREAKDOWN_LINE = re.compile(r"^\W*(?:其中|內中|内中)\s*[:：]")
+# …AND ITS ENGLISH FORM. A mainland filing that publishes its statements in English prints the same
+# 其中 as "Including:" (Kweichow Moutai 2025, sheets 81 and 83: "Financial expenses -1,017,357,824.20"
+# / "Including: Interest expenses 5,035,669.04" / "Interest income 1,015,862,460.02"), and other
+# faces print it as "Of which:". The marker is a word of its own there, so the caption after it
+# starts at the next word (`_breakdown_body_x0`). The colon is required: "Including discontinued
+# operations" is a caption, not a breakdown. Read as two rows of their own, the interest income was
+# added beside the financial expenses that already hold it.
+_BREAKDOWN_LINE = re.compile(r"^\W*(?:其中|內中|内中|(?i:including|of\s*which|among\s*which))\s*[:：]")
 
 
 @dataclass
@@ -9611,6 +9668,12 @@ def _breakdown_parent(open_breakdowns: list[_Breakdown], label_words: list[Word]
                   and abs(x0 - closed.line_x0) <= _INDENT_MIN else above)
         if parent is None or body is None:
             return None
+        # AN ENGLISH MARKER IS A WIDE WORD, and the breakdown's further lines are set inboard of
+        # the marker line's own start, not at the caption after it: Moutai 2025 (sheet 81) prints
+        # "Including: Interest expenses" at 0.117 with its caption at 0.182 and the next line,
+        # "Interest income", at 0.171. The edge is one indent inboard of the marker line.
+        if not _HAN.search(label.split(":")[0].split("：")[0]):
+            body = min(body, x0 + 2 * _INDENT_MIN)
         open_breakdowns.append(_Breakdown(parent=parent, line_x0=x0, body_x0=body))
         return parent
     return open_breakdowns[-1].parent if open_breakdowns else None
@@ -10262,7 +10325,16 @@ def _equity_entity_blocks(words: list[Word], fmt=None, fold=DETECT_FOLD
     return out
 
 
-def _build_line_items(words: list[Word], *, page_index: int, document_id: str | None,
+def _build_line_items(words: list[Word], **kwargs):
+    """`_build_page_rows`, with `_FACE_ROWS` saying whether these rows are a statement face."""
+    token = _FACE_ROWS.set(bool(kwargs.get("on_face", True)))
+    try:
+        return _build_page_rows(words, **kwargs)
+    finally:
+        _FACE_ROWS.reset(token)
+
+
+def _build_page_rows(words: list[Word], *, page_index: int, document_id: str | None,
                      source_kind: str, ordinal_start: int = 0,
                      number_format=None, statement: str | None = None,
                      log=None, scope: ScopeSelection | None = None,
@@ -11337,8 +11409,11 @@ def _build_line_items(words: list[Word], *, page_index: int, document_id: str | 
             # and reached NO concept on the parent's, having been offered only equity concepts.
             caption = apply_pipeline(label, steps)
             heading = _looks_like_header(label_words, steps) or id(row) in face_sections
-            banner = section_of_banner_only(caption) or (_numbered_banner(label) if on_face
-                                                         else None)
+            # (a bare list label ahead of it, "1 Non-Current Liabilities", is no word of it — see
+            # `_scan_row`)
+            banner = (section_of_banner_only(_BARE_LIST_LABEL.sub("", caption, count=1)
+                                             if on_face else caption)
+                      or (_numbered_banner(label) if on_face else None))
             if banner is None:
                 # A BANNER REPEATED OVER A CONTINUATION PAGE — see `_CONTINUED_MARK`. Its marker is
                 # in lower case, so the ALL-CAPS test misses it too, and the page's rows were read

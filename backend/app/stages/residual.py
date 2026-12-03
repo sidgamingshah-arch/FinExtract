@@ -301,6 +301,13 @@ _OF_WHICH = re.compile(
 # count. A breakdown of anything else — a line (其他权益工具), a total printed after its components
 # (…合计) — is money the section already holds once.
 _CAS_SPINE_LINE = re.compile(r"^\W*[一二三四五六七八九十]+、\s*(?![0-9０-９])\S")
+# …AND THE ENGLISH CAS FACE'S, numbered in Roman: Kweichow Moutai 2025 (sheet 81) prints "II. Total
+# operating cost 57,370,818,034.33" over "Including: Operating cost", "Interest expenses", "Taxes and
+# surcharges" … "Financial expense". Read as a breakdown of a line, the components were refused and
+# operating cost was lost from profit. A Roman number also opens counted lines elsewhere ("I Revenue
+# from operations" on an Ind AS face), so only a numbered line no line of the set holds is the
+# statement's own total here.
+_ROMAN_SPINE_LINE = re.compile(r"^\W*[IVX]{1,5}\.\s+[A-Za-z]")
 
 
 # fix-all S5 (S5-09) — A NUMBERED BLOCK WHOSE TOTAL IS PRINTED ON ITS HEADING. The mainland face prints
@@ -651,14 +658,23 @@ def _parts_of_a_claimed_line(ordered: list, claimed_line=lambda li: False,
     return out
 
 
+def _holds_a_set_line(li) -> bool:
+    """Whether a row is bound to a line of the set (not a placeholder for an unread caption)."""
+    key = li.canonical_key or ""
+    return bool(key) and not key.startswith("engine_unclassified")
+
+
 def _broken_down_rows(ordered: list) -> set:
     """Ids of face rows printed as a further line of a 其中 breakdown of a row the section counts."""
     by_id = {li.id: li for li in ordered}
     out: set = set()
     for li in ordered:
         parent = by_id.get(getattr(li, "parent_id", None))
-        if parent is not None and not _CAS_SPINE_LINE.match(_label(parent)):
-            out.add(li.id)
+        if parent is None or _CAS_SPINE_LINE.match(_label(parent)):
+            continue
+        if _ROMAN_SPINE_LINE.match(_label(parent)) and not _holds_a_set_line(parent):
+            continue
+        out.add(li.id)
     return out
 
 
@@ -2279,6 +2295,13 @@ def _sibling_sections(ctx, closes_of: dict) -> dict[str, tuple[str, ...]]:
 
     out: dict[str, set] = {}
     for _key, node in calculated_nodes(template or {}).items():
+        # fix-all r3 lane C: A DIFFERENCE IS NOT TWO HALVES. ICON's net working capital is current
+        # assets less current liabilities (`op: diff`); read as halves of one side, a row printed
+        # after 'Total Current Assets' was placed in the current liabilities — Mukand 2024-25's
+        # '3 Asset Held For Sale 7.57' (sheet 177), swept into other current liabilities. Only a
+        # rollup that adds its children joins its sections.
+        if ((node.get("rollup") or {}).get("op") or "sum") != "sum":
+            continue
         children = list((node.get("rollup") or {}).get("children") or [])
         kids = [closes_of[k] for k in children if k in closes_of]
         # EVERY child a section's closing total: the two halves of one side (total assets). The
