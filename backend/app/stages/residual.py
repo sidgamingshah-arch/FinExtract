@@ -1660,6 +1660,16 @@ def _residuals(ontology, terms: _Terms) -> list[_Residual]:
     return out
 
 
+def _section_sign(ontology, section: str) -> str | None:
+    """The sign convention ``section_defaults`` states for a section scope, as `_residuals` reads it."""
+    sign = None
+    for name, sd in (ontology.section_defaults or {}).items():
+        for scope in (sd.section_scope or [name]):
+            if scope == section and sd.sign_convention:
+                sign = sd.sign_convention
+    return sign
+
+
 def _token_of(section: str, canonical_key: str) -> str | None:
     """The banner token a section id names, falling back to the residual's own key.
 
@@ -2680,6 +2690,7 @@ class ResidualStage:
         # cross-section rescue and the reconciliation too, not merely out of the section map.
         usable = [r for r in sweep_only if r.sweepable]
         by_section = {r.section: r for r in usable}
+        by_key = {r.key: r for r in usable}
         for r in residuals:
             if r.conflicts:
                 ctx.log(f"residual:rulebook_conflict({r.key}):{','.join(r.conflicts)}")
@@ -2934,16 +2945,38 @@ class ResidualStage:
         cuts = _read_cuts(framework)
         cut_of = _cut_of_rows(ordered, cuts, statement_of, printings or {})
         _release_tax_lines_below_the_profit(ordered, cut_of, ctx)
-        _income_lines_below_the_operating_profit(ordered, cut_of, cuts, ctx)
+        # A bound line is moved to a cut's line only by a cut of a section with a leftover of its
+        # own (the HK operating profit): a cut of a section with none moves unclaimed rows only.
+        _income_lines_below_the_operating_profit(
+            ordered, cut_of, [c for c in cuts if c.section in by_section], ctx)
         cut_res: dict[str, _Residual] = {}
         for cut in cuts:
             main = by_section.get(cut.section)
             concept = next((m for m in ontology.mappings if m.canonical_key == cut.residual), None)
             if not cut.residual or cut.residual in cut_res:
                 continue
-            if main is None or concept is None:
+            if concept is None:
                 ctx.log(f"residual:position_cut_ignored({cut.section}:{cut.residual}): "
-                        f"{'no residual in the section' if main is None else 'no such concept'}")
+                        "no such concept")
+                continue
+            if main is None:
+                # fix-all r3 lane E — A CUT OF A SECTION WITH NO LEFTOVER OF ITS OWN. An Ind AS face
+                # prints its profits after the expense total, in a part of the statement with no
+                # others line (`is_pl`), and the rows between two of its profits are the line the
+                # cut names: 'Finance income (6.57)' among the charges below EBITDA (Laurus Labs
+                # 2025-26, sheet 137) is an expense, the rows under an 'Exceptional items' heading
+                # below the profit before exceptional items (HCLTech 2025-26, sheet 299) are the
+                # exceptional items. Swept under the framework's terms, the section's sign and the
+                # cut line's own exclusions.
+                if cut.section not in placeable_all:
+                    ctx.log(f"residual:position_cut_ignored({cut.section}:{cut.residual}): "
+                            "no such section")
+                    continue
+                cut_res[cut.residual] = _Residual(
+                    key=cut.residual, section=cut.section,
+                    token=placeable_all[cut.section][0], statement=placeable_all[cut.section][1],
+                    itemise=terms.itemise_required, section_sign=_section_sign(ontology, cut.section),
+                    exclude_patterns=tuple(concept.exclude_hints or []))
                 continue
             # The cut's bucket is swept under its section's terms: the same vetoes (no subtotal of
             # the section is swept below the cut either) and the same sign expectation.
@@ -3133,6 +3166,18 @@ class ResidualStage:
                                             printings=printings, closed_above=closed_above,
                                             siblings=siblings))
             target = by_section.get(section or "")
+            own = by_key.get(matched_own.get(li.id) or "")
+            if (own is not None and target is not own
+                    and (not own.statement or not stmt or own.statement == stmt)):
+                # fix-all r3 lane E — A PRINTED 'OTHERS' LINE IS ITS OWN LINE WHEREVER THE POSITION
+                # SIGNALS PLACE IT. Its caption matched the bucket exactly, inside the bucket's
+                # sections (the mapper's gate), and that is stronger evidence than the walk to the
+                # next bound subtotal. Chemplast Sanmar 2024-25 (consolidated, sheet 220) glues the
+                # 'Expenses' heading onto 'Total Income', so no income total is bound: 'Other
+                # income' 47.05 walked down to 'Total expenses', was refused there by other
+                # expenses' own exclusions, and total income lost it.
+                li.confidence.flags.append(f"residual_returned_to_its_own_line:{own.key}")
+                target, section = own, own.section
             # INTEGRATION: A RETAINED-PROFITS MOVEMENT THAT RESTATES THE YEAR'S PROFIT is not an
             # other adjustment: the line's formula already adds the profit for the year.
             if (target is not None and getattr(target, "key", "") == "is_retained__other_adj_to_retained_profits"):
@@ -3147,7 +3192,19 @@ class ResidualStage:
             # item, whatever its caption; after the bound profit before tax it is part of the tax
             # charge, which no residual holds.
             cut = cut_of.get(li.id)
-            if (cut is not None and target is not None and section == cut.section
+            if (cut is not None and target is None and section == cut.section
+                    and cut.section not in by_section):
+                # The cut of a section with no leftover of its own (see `cut_res` above).
+                if cut.residual in cut_res:
+                    target = cut_res[cut.residual]
+                    li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
+                else:
+                    ineligible += 1
+                    li.confidence.flags.append(
+                        f"residual_ineligible:printed below {cut.after[0]}"
+                        + (f" ({cut.reason})" if cut.reason else ""))
+                    continue
+            elif (cut is not None and target is not None and section == cut.section
                     and target is by_section.get(cut.section)):
                 if cut.residual in cut_res:
                     target = cut_res[cut.residual]

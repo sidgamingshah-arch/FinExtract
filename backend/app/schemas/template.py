@@ -74,6 +74,18 @@ class Rollup(BaseModel):
     # its current and deferred parts only in the tax note. Without it a total or subtotal that
     # read no part is published empty (`rollups.UNREAD_TOTAL_SHOWS`, user decision U2).
     printed_alone_is_the_line: bool = False
+    # A PART COUNTED WHERE THE FILING PRINTS IT (fix-all r3 lane E). Some parts sit above one total
+    # on one layout and below it on another: the share of the profit of associates is printed before
+    # the profit before exceptional items on most Ind AS faces (Asian Paints, JSW Steel, HUL) and
+    # after the tax on Laurus Labs ('VII. Share of profit/(loss) from associates and joint
+    # ventures, net of tax' 0.29, under 'VI. Profit for the year before share ...'). The layout says
+    # which total the part is inside, so the formula reads it from the layout, not from a print:
+    # ``counted_above`` {child: anchor} counts the child here only where it is not printed below
+    # the anchor's row (`rollups.PRINTED_BELOW`); ``added_below`` {key: anchor} adds a key that is no
+    # child only where it is. Without a printed position both read the template's own order: the
+    # child is counted, the key is not added.
+    counted_above: dict[str, str] = Field(default_factory=dict)
+    added_below: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _magnitude_members_are_children(self) -> "Rollup":
@@ -82,6 +94,12 @@ class Rollup(BaseModel):
         if stray and not self.use_reported_total_components:
             raise ValueError("cost_magnitude_children not among children: "
                              + ", ".join(sorted(stray)))
+        stray = [child for child in self.counted_above if child not in declared]
+        if stray:
+            raise ValueError("counted_above not among children: " + ", ".join(sorted(stray)))
+        clash = [key for key in self.added_below if key in declared]
+        if clash:
+            raise ValueError("added_below names a child: " + ", ".join(sorted(clash)))
         return self
 
 

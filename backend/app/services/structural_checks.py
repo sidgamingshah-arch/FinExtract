@@ -49,7 +49,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
-from app.services.rollups import CARVED_FROM_FACE, prints_loss_with_minus
+from app.services.rollups import CARVED_FROM_FACE, PRINTED_BELOW, prints_loss_with_minus
 from app.core.models import LineItem, RuleResult, StructuralReport
 from app.core.models.enums import LineRole
 from app.schemas.template import TemplateDefinition
@@ -122,6 +122,10 @@ class Relation:
     # engine spend such a component the same way: two readings of one relation is a spread whose
     # face and whose review queue contradict each other on the same subtotal.
     magnitudes: frozenset[str] = frozenset()
+    # The template's `counted_above` / `added_below` ({key: anchor}): a part counted where the
+    # filing prints it (`MappedValues.below`), as `rollups.evaluate` counts it.
+    counted_above: dict = field(default_factory=dict)
+    added_below: dict = field(default_factory=dict)
     note: str = ""
     # ``residual_framework.reconciliation.tolerance`` is authored as "one rounding unit per
     # contributing row", which is a per-relation quantity rather than a constant.
@@ -195,6 +199,9 @@ class MappedValues:
     # (key, slot) a row the mapper or an analyst bound gives a figure to — not the residual sweep's
     # alone (`rollups._readers.swept`).
     claimed: set = field(default_factory=set)
+    # (key, slot, anchor) whose every figure is printed below the anchor's row
+    # (`rollups.PRINTED_BELOW`): what `Rollup.counted_above` and `Rollup.added_below` read.
+    below: set = field(default_factory=set)
 
     def get(self, key: str, slot: Slot) -> Decimal | None:
         return self.values.get(key, {}).get(slot)
@@ -247,6 +254,7 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
                      if _printed(ev) is not None and not _is_restatement(ev)}
     out = MappedValues()
     unsigned_slots: set = set()
+    not_below: set = set()
     # ONE FACT PRINTED TWICE IS COUNTED ONCE — `periods.summable`'s rule, the one the grid, the
     # export and the KPIs read every figure through, applied here so the checks validate the figure
     # the grid publishes. Two rows of one concept are one fact when their captions name the same
@@ -285,6 +293,10 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
                 printed_at.setdefault(fact, page)
             if CARVED_FROM_FACE in (ev.confidence.flags or ()):
                 out.carved.add((key, slot))
+            anchors = {f[len(PRINTED_BELOW):] for f in (ev.confidence.flags or ())
+                       if str(f).startswith(PRINTED_BELOW)}
+            out.below.update((key, slot, a) for a in anchors)
+            not_below.add((key, slot, frozenset(anchors)))
             (out.signed if printed_signed else unsigned_slots).add((key, slot))
             seen = out.values.setdefault(key, {})
             seen[slot] = val if slot not in seen else seen[slot] + val
@@ -305,6 +317,9 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
         elif li.is_computed:
             out.derived.setdefault(key, "computed")
     out.signed -= unsigned_slots
+    # Below its anchor only where EVERY figure of the slot is.
+    out.below = {(k, sl, a) for k, sl, a in out.below
+                 if all(a in anchors for k2, sl2, anchors in not_below if (k2, sl2) == (k, sl))}
     return out
 
 
@@ -501,6 +516,10 @@ def relations(template: TemplateDefinition) -> list[Relation]:
                 id=f"rollup:{node.canonical_key}", kind="rollup", statement=stype,
                 target=node.canonical_key, components=tuple(children), op=node.rollup.op,
                 magnitudes=frozenset(m for m in magnitudes if m is not None),
+                counted_above={resolve(c): resolve(a)
+                               for c, a in (node.rollup.counted_above or {}).items()},
+                added_below={resolve(c): resolve(a)
+                             for c, a in (node.rollup.added_below or {}).items()},
             ))
         for ident in st.identities:
             lhs, rhs = resolve(ident.lhs), [resolve(c) for c in ident.rhs.children]
@@ -1450,6 +1469,7 @@ def _as_shown(template: TemplateDefinition, vals: MappedValues, rel) -> MappedVa
         calc = rollups.evaluate(
             tdef, reported, carved=lambda k, slot=slot: (k, slot) in vals.carved,
             signed=lambda k, slot=slot: (k, slot) in vals.signed,
+            below=lambda k, a, slot=slot: (k, slot, a) in vals.below,
             swept=lambda k, slot=slot: (vals.get(k, slot) is not None
                                         and (k, slot) not in vals.claimed))
         for k in keys:
@@ -1880,12 +1900,17 @@ def _check(rel: Relation, slot: Slot, vals: MappedValues,
     zeroed = set(assumed_zero)
     # A part a printed subtotal stands in for (`_standing_in`) is counted through the subtotal.
     parts = {c: (Decimal(0) if c in zeroed or c in covered or (c, slot) in vals.carved
+                 or (c in rel.counted_above and (c, slot, rel.counted_above[c]) in vals.below)
                  else vals.get(c, slot))
              for c in rel.components}
     contributions = _contributions(rel, parts,
                                    {c for c in rel.components if (c, slot) in vals.signed})
     actual = vals.get(rel.target, slot)
     stood_in = dict(stood_in or {})
+    # A part the layout prints below its anchor, inside this total (`Rollup.added_below`).
+    for extra, anchor in rel.added_below.items():
+        if (extra, slot, anchor) in vals.below and vals.get(extra, slot) is not None:
+            stood_in[extra] = stood_in.get(extra, Decimal(0)) + vals.get(extra, slot)
     expected = sum(contributions.values(), Decimal(0)) + sum(stood_in.values(), Decimal(0))
     diff = actual - expected
     tol_abs = rel.tol_abs

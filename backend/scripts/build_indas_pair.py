@@ -69,7 +69,25 @@ LINE_ITEMS_KEY = "output_csv_indas"
 # rows "Income", "Expenses" and "Tax expense", and a line may only claim a row under its own head.
 PL_INCOME, PL_EXPENSES, PL_TAX, PL_EXCEPTIONAL = (["pl_income"], ["pl_expenses"],
                                                   ["pl_tax_expense"], ["pl_exceptional_items"])
-ALL_PL = ["pl_income", "pl_expenses", "pl_tax_expense", "pl_exceptional_items", "is_pl"]
+# THE STATEMENT'S OWN SCOPE FIRST (fix-all r3 lane E). A line that may be printed anywhere on the
+# face (finance costs, depreciation, the profits, the share of associates, the exceptional items) is
+# a member of `is_pl`, the rows printed after the expense total, not of the income block: a section
+# is its FIRST scope (`rollups.section_members`), and with `pl_income` first the profits were the
+# income block's closing subtotals, so a row printed below the expense total was placed in the
+# income block and would have been swept into other income. The gate reads every scope in the list,
+# so what a line may claim does not change.
+ALL_PL = ["is_pl", "pl_income", "pl_expenses", "pl_tax_expense", "pl_exceptional_items"]
+# THE P&L LEFTOVER LINES (fix-all r3 lane E, the user's decision: "These line items should go into
+# others of the relevant sections"). A face row no line of the set reads goes to the others line of
+# the section it is printed in, at the sign that section gives it: under the expenses to other
+# expenses, under the income to other income. Each is still the row the statement prints under its
+# own caption ('Other expenses' returns to its own line, `residual.REPORTED_OTHER`).
+PL_LEFTOVERS = {"is_pl__other_income": "pl_income", "is_pl__other_expenses": "pl_expenses"}
+# A PROFIT IS NEVER A LEFTOVER of the income or the expenses. A face prints profits no line reads
+# ('PROFIT BEFORE SHARE OF PROFIT IN ASSOCIATES, EXCEPTIONAL ITEMS AND TAX', Asian Paints 2025-26
+# consolidated, sheet 232); swept as an expense it would be counted a second time.
+_PROFIT_CAPTION = (r"(?i)^\W*(?:[ivxl]{1,6}\W+)?\(?(?:profit|loss|earnings?)\)?"
+                   r"(?:\s*/\s*\(?(?:profit|loss)\)?)?\s+(?:before|after|for\s+the)\b")
 TOP = ["bs_top_level"]
 
 # (id, label, statement, section_scope, sign convention, analyst bucket)
@@ -573,7 +591,8 @@ LINES = {
           ["Other income", "Other income (net)", "Other non-operating income"],
           "Other income as the statement of profit and loss prints it, after revenue from "
           "operations (interest, dividends, gains on investments).",
-          exclude=[r"comprehensive", r"operating\s+revenue|from\s+operations", r"expens"],
+          exclude=[r"comprehensive", r"operating\s+revenue|from\s+operations", r"expens",
+                   _PROFIT_CAPTION],
           scope=PL_INCOME, bucket="income"),
         L("is_pl__total_income", "Total income",
           ["Total income", "Total revenue", "Total Income"],
@@ -626,8 +645,8 @@ LINES = {
           ["Other expenses", "Other expense", "Other operating expenses"],
           "Other expenses, the row under expenses that holds the expenses no other expense line "
           "names (power, freight, advertising, repairs), read as one row and not split.",
-          exclude=[r"^\s*other\s+(?:operating\s+)?income", r"comprehensive"], scope=PL_EXPENSES,
-          bucket="expenses"),
+          exclude=[r"^\s*other\s+(?:operating\s+)?income", r"comprehensive", _PROFIT_CAPTION],
+          scope=PL_EXPENSES, bucket="expenses"),
         L("is_pl__finance_costs", "Finance costs",
           ["Finance costs", "Finance cost", "Finance charges", "Interest and finance charges",
            "Interest and finance costs", "Interest and other finance costs", "Borrowing costs",
@@ -648,18 +667,32 @@ LINES = {
           "within expenses, or below EBITDA on a statement that prints it.",
           exclude=[r"accumulated|provision\s+for\s+depreciation", r"cash\s+flow|add\s*back"],
           scope=ALL_PL, bucket="expenses"),
-        # THE SUBTOTALS BELOW ARE READ AS PRINTED, with no formula. What they add up depends on
-        # how the company lays the statement out, and both reference filings lay it out apart from
-        # Schedule III's own: Asian Paints and Laurus print 'Total expenses' before finance costs and
-        # depreciation, then EBITDA, then those two; Asian Paints adds its share of associates before
-        # exceptional items, Laurus after tax. A formula for either layout would fail the other.
+        # THE PROFIT SUBTOTALS ARE THEIR FORMULAS (fix-all r3 lane A, the user's rule: a total
+        # "has to be computed from its sub line items"; its printed figure is only its check).
+        # Each formula is the one Schedule III defines, so it holds whatever the company's layout:
+        # total expenses is every expense line, finance costs and depreciation included; profit
+        # before exceptional items and tax is total income less total expenses, plus the share of
+        # associates. Asian Paints and Laurus print 'Total expenses' BEFORE finance costs and
+        # depreciation and then EBITDA: their printed total is short of the formula by those two
+        # lines, and that check says so, while every profit below it is the same figure either way.
+        # Laurus adds its share of associates after tax: the share is counted where the face prints
+        # it (`Rollup.counted_above` on this profit, `added_below` on the profit for the year, fix-all
+        # r3 lane E), so its profit before tax is the one printed. EBITDA stays read as printed: it
+        # is a line of one layout only, and a formula would publish one on every face that prints
+        # none (held, see its definition).
         L("is_pl__total_expenses", "Total expenses",
           ["Total expenses", "Total expense", "Total Expenses"],
-          "Total expenses as the statement prints the total. Read, not computed: a Schedule III "
-          "statement includes finance costs and depreciation in it, one that prints EBITDA leaves "
-          "them below it.",
+          "Total expenses as Schedule III totals them: cost of materials consumed, purchases of "
+          "stock-in-trade, changes in inventories, employee benefits expense, other expenses, "
+          "finance costs and depreciation and amortisation, as the template computes it; where the "
+          "statement prints it, that figure is read and compared. A statement that prints EBITDA "
+          "prints its total before finance costs and depreciation, and its check differs by them.",
           exclude=[r"tax", r"comprehensive"], scope=PL_EXPENSES, role="subtotal",
-          bucket="expenses"),
+          bucket="expenses",
+          roll=("sum", ["is_pl__cost_of_materials_consumed", "is_pl__purchases_of_stock_in_trade",
+                        "is_pl__changes_in_inventories", "is_pl__personnel_and_benefit_expenses",
+                        "is_pl__other_expenses", "is_pl__finance_costs",
+                        "is_pl__depreciation_and_amortisation"])),
         L("is_pl__ebitda", "EBITDA",
           ["EBITDA", "Earnings before interest, tax, depreciation and amortisation (EBITDA)",
            "Earnings before interest, tax, depreciation and amortisation",
@@ -678,9 +711,19 @@ LINES = {
           ["Profit before exceptional items and tax", "Profit/(loss) before exceptional items and tax",
            "(Loss)/profit before exceptional items and tax", "Loss before exceptional items and tax",
            "Profit before exceptional item and tax", "Profit before exceptional items and taxes"],
-          "Profit before exceptional items and tax as the statement prints it. Read, not "
-          "computed; empty where the statement prints no such line.",
-          exclude=[r"share\s+of"], sign="either", scope=ALL_PL, role="subtotal", bucket="others"),
+          "Profit before exceptional items and tax: total income less total expenses, plus the "
+          "share of the profit of associates and joint ventures, as the template computes it; "
+          "where the statement prints it, that figure is read and compared.",
+          exclude=[r"share\s+of"], sign="either", scope=ALL_PL, role="subtotal", bucket="others",
+          roll=("sum", ["is_pl__total_income", "is_pl__total_expenses",
+                        "is_pl__share_of_profit_of_associates"],
+                {"cost_magnitude_children": ["is_pl__total_expenses"],
+                 "required_children": ["is_pl__total_income", "is_pl__total_expenses"],
+                 # fix-all r3 lane E: the share of associates is inside this profit where the face
+                 # prints it above the profit before tax, and inside the profit for the year where
+                 # it prints it after the tax (Laurus Labs 2025-26 consolidated, sheet 137).
+                 "counted_above": {"is_pl__share_of_profit_of_associates":
+                                   "is_pl__profit_loss_before_tax"}})),
         L("is_pl__share_of_profit_of_associates", "Share of profit of associates and joint ventures",
           ["Share of profit of associates and joint ventures",
            "Share of profit/(loss) of associates and joint ventures",
@@ -709,10 +752,13 @@ LINES = {
           ["Profit before tax", "Profit/(loss) before tax", "(Loss)/profit before tax",
            "Loss before tax", "Profit before taxation", "Profit/(loss) before taxation",
            "Profit before income tax", "Profit before tax for the year"],
-          "Profit before tax as the statement prints it. Read, not computed: whether the share "
-          "of associates and the exceptional items are above it depends on the layout.",
+          "Profit before tax: profit before exceptional items and tax plus the exceptional items "
+          "(a charge negative), as the template computes it; where the statement prints it, that "
+          "figure is read and compared.",
           exclude=[r"exceptional", r"continuing|discontinued", r"share\s+of", r"comprehensive"],
-          sign="either", scope=ALL_PL, role="subtotal", bucket="others"),
+          sign="either", scope=ALL_PL, role="subtotal", bucket="others",
+          roll=("sum", ["is_pl__profit_before_exceptional_items_and_tax", "is_pl__exceptional_items"],
+                {"required_children": ["is_pl__profit_before_exceptional_items_and_tax"]})),
         L("is_pl__current_income_taxes", "Current tax",
           ["Current tax", "Current income tax", "Current tax expense", "Current tax for the year"],
           "Current tax for the year, under tax expense. Not deferred tax and not tax for earlier "
@@ -753,15 +799,20 @@ LINES = {
            "Net profit for the year", "Profit after tax", "Net profit after tax",
            "Profit/(loss) after tax", "(Loss)/profit after tax", "Loss after tax",
            "Profit for the year after share of profit/(loss) of associates and joint ventures"],
-          "Profit for the year as the statement prints it — after the share of associates where "
-          "the statement adds it after tax. Read, not computed.",
+          "Profit for the year: profit before tax less the total tax expense, as the template "
+          "computes it; where the statement prints it, that figure is read and compared.",
           exclude=[r"comprehensive", r"attributable", r"\bbefore\b", r"continuing|discontinued",
                    r"per\s+share|\beps\b", r"non[-\s]?controlling|minority",
                    r"brought\s+forward|carried|transferred|opening|closing|balance"],
           regex=[(r"^(?:[ivxl]{1,6}\s+)?(?:net\s+)?(?:profit|loss)(?:\s+(?:loss|profit))?\s+"
                  r"(?:for\s+the\s+(?:year|period)\s+after|after\s+tax(?:ation)?(?:\s+(?:and|&))?)"
                  r"\s+(?:the\s+)?share\s+(?:of|in)\s+(?:net\s+)?(?:profit|loss|result)")],
-          sign="either", scope=ALL_PL, role="total", bucket="others"),
+          sign="either", scope=ALL_PL, role="total", bucket="others",
+          roll=("diff", ["is_pl__profit_loss_before_tax", "is_pl__total_income_tax"],
+                {"required_children": ["is_pl__profit_loss_before_tax"],
+                 # …and added here where it is printed below the profit before tax.
+                 "added_below": {"is_pl__share_of_profit_of_associates":
+                                 "is_pl__profit_loss_before_tax"}})),
         L("is_pl__profit_attributable_to_owners", "Profit attributable to owners",
           ["Owners of the Company", "Owners of the parent", "Equity holders of the parent",
            "Equity holders of the parent company", "Equity holders of the Company",
@@ -1290,6 +1341,39 @@ SIGN_CONVENTION = {
 }
 
 
+# WHERE A ROW PRINTED AFTER THE EXPENSE TOTAL GOES (fix-all r3 lane E). Such a row is in `is_pl`,
+# the face below the expense total, which has no leftover line of its own: Schedule III prints the
+# profits there, and between them the rows that make one profit into the next. So the cut is by
+# the bound row printed above it (`residual._Cut`), and it names the line that block's rows are:
+# * below the bound EBITDA, the charges that face prints after it (finance costs, depreciation),
+#   so a row no line claims is an expense at its printed sign: Laurus Labs 2025-26 prints
+#   'Finance income (6.57)' between 'Depreciation and amortisation expense' and 'Finance costs'
+#   (consolidated, sheet 137), a credit among the charges;
+# * below the bound profit before exceptional items and tax, the exceptional items: HCLTech
+#   2025-26 prints the heading 'Exceptional items' and two rows under it, 'One time impact of New
+#   labour codes' 948 and 'One time impact of a material Bilateral Advance Pricing Agreement'
+#   5,733 (standalone, sheet 299), deducted by their place ('V Profit before tax' 10,024 =
+#   16,705 - 948 - 5,733), which the rule that reads that layout turns
+#   (`normalize._orient_exceptional_items_by_printed_profits`);
+# * below the bound profit before tax, nothing: the tax charge and the profits after it.
+POSITION_CUTS = [
+    {"section": "is_pl", "after": ["is_pl__ebitda"], "residual": "is_pl__other_expenses",
+     "reason": "printed among the charges below EBITDA"},
+    {"section": "is_pl", "after": ["is_pl__profit_before_exceptional_items_and_tax"],
+     "residual": "is_pl__exceptional_items",
+     "reason": "printed between the profit before exceptional items and tax and the profit before tax"},
+    {"section": "is_pl", "after": ["is_pl__profit_loss_before_tax"], "residual": "",
+     "reason": "printed below the profit before tax"},
+]
+
+
+def _framework(shared: dict) -> dict:
+    """The shared residual framework, with this face's position cuts."""
+    out = copy.deepcopy(shared)
+    out.setdefault("sweep", {})["position_cuts"] = copy.deepcopy(POSITION_CUTS)
+    return out
+
+
 def build() -> tuple[dict, dict]:
     policy = json.loads((SRC / "policy.json").read_text(encoding="utf-8"))
     section_of = {}
@@ -1302,6 +1386,8 @@ def build() -> tuple[dict, dict]:
     for spec in (s for sec in SECTIONS for s in LINES[sec[0]]):
         for child in (spec["roll"] or ("", []))[1]:
             assert child in section_of, (spec["key"], child)
+        for child in ((spec["roll"] or ("", [], {}))[2:3] or [{}])[0].get("cost_magnitude_children", []):
+            assert child in spec["roll"][1], (spec["key"], child)
 
     # ── template ────────────────────────────────────────────────────────────────────────────────
     statements = []
@@ -1317,8 +1403,9 @@ def build() -> tuple[dict, dict]:
                         "label_i18n": {"en": spec["label"]},
                         "role": spec["role"] or "line"}
                 if spec["roll"]:
-                    op, kids = spec["roll"]
-                    node["rollup"] = {"op": op, "children": list(kids)}
+                    op, kids, *extra = spec["roll"]
+                    node["rollup"] = {"op": op, "children": list(kids),
+                                      **copy.deepcopy(extra[0] if extra else {})}
                     if spec["key"] in PRINTED_ALONE:
                         node["rollup"]["printed_alone_is_the_line"] = True
                 children.append(node)
@@ -1363,13 +1450,28 @@ def build() -> tuple[dict, dict]:
                 "route": "face",
             }
             if calculated:
-                op, kids = spec["roll"]
+                op, kids, *extra = spec["roll"]
+                # A magnitude child (`cost_magnitude_children`) is `abs` and subtracted, as
+                # `rollups.Component.contribution` spends it (`test_formula_in_config`).
+                mags = set((extra[0] if extra else {}).get("cost_magnitude_children") or ())
                 item["extraction_mode"] = "extract_or_derive"
-                item["terms"] = [{"ref": c, "sign": -1 if (op == "diff" and n) else 1}
+                item["terms"] = [{"ref": c, "sign": -1 if (c in mags or (op == "diff" and n)) else 1,
+                                  **({"abs": True} if c in mags else {})}
                                  for n, c in enumerate(kids)]
                 item["match_priority"] = 99 if spec["role"] == "total" else 95
                 if k not in CROSS_CHECK_EXCEPT:
                     cross.append(k)
+            if k in PL_LEFTOVERS:
+                # A caption line AND its section's leftover: the row printed under its caption binds
+                # as before and is swept back to it, and the rows no line claims follow it there.
+                # Its own section, not the `is_pl` it inherits (`LineItemSet` fills a leftover's
+                # section from `inherits` where the line states none).
+                residuals.append(k)
+                item["residual_policy"] = {"framework": "residual_framework",
+                                           "section_scope": PL_LEFTOVERS[k],
+                                           "population": "sweep_only", "cross_section": False,
+                                           "notes_as_source": False, "plug": False,
+                                           "itemise": True}
             if spec.get("residual"):
                 residuals.append(k)
                 item["match_priority"] = 0
@@ -1431,12 +1533,15 @@ def build() -> tuple[dict, dict]:
         "prompt": PROMPT,
         "global_rules": rules,
         "scope_selection": scope_sel,
-        "residual_framework": copy.deepcopy(policy["residual_framework"]),
+        "residual_framework": _framework(policy["residual_framework"]),
         "items": items,
-        "others_master": {"note": "One leftover line per balance-sheet and cash-flow section, and "
-                                  "one for other comprehensive income: the rows of the section no "
-                                  "line claims are swept there, itemised. The statement of profit "
-                                  "and loss has none, so a row no line claims is left for review.",
+        "others_master": {"note": "One leftover line per balance-sheet and cash-flow section, one "
+                                  "for other comprehensive income, and, on the statement of profit "
+                                  "and loss, other income for the income and other expenses for the "
+                                  "expenses: the rows of the section no line claims are swept there, "
+                                  "itemised, each at its printed sign. A row printed after the "
+                                  "expense total goes where the position cuts of the residual "
+                                  "framework send it, and otherwise to review.",
                           "keys": residuals},
         "cross_check_master": {"note": "The calculated lines a filing prints: the printed figure "
                                        "is read and compared with the one the lines add up to.",
@@ -1446,14 +1551,20 @@ def build() -> tuple[dict, dict]:
         # The lines the sign proofs read (`stages.normalize.sign_keys`), named for every role whose
         # HK keys this set does not carry (refused at load otherwise). THE TAX RULE: this face's
         # 'Profit for the year' is profit before tax LESS the tax expense, and the tax lines hold a
-        # charge positive ('a credit is negative'); the template prints the profit and computes no
-        # formula for it, so the set says so (`tax_in_profit`). A face that prints its charge in
+        # charge positive ('a credit is negative'); the template's formula for the profit says so
+        # (`normalize.tax_in_profit`), and so does the set (`tax_in_profit`). A face that prints its charge in
         # brackets (HUL 'Current tax (3,525)') or a credit unsigned (Chemplast 'Deferred tax 58.71'
         # under a loss) is turned by the proof PBT + tax as printed = the printed profit. The
         # between-subtotals rule keeps the keys it read before (the profit before tax, from the
         # revenue down) and reads no tax line: its premise that a charge is stored negative is not
-        # this set's. The inventory change and the exceptional items are kept as printed here,
-        # so the HK rules that turn them are named empty.
+        # this set's. The inventory change is kept as printed, so the HK rule that turns it is
+        # named empty. THE EXCEPTIONAL ITEMS are added in the profit before tax's formula, so a
+        # charge must be negative: Schedule III prints 'V Profit before exceptional items and tax',
+        # 'VI Exceptional items' unsigned and 'VII Profit before tax (V-VI)' (JSW Steel 2024-25
+        # standalone 1,304; Asian Paints 2025-26 166.53 and 157.61), and the rule that turns a row
+        # printed as a deduction between those two printed profits
+        # (`normalize._orient_exceptional_items_by_printed_profits`) reads this set's line. A row
+        # that adds as printed ('Exceptional items: net credit/(charge)', HUL 422 / (89)) is kept.
         "sign_keys": {
             "profit_before_tax": ["is_pl__profit_loss_before_tax"],
             "tax_charge": ["is_pl__total_income_tax", "is_pl__current_income_taxes"],
@@ -1464,7 +1575,7 @@ def build() -> tuple[dict, dict]:
             "tax_lines": [],
             "pl_subtotals": ["is_pl__profit_loss_before_tax"],
             "revenue_lines": ["is_pl__sales_revenues"],
-            "exceptional_line": [],
+            "exceptional_line": ["is_pl__exceptional_items"],
             "inventory_change": [],
             "nci_share": ["is_pl__profit_attributable_to_nci"],
             "owners_share": ["is_pl__profit_attributable_to_owners"],

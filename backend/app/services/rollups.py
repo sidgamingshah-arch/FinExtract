@@ -33,6 +33,11 @@ from dataclasses import dataclass, field
 #: the structural checks.
 CARVED_FROM_FACE = "carved_from_face"
 
+#: A figure printed BELOW the row of the line named after the colon, in its own printing and column
+#: (`stages.normalize.mark_parts_printed_below_their_anchor`): what `Rollup.counted_above` and
+#: `Rollup.added_below` read to count a part in the total the layout puts it in.
+PRINTED_BELOW = "printed_below:"
+
 #: A carved figure the face SETTLED: the face row that printed the money inside its caption — a
 #: residual catch-all such as 长期应付款 — handed the whole of it to this line
 #: (`stages.note_sourced._settle_against_the_face`), so the line is now the money's only home and is
@@ -406,6 +411,25 @@ def _readers(rows: list[dict], basis: str, period: str, netted: dict[str, float]
     return groups, reported, overridden, carved, swept, signed
 
 
+def below_reader(rows: list[dict], basis: str, period: str):
+    """``(key, anchor) -> bool``: every figure the key has in this column is printed below the
+    anchor's row (`PRINTED_BELOW`). An analyst's answer is a figure, not a printing, and is not."""
+    groups: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("canonical_key"):
+            groups.setdefault(r["canonical_key"], []).append(r)
+
+    def below(key: str, anchor: str) -> bool:
+        figured = [v for x in groups.get(key, []) for v in x.get("values") or ()
+                   if v.get("basis") == basis and v.get("period_label") == period
+                   and v.get("value") is not None]
+        return bool(figured) and all(
+            PRINTED_BELOW + anchor in ((v.get("confidence") or {}).get("flags") or ())
+            for v in figured)
+
+    return below
+
+
 def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, period: str,
                   locale: str = "en",
                   netted: dict[str, float] | None = None) -> dict[str, "Calculated"]:
@@ -419,7 +443,8 @@ def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, perio
     groups, reported, overridden, carved, swept, signed = _readers(rows, basis, period, netted)
     return _assembled_is_read(evaluate(template_def, reported, labels=node_labels(template_def, locale),
                                        overridden=overridden, carved=carved, swept=swept,
-                                       signed=signed, nil=_printed_nil(rows, basis, period),
+                                       signed=signed, below=below_reader(rows, basis, period),
+                                       nil=_printed_nil(rows, basis, period),
                                        nil_total=_printed_nil_total(rows, basis, period)),
                               groups, basis, period)
 
@@ -544,6 +569,7 @@ def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, pe
     calc = _assembled_is_read(
         evaluate(template_def, reported, labels=node_labels(template_def, locale),
                  overridden=overridden, carved=carved, swept=swept, signed=signed,
+                 below=below_reader(rows, basis, period),
                  nil=_printed_nil(rows, basis, period),
                  nil_total=_printed_nil_total(rows, basis, period)),
         groups, basis, period)
@@ -683,7 +709,7 @@ def _missing_required(rollup: dict, figure, out: dict, reported, overridden,
 def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | None = None,
              prefer_calculated: bool = True, overridden=None,
              carved=None, swept=None, signed=None, nil=None,
-             nil_total=None) -> dict[str, Calculated]:
+             nil_total=None, below=None) -> dict[str, Calculated]:
     """Evaluate every calculated line for one (basis, period).
 
     ``reported(key)`` returns the figure the DOCUMENT gives for a canonical key — the extracted
@@ -775,10 +801,14 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
         # which is what the magnitude rule gave it too, so only the reversal moves.
         if signed is not None and magnitude:
             magnitude = {c for c in magnitude if not signed(c)}
+        counted_above = rollup.get("counted_above") or {}
         for i, child in enumerate(children):
             # A FIGURE ALREADY INSIDE ITS SIBLINGS is not added again — in a sum or in a residual's
             # deductions alike. See ``CascadeRung.carved_from_face``.
             if carved is not None and carved(child):
+                continue
+            # A PART THE LAYOUT PRINTS BELOW THIS TOTAL is not inside it (`Rollup.counted_above`).
+            if below is not None and child in counted_above and below(child, counted_above[child]):
                 continue
             # In a `diff`, the first term is added and the rest subtracted.
             sign = -1 if reported_total is not None and reported_total_op == DIFF \
@@ -793,6 +823,17 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
             if contribution is not None:
                 total = (sign * contribution if total is None
                          else total + sign * contribution)
+        # …AND IT IS INSIDE THE TOTAL THAT NAMES IT IN `added_below`, which adds it at its sign.
+        for extra, anchor in (rollup.get("added_below") or {}).items():
+            if below is None or not below(extra, anchor):
+                continue
+            val = figure(extra)
+            component = Component(canonical_key=extra, label=names.get(extra, extra),
+                                  value=val, sign=1, as_magnitude=False)
+            calc.components.append(component)
+            if component.contribution is not None:
+                total = (component.contribution if total is None
+                         else total + component.contribution)
         # A TOTAL WHOSE PARTS ARE ALL PRINTED NIL IS NIL. The formula read no figure, but the
         # filing prints its parts - a dash in this column (`_printed_nil`) - so the formula's value
         # is 0, not "no part read". Delta Electronics 2025 prints '-' against every OCI row of the

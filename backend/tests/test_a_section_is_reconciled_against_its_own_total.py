@@ -155,8 +155,6 @@ def _shipped(template: str, line_items: str):
 
 
 @pytest.mark.parametrize("template,line_items,section,nearest,covers", [
-    ("output_csv_indas_v1_template.json", "output_csv_indas_line_items.json",
-     "is_pl", "is_pl__total_income_tax", "3/17"),
     ("output_csv_icon_v1_template.json", "output_csv_icon_line_items.json",
      "cov_icon_other_information", "cov_icon__write_off_finished_goods", "0/3"),
 ])
@@ -174,11 +172,14 @@ def test_every_other_ind_as_section_keeps_its_total():
     assert by_section["is_oci"].target == "is_oci__total_other_comprehensive_income"
     assert by_section["cf_oper_indirect"].target == \
         "cf_oper_indirect__cash_flows_oper_activ_indirect"
-    assert [s for s, r in by_section.items() if "no_section_total" in r.extra] == ["is_pl"]
+    assert not [s for s, r in by_section.items() if "no_section_total" in r.extra]
 
 
 @pytest.mark.parametrize("template,line_items", [
     ("output_csv_usgaap_v1_template.json", "output_csv_usgaap_line_items.json"),
+    # fix-all r3 lane E: the Ind AS profits are their formulas too (they read no profit as
+    # printed any more), so the section is totalled by its profit for the year the same way.
+    ("output_csv_indas_v1_template.json", "output_csv_indas_line_items.json"),
 ])
 def test_a_profit_and_loss_whose_totals_are_formulas_is_totalled_by_its_profit(template,
                                                                                line_items):

@@ -1276,6 +1276,7 @@ class NormalizeStage:
         # BEFORE the subtotal proof, so the proof adds the inventory change as the formulas will.
         _orient_inventory_change_among_unsigned_costs(doc, ctx)
         _orient_exceptional_items_by_printed_profits(doc, ctx)
+        mark_parts_printed_below_their_anchor(doc, ctx)
         # AFTER the swept costs are oriented: the proof adds the rows as the formulas will.
         _orient_rows_between_printed_subtotals(doc, ctx)
         _orient_nci_by_owners_line(doc, ctx)
@@ -1859,6 +1860,59 @@ _BEFORE_EXCEPTIONAL = re.compile(
     r"\s+before\s+exceptional\s+items?\b", re.IGNORECASE)
 
 
+def mark_parts_printed_below_their_anchor(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """fix-all r3 lane E — WHERE A PART IS PRINTED, for the formulas that count it where it is.
+
+    A template rollup may count a part only where it is printed above another line's row
+    (`Rollup.counted_above`) and add it elsewhere where it is printed below (`Rollup.added_below`):
+    the share of associates is inside the profit before tax on most Ind AS faces and after the tax
+    on Laurus Labs 2025-26 consolidated (sheet 137: 'IV. Profit before tax' 1,181.88, the tax,
+    'VI. Profit for the year before share ...' 889.85, 'VII. Share of profit/(loss) from
+    associates and joint ventures, net of tax' 0.29, 'VIII. Profit for the year after share ...'
+    890.14). Each figure of such a part printed after a row bound to its anchor — the same basis,
+    on the anchor's page or the next — carries `rollups.PRINTED_BELOW` + the anchor. A layout
+    decides it, never a figure."""
+    from app.services.rollups import PRINTED_BELOW, calculated_nodes
+
+    template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+    if hasattr(template, "model_dump"):
+        template = template.model_dump(mode="json")
+    try:
+        nodes = calculated_nodes(template or {})
+    except Exception:  # noqa: BLE001
+        return 0
+    pairs = {(child, anchor) for node in nodes.values()
+             for field in ("counted_above", "added_below")
+             for child, anchor in (((node.get("rollup") or {}).get(field)) or {}).items()}
+    if not pairs:
+        return 0
+    marked = 0
+    for key, anchor in sorted(pairs):
+        anchors = [li for li in doc.line_items if li.canonical_key == anchor
+                   and li.printed_in is PrintedIn.FACE
+                   and (li.confidence.method or "") not in ("", "residual")]
+        if not anchors:
+            continue
+        for li in doc.line_items:
+            if li.canonical_key != key or li.printed_in is not PrintedIn.FACE:
+                continue
+            for ev in li.values.values():
+                page = _page_of(ev)
+                if page is None or ev.value is None:
+                    continue
+                if any(_page_of(aev) is not None and str(aev.basis) == str(ev.basis)
+                       and (_page_of(aev) == page and a.ordinal < li.ordinal
+                            or _page_of(aev) == page - 1)
+                       for a in anchors for aev in a.values.values()):
+                    flag = PRINTED_BELOW + anchor
+                    if flag not in ev.confidence.flags:
+                        ev.confidence.flags.append(flag)
+                        marked += 1
+    if marked:
+        ctx.log(f"normalize:parts_printed_below_their_anchor marked={marked}")
+    return marked
+
+
 def _orient_exceptional_items_by_printed_profits(doc: DocumentModel, ctx: PipelineContext) -> int:
     """review P3 — EXCEPTIONAL ITEMS PRINTED AS A DEDUCTION BETWEEN TWO PRINTED PROFITS.
 
@@ -1913,12 +1967,21 @@ def _orient_exceptional_items_by_printed_profits(doc: DocumentModel, ctx: Pipeli
                     continue
                 figures = [slots(li).get(col) for li in between]
                 figures = [ev for ev in figures if ev is not None]
-                if not figures or any(ev.sign_normalised for ev in figures):
+                top, want = Decimal(str(tev.value)), Decimal(str(bev.value))
+                tol = max(Decimal("1.5"), abs(want) * Decimal("0.0005"))
+                if not figures:
+                    # fix-all r3 lane E — A COLUMN WITH NO EXCEPTIONAL ITEM proves nothing either
+                    # way where its two profits are the same figure: HCLTech 2025-26 (standalone,
+                    # sheet 299) prints its two exceptional rows in the current year only, and the
+                    # prior year's 'III' and 'V' are both 16,474. It refuted the current year's
+                    # proof (16,705 - 948 - 5,733 = 10,024).
+                    if abs(top - want) > tol:
+                        refuted = True
+                    continue
+                if any(ev.sign_normalised for ev in figures):
                     refuted = True
                     continue
                 total = sum((Decimal(str(ev.value)) for ev in figures), Decimal(0))
-                top, want = Decimal(str(tev.value)), Decimal(str(bev.value))
-                tol = max(Decimal("1.5"), abs(want) * Decimal("0.0005"))
                 less, plus = abs(top - total - want) <= tol, abs(top + total - want) <= tol
                 if less and not plus:
                     proved += 1

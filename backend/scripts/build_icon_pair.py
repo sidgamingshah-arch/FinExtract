@@ -562,6 +562,14 @@ def _printed_hint(spelling: str) -> str:
     return rf"^\W*{body}\W*$"
 
 
+def _shared_framework(indas_framework: dict) -> dict:
+    """The Ind AS set's residual framework without the cuts its own face carries: a position cut
+    names the Ind AS set's lines (`build_indas_pair.POSITION_CUTS`), none of which ICON has."""
+    out = copy.deepcopy(indas_framework)
+    (out.get("sweep") or {}).pop("position_cuts", None)
+    return out
+
+
 def build() -> tuple[dict, dict, dict]:
     draft = json.loads((SRC / "company_v3_line_items_draft.json").read_text(encoding="utf-8"))
     captions = json.loads((SRC / "captions.json").read_text(encoding="utf-8"))
@@ -794,7 +802,7 @@ def build() -> tuple[dict, dict, dict]:
         "prompt": PROMPT,
         "global_rules": rules,
         "scope_selection": scope_sel,
-        "residual_framework": copy.deepcopy(indas["residual_framework"]),
+        "residual_framework": _shared_framework(indas["residual_framework"]),
         "items": items,
         "others_master": {"note": "One catch-all per balance-sheet section; the P&L has none, "
                                   "so a P&L row no line claims is left for review.",

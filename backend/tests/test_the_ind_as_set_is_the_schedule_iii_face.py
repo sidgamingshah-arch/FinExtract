@@ -129,9 +129,24 @@ def test_each_balance_sheet_and_cash_flow_section_has_one_leftover_line(raw):
         if node["canonical_key"] in residuals:
             by_section.setdefault(sec, []).append(node["canonical_key"])
     assert set(by_section) == {"bs_nca", "bs_ca", "bs_equity", "bs_ncl", "bs_cl", "is_oci",
-                               "cf_oper_indirect", "cf_investing", "cf_financing"}
-    assert all(len(v) == 1 for v in by_section.values()), by_section
-    assert "is_pl" not in by_section
+                               "cf_oper_indirect", "cf_investing", "cf_financing", "is_pl"}
+    assert all(len(v) == 1 for k, v in by_section.items() if k != "is_pl"), by_section
+    # fix-all r3 lane E (the user's decision: "These line items should go into others of the
+    # relevant sections"): the statement of profit and loss has one leftover per block it heads,
+    # other income for the income and other expenses for the expenses, each sweeping its own
+    # scope, not the `is_pl` it inherits.
+    assert sorted(by_section["is_pl"]) == ["is_pl__other_expenses", "is_pl__other_income"]
+    items = {i["key"]: i for i in raw[1]["items"]}
+    assert items["is_pl__other_income"]["residual_policy"]["section_scope"] == "pl_income"
+    assert items["is_pl__other_expenses"]["residual_policy"]["section_scope"] == "pl_expenses"
+    # What is printed after the expense total goes where the face's position cuts say, and the
+    # sections the profits are members of come first, so none of them closes the income block.
+    cuts = raw[1]["residual_framework"]["sweep"]["position_cuts"]
+    assert [(c["after"], c["residual"]) for c in cuts] == [
+        (["is_pl__ebitda"], "is_pl__other_expenses"),
+        (["is_pl__profit_before_exceptional_items_and_tax"], "is_pl__exceptional_items"),
+        (["is_pl__profit_loss_before_tax"], "")]
+    assert items["is_pl__profit_loss_before_tax"]["section_scope"][0] == "is_pl"
 
 
 @pytest.mark.parametrize("key,caption", [
@@ -162,19 +177,43 @@ def test_the_balance_sheet_balances_and_its_totals_add_up(raw):
         "bs_equity__total_equity", "bs_cl__total_liabilities"]
 
 
-def test_a_layout_dependent_pl_subtotal_is_read_as_printed(raw):
-    """Asian Paints and Laurus both print 'Total expenses' before finance costs and depreciation,
-    then EBITDA; Asian Paints adds its share of associates before exceptional items, Laurus after
-    tax. A formula for Schedule III's own layout fails both, so these carry none."""
+def test_a_pl_total_is_its_formula_and_its_printed_figure_the_check(raw):
+    """fix-all r3 lane A (review R2), the user's rule: a total "has to be computed from its sub line
+    items", its printed figure only the check. Each formula is the one Schedule III defines, so it
+    holds whatever the layout: Asian Paints and Laurus print 'Total expenses' before finance costs
+    and depreciation, then EBITDA, and their printed total is short of the formula by those two
+    lines; every profit below it is the same either way. EBITDA, a line of one layout only, stays
+    read as printed."""
     nodes = {node["canonical_key"]: node for _st, _sec, node in _nodes(raw[0])}
-    for key in ("is_pl__total_expenses", "is_pl__ebitda",
-                "is_pl__profit_before_exceptional_items_and_tax", "is_pl__profit_loss_before_tax",
-                "is_pl__profit_for_the_year"):
-        assert nodes[key]["role"] in ("subtotal", "total") and "rollup" not in nodes[key], key
+    assert "rollup" not in nodes["is_pl__ebitda"]
+    assert nodes["is_pl__total_expenses"]["rollup"] == {"op": "sum", "children": [
+        "is_pl__cost_of_materials_consumed", "is_pl__purchases_of_stock_in_trade",
+        "is_pl__changes_in_inventories", "is_pl__personnel_and_benefit_expenses",
+        "is_pl__other_expenses", "is_pl__finance_costs", "is_pl__depreciation_and_amortisation"]}
+    assert nodes["is_pl__profit_before_exceptional_items_and_tax"]["rollup"] == {
+        "op": "sum", "children": ["is_pl__total_income", "is_pl__total_expenses",
+                                  "is_pl__share_of_profit_of_associates"],
+        "cost_magnitude_children": ["is_pl__total_expenses"],
+        "required_children": ["is_pl__total_income", "is_pl__total_expenses"],
+        "counted_above": {"is_pl__share_of_profit_of_associates": "is_pl__profit_loss_before_tax"}}
+    assert nodes["is_pl__profit_loss_before_tax"]["rollup"] == {
+        "op": "sum", "children": ["is_pl__profit_before_exceptional_items_and_tax",
+                                  "is_pl__exceptional_items"],
+        "required_children": ["is_pl__profit_before_exceptional_items_and_tax"]}
+    assert nodes["is_pl__profit_for_the_year"]["rollup"] == {
+        "op": "diff", "children": ["is_pl__profit_loss_before_tax", "is_pl__total_income_tax"],
+        "required_children": ["is_pl__profit_loss_before_tax"],
+        "added_below": {"is_pl__share_of_profit_of_associates": "is_pl__profit_loss_before_tax"}}
+    for key in ("is_pl__total_expenses", "is_pl__profit_before_exceptional_items_and_tax",
+                "is_pl__profit_loss_before_tax", "is_pl__profit_for_the_year"):
+        assert nodes[key]["role"] in ("subtotal", "total") and nodes[key]["rollup"], key
     for key, children in (("is_pl__sales_revenues", 2), ("is_pl__total_income", 2),
                           ("is_pl__total_income_tax", 3),
                           ("is_oci__total_comprehensive_income", 2)):
         assert len(nodes[key]["rollup"]["children"]) == children, key
+    # The exceptional items are ADDED in the profit before tax, so the rule that turns a charge
+    # printed as a deduction between the two printed profits reads this set's line.
+    assert raw[1]["sign_keys"]["exceptional_line"] == ["is_pl__exceptional_items"]
 
 
 # ── the captions two Indian filings print ──────────────────────────────────────────────────────
