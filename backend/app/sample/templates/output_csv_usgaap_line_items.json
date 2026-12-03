@@ -3739,7 +3739,7 @@
   {
    "key": "is_pl__total_operating_expenses",
    "label": "Total operating expenses",
-   "type": "extracted",
+   "type": "calculated",
    "namespace": "template",
    "in_output": true,
    "inherits": "is_pl",
@@ -3750,13 +3750,36 @@
     "is_pl"
    ],
    "order": 60,
-   "definition": "Total operating expenses as printed. A multi-step statement prints it below gross profit, excluding cost of revenue; it is read as printed and not recomputed.",
+   "definition": "Total operating expenses: research and development, selling, general and administrative, depreciation and amortisation, restructuring and impairment and other operating expense, excluding cost of revenue, as the template computes it; where the statement prints it, that figure is read and compared.",
    "temporality": "duration",
    "unit_of_account": "subtotal",
    "sign_convention": "positive_expected",
    "analyst_bucket": "expenses",
    "match_priority": 95,
    "route": "face",
+   "extraction_mode": "extract_or_derive",
+   "terms": [
+    {
+     "ref": "is_pl__research_and_development",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__selling_general_and_administrative",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__depreciation_and_amortization",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__restructuring_and_impairment",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__other_operating_expense_income",
+     "sign": 1
+    }
+   ],
    "aliases": [
     "Total operating expenses",
     "Operating expenses"
@@ -3775,7 +3798,7 @@
   {
    "key": "is_pl__total_costs_and_expenses",
    "label": "Total costs and expenses",
-   "type": "extracted",
+   "type": "calculated",
    "namespace": "template",
    "in_output": true,
    "inherits": "is_pl",
@@ -3786,13 +3809,40 @@
     "is_pl"
    ],
    "order": 61,
-   "definition": "Total costs and expenses as printed. A single-step statement prints it below total revenues, including cost of revenue; it is read as printed and not recomputed.",
+   "definition": "Total costs and expenses: cost of revenue and the operating expenses, as the template computes it; where the statement prints it, that figure is read and compared.",
    "temporality": "duration",
    "unit_of_account": "subtotal",
    "sign_convention": "positive_expected",
    "analyst_bucket": "expenses",
    "match_priority": 95,
    "route": "face",
+   "extraction_mode": "extract_or_derive",
+   "terms": [
+    {
+     "ref": "is_pl__cost_of_revenue",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__research_and_development",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__selling_general_and_administrative",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__depreciation_and_amortization",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__restructuring_and_impairment",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__other_operating_expense_income",
+     "sign": 1
+    }
+   ],
    "aliases": [
     "Total costs and expenses",
     "Total costs & expenses",
@@ -3829,7 +3879,7 @@
   {
    "key": "is_pl__operating_income",
    "label": "Operating income (loss)",
-   "type": "extracted",
+   "type": "calculated",
    "namespace": "template",
    "in_output": true,
    "inherits": "is_pl",
@@ -3840,13 +3890,24 @@
     "is_pl"
    ],
    "order": 62,
-   "definition": "Operating income or loss as printed; read as printed and not recomputed.",
+   "definition": "Operating income or loss: gross profit less total operating expenses, as the template computes it; where the statement prints it, that figure is read and compared.",
    "temporality": "duration",
    "unit_of_account": "subtotal",
    "sign_convention": "either",
    "analyst_bucket": "income",
    "match_priority": 95,
    "route": "face",
+   "extraction_mode": "extract_or_derive",
+   "terms": [
+    {
+     "ref": "is_pl__gross_profit",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__total_operating_expenses",
+     "sign": -1
+    }
+   ],
    "aliases": [
     "Operating income",
     "Operating income (loss)",
@@ -4050,7 +4111,7 @@
   {
    "key": "is_pl__total_other_income_expense",
    "label": "Total other income (expense), net",
-   "type": "extracted",
+   "type": "calculated",
    "namespace": "template",
    "in_output": true,
    "inherits": "is_pl",
@@ -4061,13 +4122,28 @@
     "is_pl"
    ],
    "order": 66,
-   "definition": "Total non-operating income and expense as printed; read as printed and not recomputed.",
+   "definition": "Total non-operating income and expense: interest income, interest expense and other income and expense, each with the sign the face gives it, as the template computes it; where the statement prints it, that figure is read and compared.",
    "temporality": "duration",
    "unit_of_account": "subtotal",
    "sign_convention": "either",
    "analyst_bucket": "non_operating",
    "match_priority": 95,
    "route": "face",
+   "extraction_mode": "extract_or_derive",
+   "terms": [
+    {
+     "ref": "is_pl__interest_income",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__interest_expense",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__other_income_expense",
+     "sign": 1
+    }
+   ],
    "aliases": [
     "Total other income (expense), net",
     "Total other income (expense)",
@@ -4094,7 +4170,7 @@
   {
    "key": "is_pl__income_before_taxes",
    "label": "Income before income taxes",
-   "type": "extracted",
+   "type": "calculated",
    "namespace": "template",
    "in_output": true,
    "inherits": "is_pl",
@@ -4105,13 +4181,24 @@
     "is_pl"
    ],
    "order": 67,
-   "definition": "Income or loss before income taxes as printed; read as printed and not recomputed.",
+   "definition": "Income or loss before income taxes: operating income plus total non-operating income and expense, as the template computes it; where the statement prints it, that figure is read and compared.",
    "temporality": "duration",
    "unit_of_account": "subtotal",
    "sign_convention": "either",
    "analyst_bucket": "income",
    "match_priority": 95,
    "route": "face",
+   "extraction_mode": "extract_or_derive",
+   "terms": [
+    {
+     "ref": "is_pl__operating_income",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__total_other_income_expense",
+     "sign": 1
+    }
+   ],
    "aliases": [
     "Income before income taxes",
     "Income before provision for income taxes",
@@ -4239,7 +4326,7 @@
   {
    "key": "is_pl__income_from_continuing_operations",
    "label": "Income from continuing operations",
-   "type": "extracted",
+   "type": "calculated",
    "namespace": "template",
    "in_output": true,
    "inherits": "is_pl",
@@ -4250,13 +4337,24 @@
     "is_pl"
    ],
    "order": 70,
-   "definition": "Income or loss from continuing operations after income taxes, where the face prints it.",
+   "definition": "Income or loss from continuing operations: income before income taxes less the income tax expense, as the template computes it; where the statement prints it, that figure is read and compared.",
    "temporality": "duration",
    "unit_of_account": "subtotal",
    "sign_convention": "either",
    "analyst_bucket": "income",
    "match_priority": 95,
    "route": "face",
+   "extraction_mode": "extract_or_derive",
+   "terms": [
+    {
+     "ref": "is_pl__income_before_taxes",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__income_tax_expense",
+     "sign": -1
+    }
+   ],
    "aliases": [
     "Income from continuing operations",
     "Net income from continuing operations",
@@ -4332,7 +4430,7 @@
   {
    "key": "is_pl__profit_for_the_year",
    "label": "Net income (loss)",
-   "type": "extracted",
+   "type": "calculated",
    "namespace": "template",
    "in_output": true,
    "inherits": "is_pl",
@@ -4343,13 +4441,28 @@
     "is_pl"
    ],
    "order": 72,
-   "definition": "Net income or loss for the year as printed, including any part attributable to noncontrolling interests.",
+   "definition": "Net income or loss for the year, including any part attributable to noncontrolling interests: income from continuing operations plus the equity in earnings of affiliates and discontinued operations, as the template computes it; where the statement prints it, that figure is read and compared.",
    "temporality": "duration",
    "unit_of_account": "subtotal",
    "sign_convention": "either",
    "analyst_bucket": "income",
-   "match_priority": 95,
+   "match_priority": 99,
    "route": "face",
+   "extraction_mode": "extract_or_derive",
+   "terms": [
+    {
+     "ref": "is_pl__income_from_continuing_operations",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__equity_in_earnings_of_affiliates",
+     "sign": 1
+    },
+    {
+     "ref": "is_pl__discontinued_operations",
+     "sign": 1
+    }
+   ],
    "aliases": [
     "Net income",
     "Net income (loss)",
@@ -8457,6 +8570,13 @@
    "bs_cl__total_equity_and_liabilities",
    "is_pl__sales_revenues",
    "is_pl__gross_profit",
+   "is_pl__total_operating_expenses",
+   "is_pl__total_costs_and_expenses",
+   "is_pl__operating_income",
+   "is_pl__total_other_income_expense",
+   "is_pl__income_before_taxes",
+   "is_pl__income_from_continuing_operations",
+   "is_pl__profit_for_the_year",
    "is_oci__available_for_sale_securities",
    "is_oci__cash_flow_hedges",
    "is_oci__total_other_comprehensive_income",

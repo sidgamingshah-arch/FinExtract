@@ -12,8 +12,8 @@ says it is:
     pages, checked for numbers and labelled as written;
   * each asset, liability, equity and cash-flow section has one leftover line; the statement of
     operations has none, and each leftover line refuses the totals printed in its section;
-  * the statement-of-operations subtotals whose meaning depends on the filer's layout are read as
-    printed;
+  * the statement-of-operations totals are their formulas over the set's own lines, each one that
+    holds in either layout, and the printed figure is the check;
   * a US balance sheet prints no non-current banner, and the mapper reads a row the reader carries
     past "Total current assets" in the non-current half (`map_ontology._balance_sheet_past_total`),
     so every line is scoped to its own section alone, and a caption printed in both places binds
@@ -518,17 +518,42 @@ def test_the_net_change_in_cash_includes_the_exchange_rate_effect(raw):
         "cf_financing__net_increase_in_cash", "cf_financing__beg_of_period_cash_and_cash_equiv"]
 
 
-def test_a_layout_dependent_subtotal_is_read_as_printed(raw):
-    """A multi-step statement's total operating expenses excludes cost of revenue and a
-    single-step statement's total costs and expenses includes it; operating income and income
-    before taxes follow from whichever the filer prints. None carries a formula."""
+def test_an_income_statement_total_is_its_formula_and_its_printed_figure_the_check(raw):
+    """fix-all r3 lane A (review R2), the user's rule: a total "has to be computed from its sub line
+    items", its printed figure only the check. Each formula holds in either layout: total operating
+    expenses excludes cost of revenue and total costs and expenses includes it, whichever the filer
+    prints, and operating income is gross profit less total operating expenses."""
     nodes = {node["canonical_key"]: node for _st, _sec, node in _nodes(raw[0])}
-    for key in ("is_pl__total_operating_expenses", "is_pl__total_costs_and_expenses",
-                "is_pl__operating_income", "is_pl__total_other_income_expense",
-                "is_pl__income_before_taxes", "is_pl__profit_for_the_year"):
-        assert nodes[key]["role"] in ("subtotal", "total") and "rollup" not in nodes[key], key
+    opex = ["is_pl__research_and_development", "is_pl__selling_general_and_administrative",
+            "is_pl__depreciation_and_amortization", "is_pl__restructuring_and_impairment",
+            "is_pl__other_operating_expense_income"]
+    want = {
+        "is_pl__total_operating_expenses": {"op": "sum", "children": opex},
+        "is_pl__total_costs_and_expenses": {"op": "sum",
+                                            "children": ["is_pl__cost_of_revenue", *opex]},
+        "is_pl__operating_income": {"op": "diff", "children": [
+            "is_pl__gross_profit", "is_pl__total_operating_expenses"],
+            "required_children": ["is_pl__gross_profit"]},
+        "is_pl__total_other_income_expense": {"op": "sum", "children": [
+            "is_pl__interest_income", "is_pl__interest_expense", "is_pl__other_income_expense"]},
+        "is_pl__income_before_taxes": {"op": "sum", "children": [
+            "is_pl__operating_income", "is_pl__total_other_income_expense"],
+            "required_children": ["is_pl__operating_income"]},
+        "is_pl__income_from_continuing_operations": {"op": "diff", "children": [
+            "is_pl__income_before_taxes", "is_pl__income_tax_expense"],
+            "required_children": ["is_pl__income_before_taxes"]},
+        "is_pl__profit_for_the_year": {"op": "sum", "children": [
+            "is_pl__income_from_continuing_operations", "is_pl__equity_in_earnings_of_affiliates",
+            "is_pl__discontinued_operations"],
+            "required_children": ["is_pl__income_from_continuing_operations"]},
+    }
+    for key, rollup in want.items():
+        assert nodes[key]["role"] in ("subtotal", "total") and nodes[key]["rollup"] == rollup, key
     assert nodes["is_pl__gross_profit"]["rollup"] == {
         "op": "diff", "children": ["is_pl__sales_revenues", "is_pl__cost_of_revenue"]}
+    # The comprehensive-income statement's opening row stays a line of its own, checked against
+    # the net income by the template identity.
+    assert "rollup" not in nodes["is_oci__net_income"]
 
 
 # ── the US balance sheet's unheaded non-current rows ───────────────────────────────────────────

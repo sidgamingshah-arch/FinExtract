@@ -749,7 +749,17 @@
        "label_i18n": {
         "en": "Total operating expenses"
        },
-       "role": "subtotal"
+       "role": "subtotal",
+       "rollup": {
+        "op": "sum",
+        "children": [
+         "is_pl__research_and_development",
+         "is_pl__selling_general_and_administrative",
+         "is_pl__depreciation_and_amortization",
+         "is_pl__restructuring_and_impairment",
+         "is_pl__other_operating_expense_income"
+        ]
+       }
       },
       {
        "node_id": "is_pl__total_costs_and_expenses",
@@ -758,7 +768,18 @@
        "label_i18n": {
         "en": "Total costs and expenses"
        },
-       "role": "subtotal"
+       "role": "subtotal",
+       "rollup": {
+        "op": "sum",
+        "children": [
+         "is_pl__cost_of_revenue",
+         "is_pl__research_and_development",
+         "is_pl__selling_general_and_administrative",
+         "is_pl__depreciation_and_amortization",
+         "is_pl__restructuring_and_impairment",
+         "is_pl__other_operating_expense_income"
+        ]
+       }
       },
       {
        "node_id": "is_pl__operating_income",
@@ -767,7 +788,17 @@
        "label_i18n": {
         "en": "Operating income (loss)"
        },
-       "role": "subtotal"
+       "role": "subtotal",
+       "rollup": {
+        "op": "diff",
+        "children": [
+         "is_pl__gross_profit",
+         "is_pl__total_operating_expenses"
+        ],
+        "required_children": [
+         "is_pl__gross_profit"
+        ]
+       }
       },
       {
        "node_id": "is_pl__interest_expense",
@@ -803,7 +834,15 @@
        "label_i18n": {
         "en": "Total other income (expense), net"
        },
-       "role": "subtotal"
+       "role": "subtotal",
+       "rollup": {
+        "op": "sum",
+        "children": [
+         "is_pl__interest_income",
+         "is_pl__interest_expense",
+         "is_pl__other_income_expense"
+        ]
+       }
       },
       {
        "node_id": "is_pl__income_before_taxes",
@@ -812,7 +851,17 @@
        "label_i18n": {
         "en": "Income before income taxes"
        },
-       "role": "subtotal"
+       "role": "subtotal",
+       "rollup": {
+        "op": "sum",
+        "children": [
+         "is_pl__operating_income",
+         "is_pl__total_other_income_expense"
+        ],
+        "required_children": [
+         "is_pl__operating_income"
+        ]
+       }
       },
       {
        "node_id": "is_pl__income_tax_expense",
@@ -839,7 +888,17 @@
        "label_i18n": {
         "en": "Income from continuing operations"
        },
-       "role": "subtotal"
+       "role": "subtotal",
+       "rollup": {
+        "op": "diff",
+        "children": [
+         "is_pl__income_before_taxes",
+         "is_pl__income_tax_expense"
+        ],
+        "required_children": [
+         "is_pl__income_before_taxes"
+        ]
+       }
       },
       {
        "node_id": "is_pl__discontinued_operations",
@@ -857,7 +916,18 @@
        "label_i18n": {
         "en": "Net income (loss)"
        },
-       "role": "total"
+       "role": "total",
+       "rollup": {
+        "op": "sum",
+        "children": [
+         "is_pl__income_from_continuing_operations",
+         "is_pl__equity_in_earnings_of_affiliates",
+         "is_pl__discontinued_operations"
+        ],
+        "required_children": [
+         "is_pl__income_from_continuing_operations"
+        ]
+       }
       },
       {
        "node_id": "is_pl__net_income_attributable_to_nci",

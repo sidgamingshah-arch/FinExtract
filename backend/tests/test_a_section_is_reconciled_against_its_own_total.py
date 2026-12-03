@@ -10,6 +10,10 @@ anything at all:
     US GAAP profit and loss  is_pl__gross_profit       reaches 3 of 22
     ICON other information   cov_icon__write_off_…     reaches 0 of 3
 
+(The US GAAP profit and loss has had its total since fix-all r3 lane A gave its income-statement
+totals formulas: net income reaches the section, and the netting section is skipped for its
+undeclared signs instead.)
+
 So the check asserted that total tax equals every line of the statement. On JSW Steel 2024-25 —
 the one Indian filing whose costs count as signed, so the one it ran on — it failed on both
 statements by the whole P&L: standalone 116,451 against a printed tax of 706.
@@ -153,8 +157,6 @@ def _shipped(template: str, line_items: str):
 @pytest.mark.parametrize("template,line_items,section,nearest,covers", [
     ("output_csv_indas_v1_template.json", "output_csv_indas_line_items.json",
      "is_pl", "is_pl__total_income_tax", "3/17"),
-    ("output_csv_usgaap_v1_template.json", "output_csv_usgaap_line_items.json",
-     "is_pl", "is_pl__gross_profit", "3/22"),
     ("output_csv_icon_v1_template.json", "output_csv_icon_line_items.json",
      "cov_icon_other_information", "cov_icon__write_off_finished_goods", "0/3"),
 ])
@@ -173,6 +175,22 @@ def test_every_other_ind_as_section_keeps_its_total():
     assert by_section["cf_oper_indirect"].target == \
         "cf_oper_indirect__cash_flows_oper_activ_indirect"
     assert [s for s, r in by_section.items() if "no_section_total" in r.extra] == ["is_pl"]
+
+
+@pytest.mark.parametrize("template,line_items", [
+    ("output_csv_usgaap_v1_template.json", "output_csv_usgaap_line_items.json"),
+])
+def test_a_profit_and_loss_whose_totals_are_formulas_is_totalled_by_its_profit(template,
+                                                                               line_items):
+    """fix-all r3 lane A: the US GAAP income-statement totals are their formulas now, so the
+    section's total is the profit for the year, which reaches the section, as on the HK template.
+    The section nets — revenue and costs stored positive — and declares its signs `either`, so the
+    reconciliation is still not asserted (a plain sum of revenue and positive costs is not the
+    profit); it is skipped for that reason instead of for having no total."""
+    rel = _shipped(template, line_items)["is_pl"]
+    assert rel.target == "is_pl__profit_for_the_year"
+    assert "no_section_total" not in rel.extra
+    assert rel.broken == "section_signs_not_declared_one_way"
 
 
 def test_the_hk_template_keeps_every_section_total():

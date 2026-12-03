@@ -124,9 +124,15 @@ WHAT IT DECIDES, and why:
   preferred stock are printed between the liabilities and the equity and are neither. In the
   equity section they would break its reconciliation; swept, they would land in whichever section
   comes next.
-* EXPENSES ARE STORED AS PRINTED, positive, as a 10-K prints them. Subtotals whose meaning depends
-  on the layout (total operating expenses, total costs and expenses, operating income, income
-  before income taxes) are read as printed and not recomputed. Cash flows keep the sign the
+* EXPENSES ARE STORED AS PRINTED, positive, as a 10-K prints them. THE INCOME STATEMENT'S TOTALS
+  ARE THEIR FORMULAS, each over the set's own lines, and the printed figure is only the check
+  (fix-all r3 lane A, the user's rule: a total "has to be computed from its sub line items"). Each
+  formula is one that holds in either layout: total operating expenses excludes cost of revenue
+  and total costs and expenses includes it, whichever of the two the filer prints; operating
+  income is gross profit less total operating expenses; income before income taxes adds the
+  non-operating total; net income is income before income taxes less the tax, plus equity-method
+  earnings and discontinued operations. A filer that prints a 'Total operating expenses' holding
+  its cost of sales (Madrigal 2025) has a check that differs by it. Cash flows keep the sign the
   statement prints, and the net change in cash includes the effect of exchange rates, as a 10-K
   prints it.
 * KEYS. The ``bs_*``/``is_*``/``cf_*`` section prefixes stay, and so do the keys application code
@@ -959,16 +965,25 @@ LINES = {
                  r"consideration(?:\s+liabilit(?:y|ies))?$"]),
         L("is_pl__total_operating_expenses", "Total operating expenses",
           ["Total operating expenses", "Operating expenses"],
-          "Total operating expenses as printed. A multi-step statement prints it below gross "
-          "profit, excluding cost of revenue; it is read as printed and not recomputed.",
+          "Total operating expenses: research and development, selling, general and "
+          "administrative, depreciation and amortisation, restructuring and impairment and other "
+          "operating expense, excluding cost of revenue, as the template computes it; where the "
+          "statement prints it, that figure is read and compared.",
           role="subtotal", bucket="expenses",
+          roll=("sum", ["is_pl__research_and_development", "is_pl__selling_general_and_administrative",
+                        "is_pl__depreciation_and_amortization", "is_pl__restructuring_and_impairment",
+                        "is_pl__other_operating_expense_income"]),
           regex=[E + r"(?:total\s+)?operating\s+expenses$"]),
         L("is_pl__total_costs_and_expenses", "Total costs and expenses",
           ["Total costs and expenses", "Total costs and operating expenses", "Total operating costs",
            "Total expenses", "Costs and expenses", "Total operating costs and expenses"],
-          "Total costs and expenses as printed. A single-step statement prints it below total "
-          "revenues, including cost of revenue; it is read as printed and not recomputed.",
+          "Total costs and expenses: cost of revenue and the operating expenses, as the template "
+          "computes it; where the statement prints it, that figure is read and compared.",
           role="subtotal", bucket="expenses",
+          roll=("sum", ["is_pl__cost_of_revenue", "is_pl__research_and_development",
+                        "is_pl__selling_general_and_administrative",
+                        "is_pl__depreciation_and_amortization", "is_pl__restructuring_and_impairment",
+                        "is_pl__other_operating_expense_income"]),
           regex=[E + r"(?:total\s+)?(?:operating\s+)?costs?\s+and\s+(?:operating\s+)?expenses$",
                  E + r"total\s+(?:operating\s+)?(?:costs|expenses)$",
                  # BlackRock 2025 prints it singular: "Total expense" 17,171.
@@ -977,8 +992,11 @@ LINES = {
           ["Operating income", "Operating income (loss)", "Operating loss", "Income from operations",
            "Loss from operations", "Income (loss) from operations", "Operating profit", "Operating earnings",
            "Earnings from operations"],
-          "Operating income or loss as printed; read as printed and not recomputed.",
+          "Operating income or loss: gross profit less total operating expenses, as the template "
+          "computes it; where the statement prints it, that figure is read and compared.",
           sign="either", role="subtotal", bucket="income",
+          roll=("diff", ["is_pl__gross_profit", "is_pl__total_operating_expenses"],
+                {"required_children": ["is_pl__gross_profit"]}),
           regex=[E + r"operating\s+(?:income|profit|loss|earnings)(?:\s+(?:loss|profit|income))?$",
                  E + r"(?:income|loss|earnings|profit)(?:\s+(?:loss|income))?\s+from\s+operations$"]),
         L("is_pl__interest_expense", "Interest expense",
@@ -1019,16 +1037,24 @@ LINES = {
           ["Total other income (expense), net", "Total other income (expense)",
            "Total other (income) expense, net", "Total non-operating income (expense)",
            "Total other expense, net", "Total other income, net"],
-          "Total non-operating income and expense as printed; read as printed and not recomputed.",
+          "Total non-operating income and expense: interest income, interest expense and other "
+          "income and expense, each with the sign the face gives it, as the template computes it; "
+          "where the statement prints it, that figure is read and compared.",
           sign="either", role="subtotal", bucket="non_operating",
+          roll=("sum", ["is_pl__interest_income", "is_pl__interest_expense",
+                        "is_pl__other_income_expense"]),
           regex=[E + r"total\s+(?:other|non\s*operating|interest\s+and\s+other)\s+(?:income|expenses?|gains?|"
                  r"loss(?:es)?)(?:\s+(?:and\s+)?(?:income|expenses?|gains?|loss(?:es)?))*(?:\s+net)?$"]),
         L("is_pl__income_before_taxes", "Income before income taxes",
           ["Income before income taxes", "Income before provision for income taxes",
            "Income (loss) before income taxes", "Earnings before income taxes", "Loss before income taxes",
            "Income before taxes", "Consolidated profit before taxes"],
-          "Income or loss before income taxes as printed; read as printed and not recomputed.",
+          "Income or loss before income taxes: operating income plus total non-operating income "
+          "and expense, as the template computes it; where the statement prints it, that figure is "
+          "read and compared.",
           sign="either", role="subtotal", bucket="income",
+          roll=("sum", ["is_pl__operating_income", "is_pl__total_other_income_expense"],
+                {"required_children": ["is_pl__operating_income"]}),
           regex=[E + r"(?:consolidated\s+)?(?:income|earnings|profit|loss)(?:\s+(?:loss|income|earnings|profit))?"
                  r"(?:\s+from\s+continuing\s+operations)?\s+before\s+(?:provision\s+for\s+|benefit\s+from\s+)?"
                  r"(?:income\s+)?tax(?:es|ation)?\b.*$"]),
@@ -1055,8 +1081,12 @@ LINES = {
         L("is_pl__income_from_continuing_operations", "Income from continuing operations",
           ["Income from continuing operations", "Net income from continuing operations",
            "Income (loss) from continuing operations", "Earnings from continuing operations"],
-          "Income or loss from continuing operations after income taxes, where the face prints it.",
+          "Income or loss from continuing operations: income before income taxes less the income "
+          "tax expense, as the template computes it; where the statement prints it, that figure is "
+          "read and compared.",
           sign="either", role="subtotal", bucket="income",
+          roll=("diff", ["is_pl__income_before_taxes", "is_pl__income_tax_expense"],
+                {"required_children": ["is_pl__income_before_taxes"]}),
           exclude=[r"\bbefore\b", r"attributable"] + _NOT_PER_SHARE,
           regex=[E + r"(?:net\s+)?(?:income|earnings|loss|profit)(?:\s+(?:loss|income|earnings))?\s+from\s+"
                  r"continuing\s+operations(?:\s+net\s+of\s+(?:income\s+)?tax(?:es)?)?$"]),
@@ -1072,9 +1102,14 @@ LINES = {
           ["Net income", "Net income (loss)", "Net loss", "Net earnings", "Consolidated net income",
            "Net earnings (loss)", "Net (loss) income", "Profit of consolidated and affiliated companies",
            "Net income including noncontrolling interests"],
-          "Net income or loss for the year as printed, including any part attributable to "
-          "noncontrolling interests.",
+          "Net income or loss for the year, including any part attributable to noncontrolling "
+          "interests: income from continuing operations plus the equity in earnings of affiliates "
+          "and discontinued operations, as the template computes it; where the statement prints "
+          "it, that figure is read and compared.",
           sign="either", role="total", bucket="income",
+          roll=("sum", ["is_pl__income_from_continuing_operations",
+                        "is_pl__equity_in_earnings_of_affiliates", "is_pl__discontinued_operations"],
+                {"required_children": ["is_pl__income_from_continuing_operations"]}),
           exclude=[r"attributable", r"available\s+to", r"\bfrom\b"] + _NOT_PER_SHARE,
           regex=[E + r"(?:consolidated\s+)?net\s+(?:income|earnings|loss|profit)(?:\s+(?:loss|income|earnings))?"
                  r"(?:\s+including\s+non\s*controlling\s+interests?)?$"]),
