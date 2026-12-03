@@ -716,8 +716,10 @@ def _a_formula_of_declared_magnitudes(rel: "Relation", computed: frozenset[str],
     Ind AS template 'Total expenses' was skipped on all eight filings while Asian Paints' formula
     (30,311.88) and its printed 'Total Expenses (II)' (28,887.62) differ, and 'Total income'
     stopped being checked on Chemplast, HUL and JSW once the sweep put rows in its parts. A set that
-    declares no line signs (the Hong Kong set) gates as before."""
-    if rel.kind != "rollup" or rel.target not in computed:
+    declares no line signs (the Hong Kong set) gates as before. Not the balance sheet, whose signs
+    are never in doubt (`_SIGNS_NEVER_IN_DOUBT`) and whose absent parts have their own rule
+    (`_nil_when_absent`)."""
+    if rel.kind != "rollup" or rel.target not in computed or rel.statement in _SIGNS_NEVER_IN_DOUBT:
         return False
     if line_signs.get(rel.target) != "positive_expected":
         return False
@@ -774,7 +776,12 @@ def declared_costs(template: TemplateDefinition, ontology=None) -> frozenset[str
     key_of = {n.node_id: n.canonical_key for n in template.all_nodes()}
     for node in template.all_nodes():
         rollup = getattr(node, "rollup", None)
+        # A key spent as a magnitude only where the layout adds it (`Rollup.added_below`) is not
+        # thereby declared a cost: it is no part of the rollup's own arithmetic (review R4).
+        below = set(getattr(rollup, "added_below", None) or ())
         for child in (getattr(rollup, "cost_magnitude_children", None) or ()):
+            if child in below and child not in (getattr(rollup, "children", None) or ()):
+                continue
             key = key_of.get(child) or child
             if key:
                 out.add(key)
@@ -1695,6 +1702,12 @@ def evaluate_structure(template: TemplateDefinition,
         zero_fill = rel.kind == "section_reconciliation" or (
             rel.kind == "rollup" and rel.op == "sum"
             and any(c.endswith("__others") for c in rel.components))
+        # …and so is a LINE among the parts of a formula total of declared magnitudes, as its
+        # formula counts it (review R3): NVIDIA prints no depreciation or restructuring row, and
+        # its 'Total operating expenses' was never checked against the formula the grid shows. A
+        # part that is itself a formula total and printed nothing is not nil: it stays unknown.
+        formula_nil = (not zero_fill
+                       and _a_formula_of_declared_magnitudes(rel, computed_keys, line_signs))
 
         unmapped: dict[Slot, list[str]] = {}
         mixed: list[Slot] = []
@@ -1728,6 +1741,7 @@ def evaluate_structure(template: TemplateDefinition,
             # is nil when absent, not unknown — see ``_nil_when_absent``, including why the test is
             # restricted to this relation's own statement.
             unknown = ([] if zero_fill
+                       else [c for c in missing if c in computed_keys] if formula_nil
                        else [c for c in missing if nil_absent.get(c) != rel.statement])
             if unknown:
                 unmapped[slot] = unknown

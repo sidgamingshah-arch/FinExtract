@@ -69,3 +69,22 @@ def test_a_total_operating_expenses_printed_with_its_cost_of_sales_is_checked_no
     assert shown["is_pl__operating_income"] == pytest.approx(-300097)
     assert shown["is_pl__profit_for_the_year"] == pytest.approx(-288284)
     assert got["prior"][0]["is_pl__profit_for_the_year"] == pytest.approx(-465892)
+
+
+def test_the_check_of_a_formula_total_runs_and_reports_the_difference():
+    # fix-all r3 review R3/P2. 'Total operating expenses' was never checked on a 10-K
+    # (`component_signs_not_established`, then `components_not_mapped`): the set declares the total
+    # and its parts magnitudes, and a part the face does not print is nil, as the formula counts it.
+    # NVIDIA's formula is its print; Madrigal's printed total holds its cost of sales, and the check
+    # now says so (1,202,352 against 1,258,500) instead of saying nothing.
+    from app.schemas.template import TemplateDefinition
+    from app.services.structural_checks import evaluate_structure
+
+    for fixture, status in (("xc_nvidia_income_statement", "pass"),
+                            ("xc_madrigal_operations", "fail")):
+        doc, _logs = _run("usgaap", fixture, normalise=True)
+        report = evaluate_structure(TemplateDefinition.model_validate(_template("usgaap")),
+                                    doc.line_items, build_working_view(_set("usgaap")))
+        got = [r for r in report.results if r.rule_id == "rollup:is_pl__total_operating_expenses"
+               and r.scope_key.endswith("/current")]
+        assert got and got[0].status == status, (fixture, [(r.scope_key, r.status) for r in got])
