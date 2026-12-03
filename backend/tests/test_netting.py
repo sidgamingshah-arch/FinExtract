@@ -98,10 +98,16 @@ def test_template_detail_exposes_netting_rules(client):
     # earlier test publishes a revision, the first row is that draft rather than the reference
     # template this test is about. The suite already learned this once, in the e2e template-index
     # test; asserted here the same way, on the template it means.
-    tpls = [t for t in client.get("/api/v1/templates").json()
-            if t["template_key"] == "hkfrs_hk_china_v1"]
-    assert tpls, "the shipped template is not stored"
-    tid = next(t["id"] for t in tpls if t["is_latest"])
+    #
+    # THE SET IS PUBLISHED HERE. `hkfrs_hk_china_v1` is seeded template-only, so its netting rules
+    # exist only once a set that declares them targets it. This test used to find that set only
+    # when an earlier test (test_coverage_contract, test_open_items, test_pdf_extract) had
+    # published it into the session database, so it failed when run alone or first.
+    from tests.hkfrs_set import publish_hkfrs_set
+
+    _cfg, tpl = publish_hkfrs_set(client)
+    assert tpl["template_key"] == "hkfrs_hk_china_v1"
+    tid = tpl["id"]
     d = client.get(f"/api/v1/templates/{tid}/detail").json()
     assert "netting_rules" in d
     rule = next((r for r in d["netting_rules"]
