@@ -2374,6 +2374,14 @@ _SCHEDULE_III_INCOME_HEADING = re.compile(r"(?i)^\W*(?:(?:[ivxl]{1,6}|[a-h])[.)]
 # its statement of income; each read as the first words of the caption under it, and cash and
 # compensation reached no line. A heading naming no section: the rows read where they did.
 _LONE_STATEMENT_HEADING = re.compile(r"(?i)^\W*(?:assets|liabilities|expense)$")
+# fix-all r3 lane B — A CASH FLOW'S DIRECTION HEADING, printed alone over the rows of one direction:
+# Mukand 2024-25 (sheets 122-123) prints each activity as "Inflow" (or "Add Inflow") over the receipts
+# and "Deduct Outflow" over the payments, every figure unsigned, with a bare subtotal under each block
+# and the activity's net below. Not a heading, "Deduct Outflow" was glued to nothing and named no
+# block, so no rule could tell the payments from the receipts. A heading naming only a direction
+# (and an "Add"/"Less"/"Deduct" cue) heads the rows under it; it names no section.
+_CASH_DIRECTION_HEADING = re.compile(
+    r"(?i)^\W*(?:(?:add|less|deduct)\s*:?\s*)?(?:cash\s+)?(?:in|out)flows?\s*:?$")
 
 
 # THE OTHER PRINTED FORMS OF AN OCI BLOCK HEADING, which `_OCI_BLOCK_HEADING` (it wants the line to
@@ -2433,7 +2441,8 @@ def _is_face_group_heading(text: str) -> bool:
                                 or _STATEMENT_HEADING.match(latin)
                                 or _OPERATIONS_BLOCK_HEADING.match(latin)
                                 or _SCHEDULE_III_INCOME_HEADING.match(latin)
-                                or _LONE_STATEMENT_HEADING.match(latin)) and not (
+                                or _LONE_STATEMENT_HEADING.match(latin)
+                                or _CASH_DIRECTION_HEADING.match(latin)) and not (
         latin.endswith((",", "-", "–")))
 
 

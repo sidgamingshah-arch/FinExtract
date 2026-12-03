@@ -1261,7 +1261,10 @@ class NormalizeStage:
         if signed_as_printed:
             ctx.log(f"normalize:us_10k_prefix_rows_signed_as_printed={signed_as_printed} (a "
                     f"'Less:'/'Add:' row printing both signs keeps them)")
+        # The "Less:" cue above is checked against its block's printed arithmetic (review P3).
+        _sign_less_rows_as_their_block_adds(doc, ctx)
         self._negate_unsigned_cas_outflows(doc, ctx)
+        orient_deducted_cash_flow_blocks(doc, ctx)
         # AFTER the per-row adjustments above, so a "less:" prefix or a sign_rule flip has already
         # had its say and the cohort is judged on finished figures. BEFORE `_check_expectations`, so
         # a statement this negates is not then reported as carrying the wrong sign — the whole point
@@ -1996,6 +1999,224 @@ def _orient_inventory_change_among_unsigned_costs(doc: DocumentModel, ctx: Pipel
                 changed += turned
                 ctx.log(f"normalize:inventory_change_printed_as_a_cost page={page} "
                         f"{(li.source_label or '')[:40]!r} slots={turned}")
+    return changed
+
+
+# ── fix-all r3 lane B: signs decided by the printed arithmetic of the block ───────────────────────
+LESS_AS_PRINTED_FLAG = "less_row_signed_as_its_block_adds"
+DEDUCTED_BLOCK_FLAG = "deducted_block_oriented_by_printed_arithmetic"
+ARITHMETIC_PARTS_FLAG = "part_of_its_printed_total_by_arithmetic"
+# A PRINTED TOTAL a block closes on: its role says so, or its caption opens on "Total", "Net" or
+# "Subtotal" (after a roman or lettered number, with or without its point). 'Total Other
+# Comprehensive Income (net)', 'Net Cash Inflow from Operating Activities', 'IX Total Comprehensive
+# Income for the year'.
+_BLOCK_TOTAL_CAPTION = re.compile(
+    r"^\W*(?:(?:[ivxlc]{1,5}|[a-h])(?:\s*[.)]\s*|\s+))?(?:total|net|sub-?\s*total)\b", re.IGNORECASE)
+# A HEADING THAT DEDUCTS the rows under it: "Deduct :", "Less:", "Deduct Outflow", "Outflows".
+_DEDUCTING_HEADING = re.compile(r"^\W*(?:less|deduct)\b|\boutflows?\b", re.IGNORECASE)
+
+
+def _slots(li) -> dict:
+    """The row's figures by (basis, period), leaving out the columns of a matrix."""
+    return {_col_of(ev): ev for ev in li.values.values()
+            if ev.value is not None and getattr(ev, "column_index", None) is None}
+
+
+def _tolerance(figures) -> Decimal:
+    """Half a unit of the printed precision: 0.015 for figures printed with decimals, 1.5 for
+    whole numbers (a sum of rounded figures)."""
+    return (Decimal("0.015") if any(Decimal(str(f)) != Decimal(str(f)).to_integral_value()
+                                    for f in figures) else Decimal("1.5"))
+
+
+def _face_pages(doc: DocumentModel, statements: tuple | None = None) -> dict:
+    """Face rows by (page, statement), in printed order."""
+    statement_of = statement_resolver(doc)
+    pages: dict = {}
+    for li in doc.line_items:
+        if li.printed_in is not PrintedIn.FACE:
+            continue
+        stmt = statement_of(li)
+        if statements is not None and stmt not in statements:
+            continue
+        page = next((_page_of(ev) for ev in li.values.values() if _page_of(ev) is not None), None)
+        if page is not None:
+            pages.setdefault((page, stmt), []).append(li)
+    for rows in pages.values():
+        rows.sort(key=lambda li: li.ordinal)
+    return pages
+
+
+def prove_by_window(rows: list, first: int, last: int, closing, turn, base=None) -> int | None:
+    """The smallest run of rows ``rows[j..last]`` (``j <= first``) that the printed ``closing`` row
+    adds up, per column, with the figures ``turn`` names turned — and does NOT add up as stored.
+
+    ``turn(li, col, ev)`` is the figure the row would carry turned (or None: the row is not one of
+    the turned rows). ``base(li, col, ev)``, where given, is the figure the row carries in the reading
+    the proof is against (by default its stored figure). A column where the turned rows print nothing
+    (or nil) proves nothing either way; a column where neither sum is the printed figure, or where
+    both are, refutes the window. Returns ``j``, or None where no window proves it in at least one
+    column and is refuted in none.
+    """
+    closing_slots = _slots(closing)
+    if not closing_slots:
+        return None
+    for j in range(first, -1, -1):
+        window = rows[j:last + 1]
+        proved, refuted = 0, False
+        for col, cev in closing_slots.items():
+            as_is = turned = Decimal(0)
+            figures, moved = [cev.value], False
+            for li in window:
+                ev = _slots(li).get(col)
+                if ev is None:
+                    continue
+                v = Decimal(str(ev.value if base is None else base(li, col, ev)))
+                t = turn(li, col, ev)
+                as_is += v
+                if t is None:
+                    turned += v
+                else:
+                    turned += Decimal(str(t))
+                    moved = moved or Decimal(str(t)) != v
+                figures.append(ev.value)
+            if not moved:
+                continue
+            want = Decimal(str(cev.value))
+            tol = _tolerance(figures)
+            ok_as, ok_turned = abs(as_is - want) <= tol, abs(turned - want) <= tol
+            if ok_turned and not ok_as:
+                proved += 1
+            else:
+                refuted = True
+        if proved and not refuted:
+            return j
+        if j < first and _reads_as_block_total(rows[j]):
+            # A printed total opens the block it closes on at most: the window grows no further.
+            break
+    return None
+
+
+def _reads_as_block_total(li) -> bool:
+    return li.role in (LineRole.SUBTOTAL, LineRole.TOTAL) or bool(
+        _BLOCK_TOTAL_CAPTION.match(li.source_label or ""))
+
+
+def _sign_less_rows_as_their_block_adds(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """review P3 — A "LESS:" ROW THE PRINTED ARITHMETIC OF ITS BLOCK ADDS AS PRINTED keeps its sign.
+
+    The "Less:" cue stores -|figure|. A face can print the row with the sign it adds with instead:
+    Mukand 2024-25 consolidated (sheet 178) prints '(i) Actuarial Gain on Employee defined benefit
+    funds (6.98)', 'Less : Deferred Tax Expense 1.76', 'Total Other Comprehensive Income (net)
+    (5.22)' — (6.98) + 1.76 = (5.22), the tax is a credit — and the cue made it -1.76, so other
+    comprehensive income came to (8.74). The standalone cash flow (sheet 122) prints 'Cash Flow from
+    Operations 159.77', 'Less : Direct taxes paid (net of refunds) 8.65', 'Net Cash Inflow from
+    Operating Activities 168.42': a net refund, added.
+
+    The block decides, as the tax rules decide: the row's closing total is the next row on its page
+    that prints a figure in the column and reads as a total (`_BLOCK_TOTAL_CAPTION`, or its role).
+    Where that total is the rows above the cue row (the fewest that prove it) plus the row AS
+    PRINTED, and not as the cue stored it, in every column that tells the two apart (at least one),
+    the row takes its printed figure. No total is copied: the printed figures are only the proof.
+    """
+    changed = 0
+    for (page, _stmt), rows in _face_pages(doc).items():
+        for i, li in enumerate(rows):
+            cued = {col: ev for col, ev in _slots(li).items()
+                    if f"{_SIGN_RULE_FLAG}:less" in ev.confidence.flags
+                    and ev.value_raw is not None and ev.value != ev.value_raw}
+            if not cued:
+                continue
+            closing = next((r for r in rows[i + 1:] if _slots(r) and _reads_as_block_total(r)), None)
+            if closing is None:
+                continue
+            last = rows.index(closing) - 1
+
+            def turn(row, col, ev, li=li, cued=cued):
+                return ev.value_raw if row is li and col in cued else None
+            j = prove_by_window(rows, i, last, closing, turn)
+            if j is None:
+                continue
+            for ev in cued.values():
+                # The figure is the printed one again; the sign stays settled (``sign_normalised``),
+                # now by the block's arithmetic rather than the cue, and the flag says which.
+                ev.value = ev.value_raw
+                ev.confidence.flags = [f for f in ev.confidence.flags
+                                       if f != f"{_SIGN_RULE_FLAG}:less"]
+                ev.confidence.flags.append(LESS_AS_PRINTED_FLAG)
+            if LESS_AS_PRINTED_FLAG not in li.confidence.flags:
+                li.confidence.flags.append(LESS_AS_PRINTED_FLAG)
+            changed += len(cued)
+            ctx.log(f"normalize:less_row_signed_as_its_block_adds page={page} "
+                    f"{(li.source_label or '')[:40]!r} -> {(closing.source_label or '')[:40]!r}")
+    return changed
+
+
+def orient_deducted_cash_flow_blocks(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """(1) — A CASH FLOW BLOCK PRINTED UNDER A DEDUCTING HEADING, deducted by the printed arithmetic.
+
+    Mukand 2024-25 standalone (sheets 122-123) prints each activity as an "Inflow" block and a
+    "Deduct Outflow" block, every figure unsigned: '(1) Sale of Fixed Assets 20.27', '(2) Dividends
+    received 0.35', then under 'Deduct Outflow' '(1) Acquisition of Fixed Assets 125.19', '(2)
+    Acquisition of Investments 17.76', and 'Net Cash (Outflow) / Inflow from Investing Activities
+    (122.33)'. Added as printed, investing came to 163.57. The operating activities print 'Deduct :'
+    over 'Investment Income 0.35' and 'Surplus / (Loss) on sale of assets - (net) 4.05 / (0.47)'
+    above 'Operating Profit before Working Capital changes 298.49 / 278.19'.
+
+    The rows a heading cueing a deduction (`_DEDUCTING_HEADING`, read from `group_hint`) heads in a
+    cash flow statement are turned (each printed figure negated, so a bracketed loss under 'Deduct'
+    adds) only where the first row printed after the block is the rows above it (the fewest that
+    prove it) plus the block turned, and not as printed, in every column that tells the two apart
+    (at least one). A block another rule has already oriented is left alone, so the pass may run
+    twice: `stages.residual` runs it BEFORE the sweep, as it orients a balance sheet's bracketed
+    liabilities, and this stage again.
+
+    EVERY ROW OF THE PROVEN WINDOW is marked a part of the printed total it adds up to
+    (`ARITHMETIC_PARTS_FLAG`): the receipts above the block and the payments in it. The sweep then
+    takes them whatever their enumeration says — Mukand numbers each row '(1)', '(2)', which the
+    mainland sub-enumeration test (`residual._CAS_SUB_ENUMERATED`) refused, so on the HK template
+    investing came to the dividends alone (0.35).
+    """
+    changed = 0
+    for (page, _stmt), rows in _face_pages(doc, ("cash_flow",)).items():
+        i = 0
+        while i < len(rows):
+            head = rows[i].group_hint or ""
+            if not head or not _DEDUCTING_HEADING.search(head):
+                i += 1
+                continue
+            k = i
+            while k + 1 < len(rows) and (rows[k + 1].group_hint or "") == head:
+                k += 1
+            block = rows[i:k + 1]
+            closing = next((r for r in rows[k + 1:] if _slots(r)), None)
+            if (closing is None
+                    or any(ev.sign_normalised for li in block for ev in _slots(li).values())):
+                i = k + 1
+                continue
+            members = {id(li) for li in block}
+
+            def turn(row, col, ev, members=members):
+                return -ev.value if id(row) in members else None
+            j = prove_by_window(rows, i, k, closing, turn)
+            if j is not None:
+                for li in rows[j:k + 1]:
+                    if _slots(li) and not _reads_as_block_total(li) \
+                            and ARITHMETIC_PARTS_FLAG not in li.confidence.flags:
+                        li.confidence.flags.append(ARITHMETIC_PARTS_FLAG)
+                for li in block:
+                    for ev in _slots(li).values():
+                        if ev.value == 0:
+                            continue
+                        ev.value = -ev.value
+                        ev.sign_normalised = True
+                        ev.confidence.flags.append(DEDUCTED_BLOCK_FLAG)
+                        changed += 1
+                    if DEDUCTED_BLOCK_FLAG not in li.confidence.flags:
+                        li.confidence.flags.append(DEDUCTED_BLOCK_FLAG)
+                ctx.log(f"normalize:deducted_block_oriented page={page} {head[:30]!r} rows={len(block)}"
+                        f" -> {(closing.source_label or '')[:40]!r}")
+            i = k + 1
     return changed
 
 

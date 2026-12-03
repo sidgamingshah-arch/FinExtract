@@ -1272,6 +1272,52 @@ _OCI_SUBTOTAL_CAPTION = re.compile(
     re.IGNORECASE)
 
 
+# fix-all r3 lane B (review P4) — AN OCI BLOCK'S NAME PRINTED WITH THE FIGURE OF ITS ONE ITEM.
+# `_OCI_SUBTOTAL_CAPTION` reads "Items that will not be reclassified to profit or loss" as the block's
+# subtotal, and so Delta 2025 and Türk Telekom 2025 print it: the sum of the rows beneath it. Mukand
+# 2024-25 standalone (sheet 120) prints it with the figure of the block's only item, the actuarial
+# loss, and the tax on it under it: 'Items that will not be reclassified to Profit or Loss (6.98)',
+# 'Deferred Tax 1.76', 'IX Total Comprehensive Income for the year 81.73' — 86.95 - 6.98 + 1.76.
+# Refused as a subtotal, the loss reached no line and other comprehensive income came to the tax
+# alone. The printed arithmetic decides: a block name (it names a reclassification and opens on
+# no "Total"/"Net") is an item where the next printed total on its page is the rows above it (the
+# fewest that prove it) plus the rows down to that total WITH the row's figure, and not without it,
+# in every column that tells the two apart. Anywhere else it stays the block's subtotal: ORLEN 2025
+# (sheet 4) prints its 'that will not be reclassified ...' (287) over three rows adding to (347), a
+# row of 60 lost in the reading, and neither reading closes its total.
+OCI_BLOCK_NAME_AS_ITEM_FLAG = "oci_block_name_read_as_its_item_by_arithmetic"
+# `normalize.ARITHMETIC_PARTS_FLAG`, named here so the sweep needs no import of that stage.
+ARITHMETIC_PARTS_FLAG = "part_of_its_printed_total_by_arithmetic"
+_OCI_BLOCK_OPENS_ON_TOTAL = re.compile(r"^\W*(?:total|net|sub-?\s*total)\b", re.IGNORECASE)
+
+
+def _oci_block_name_is_an_item(li, ordered: list) -> bool:
+    from app.stages.normalize import _reads_as_block_total, _slots, prove_by_window
+
+    label = _label(li)
+    if not re.search(r"reclassif", label, re.IGNORECASE) or _OCI_BLOCK_OPENS_ON_TOTAL.match(label):
+        return False
+    page = _page_of_row(li)
+    if page is None:
+        return False
+    rows = [r for r in ordered if getattr(r, "printed_in", None) is PrintedIn.FACE
+            and _page_of_row(r) == page]
+    if li not in rows:
+        return False
+    i = rows.index(li)
+    closing = next((r for r in rows[i + 1:] if _slots(r) and _reads_as_block_total(r)), None)
+    if closing is None:
+        return False
+    last = rows.index(closing) - 1
+
+    def counted(row, col, ev):
+        return ev.value if row is li else None
+
+    def without(row, col, ev):
+        return 0 if row is li else ev.value
+    return prove_by_window(rows, i, last, closing, counted, base=without) is not None
+
+
 # (review R5) THE BOTTOM LINE A SEPARATE STATEMENT OF COMPREHENSIVE INCOME OPENS ON: "Net income for
 # the year" (OMV Petrom 2025 p.215, 3,058.17), "Profit for the period" (Türk Telekom), "Profit for the
 # year recognized in the income statement" (Nestlé 2025 p.7, 9,254). It carries the income
@@ -2564,8 +2610,13 @@ class ResidualStage:
         # Stage S8: a balance sheet printing its liabilities in brackets is oriented BEFORE the
         # sweep, which otherwise refuses every unbound liability row as contradicting its section
         # (`normalize.orient_liabilities_printed_negative`).
-        from app.stages.normalize import orient_liabilities_printed_negative
+        from app.stages.normalize import (orient_deducted_cash_flow_blocks,
+                                          orient_liabilities_printed_negative)
         orient_liabilities_printed_negative(doc, ctx)
+        # fix-all r3 lane B: and so is a cash flow's block printed unsigned under a deducting
+        # heading, by the printed arithmetic; the rows that arithmetic proves are parts of the
+        # printed total are marked so for the sweep below (`normalize.ARITHMETIC_PARTS_FLAG`).
+        orient_deducted_cash_flow_blocks(doc, ctx)
         if framework is not None and doc.line_items:
             token = _THREE_YEAR_FACES.set(bool(getattr(ctx, "us_10k_filing", False)))
             columns = _PAGE_COLUMNS.set(_page_columns(doc.line_items))
@@ -2982,6 +3033,13 @@ class ResidualStage:
                                     "note-reference-only row"}
                                    | ({_ATTRIBUTION_PHRASE} if in_block[1] == "minority"
                                       else frozenset()))
+            if ARITHMETIC_PARTS_FLAG in li.confidence.flags:
+                # fix-all r3 lane B — A ROW THE PRINTED ARITHMETIC PROVES IS A PART of the total
+                # printed under its block (`normalize.orient_deducted_cash_flow_blocks`) is a part
+                # whatever its enumeration: Mukand 2024-25 (sheet 122) numbers every cash-flow row
+                # '(1) Sale of Fixed Assets', '(1) Acquisition of Fixed Assets', which the mainland
+                # sub-enumeration test refused, and the HK investing total came to 0.35.
+                lifted = lifted | {"sub-enumerated component"}
             if li.id in matched_own:
                 # A PRINTED 'OTHERS' LINE RETURNING TO ITS OWN BUCKET (an exact match on the
                 # residual's caption, released above) is that line, whatever list label it is
@@ -3176,6 +3234,9 @@ class ResidualStage:
                 oci_total = next((t for seg in label_segments(li.source_label or "")
                                   for t in (seg, to_simplified(seg))
                                   if t and _OCI_SUBTOTAL_CAPTION.search(t)), None)
+                if oci_total is not None and _oci_block_name_is_an_item(li, ordered):
+                    li.confidence.flags.append(OCI_BLOCK_NAME_AS_ITEM_FLAG)
+                    oci_total = None
                 if oci_total is not None:
                     ineligible += 1
                     li.confidence.flags.append(
