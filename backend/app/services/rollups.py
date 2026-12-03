@@ -430,6 +430,30 @@ def below_reader(rows: list[dict], basis: str, period: str):
     return below
 
 
+def below_part_reader(rows: list[dict], basis: str, period: str):
+    """``(key, anchor) -> float | None``: the part of the key's figure in this column that is
+    printed below the anchor's row (`PRINTED_BELOW`), where some of its figures are and some are not
+    (fix-all r3 review R2): a line the sweep added rows to beneath the anchor, as Laurus Labs 2025-26
+    prints 'Finance income (6.57)' under its EBITDA and the sweep puts it in Other expenses beside
+    the printed row above. None where no figure, or every figure, is below."""
+    groups: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("canonical_key"):
+            groups.setdefault(r["canonical_key"], []).append(r)
+
+    def part(key: str, anchor: str) -> float | None:
+        figured = [v for x in groups.get(key, []) for v in x.get("values") or ()
+                   if v.get("basis") == basis and v.get("period_label") == period
+                   and v.get("value") is not None]
+        flag = PRINTED_BELOW + anchor
+        under = [v for v in figured if flag in ((v.get("confidence") or {}).get("flags") or ())]
+        if not under or len(under) == len(figured):
+            return None
+        return float(sum(float(v["value"]) for v in under))
+
+    return part
+
+
 def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, period: str,
                   locale: str = "en",
                   netted: dict[str, float] | None = None) -> dict[str, "Calculated"]:
@@ -444,6 +468,7 @@ def evaluate_rows(template_def: dict | None, rows: list[dict], basis: str, perio
     return _assembled_is_read(evaluate(template_def, reported, labels=node_labels(template_def, locale),
                                        overridden=overridden, carved=carved, swept=swept,
                                        signed=signed, below=below_reader(rows, basis, period),
+                                       below_part=below_part_reader(rows, basis, period),
                                        nil=_printed_nil(rows, basis, period),
                                        nil_total=_printed_nil_total(rows, basis, period)),
                               groups, basis, period)
@@ -570,6 +595,7 @@ def figures_as_shown(template_def: dict | None, rows: list[dict], basis: str, pe
         evaluate(template_def, reported, labels=node_labels(template_def, locale),
                  overridden=overridden, carved=carved, swept=swept, signed=signed,
                  below=below_reader(rows, basis, period),
+                 below_part=below_part_reader(rows, basis, period),
                  nil=_printed_nil(rows, basis, period),
                  nil_total=_printed_nil_total(rows, basis, period)),
         groups, basis, period)
@@ -709,7 +735,7 @@ def _missing_required(rollup: dict, figure, out: dict, reported, overridden,
 def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | None = None,
              prefer_calculated: bool = True, overridden=None,
              carved=None, swept=None, signed=None, nil=None,
-             nil_total=None, below=None) -> dict[str, Calculated]:
+             nil_total=None, below=None, below_part=None) -> dict[str, Calculated]:
     """Evaluate every calculated line for one (basis, period).
 
     ``reported(key)`` returns the figure the DOCUMENT gives for a canonical key — the extracted
@@ -814,6 +840,11 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
             sign = -1 if reported_total is not None and reported_total_op == DIFF \
                 else -1 if (op == DIFF and i > 0) else 1
             val = figure(child)
+            # …AND ONLY ITS FIGURES PRINTED ABOVE, where some are printed below (`below_part`).
+            if (val is not None and below_part is not None and child in counted_above):
+                under = below_part(child, counted_above[child])
+                if under is not None:
+                    val = val - under
             component = Component(canonical_key=child, label=names.get(child, child),
                                   value=val, sign=sign, as_magnitude=child in magnitude)
             calc.components.append(component)
@@ -824,16 +855,24 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
                 total = (sign * contribution if total is None
                          else total + sign * contribution)
         # …AND IT IS INSIDE THE TOTAL THAT NAMES IT IN `added_below`, which adds it at its sign.
+        # A cost the rollup spends as a magnitude (`cost_magnitude_children`) is spent here too
+        # (fix-all r3 review R4); anything else is added at its sign, in a `diff` as in a `sum`.
         for extra, anchor in (rollup.get("added_below") or {}).items():
-            if below is None or not below(extra, anchor):
+            if below is None:
                 continue
-            val = figure(extra)
+            if below(extra, anchor):
+                val = figure(extra)
+            else:
+                val = below_part(extra, anchor) if below_part is not None else None
+                if val is None:
+                    continue
+            sign = 1
             component = Component(canonical_key=extra, label=names.get(extra, extra),
-                                  value=val, sign=1, as_magnitude=False)
+                                  value=val, sign=sign, as_magnitude=extra in magnitude)
             calc.components.append(component)
             if component.contribution is not None:
-                total = (component.contribution if total is None
-                         else total + component.contribution)
+                total = (sign * component.contribution if total is None
+                         else total + sign * component.contribution)
         # A TOTAL WHOSE PARTS ARE ALL PRINTED NIL IS NIL. The formula read no figure, but the
         # filing prints its parts - a dash in this column (`_printed_nil`) - so the formula's value
         # is 0, not "no part read". Delta Electronics 2025 prints '-' against every OCI row of the

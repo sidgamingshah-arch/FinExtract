@@ -90,7 +90,9 @@ class Rollup(BaseModel):
     @model_validator(mode="after")
     def _magnitude_members_are_children(self) -> "Rollup":
         declared = set(self.children)
-        stray = [child for child in self.cost_magnitude_children if child not in declared]
+        # A key added where the layout prints it (`added_below`) may be spent as a magnitude too.
+        stray = [child for child in self.cost_magnitude_children
+                 if child not in declared and child not in self.added_below]
         if stray and not self.use_reported_total_components:
             raise ValueError("cost_magnitude_children not among children: "
                              + ", ".join(sorted(stray)))

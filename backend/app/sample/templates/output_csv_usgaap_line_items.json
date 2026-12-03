@@ -8647,6 +8647,11 @@
   ],
   "total_current_assets": [
    "bs_ca__total_current_assets"
+  ],
+  "non_operating_parts": [
+   "is_pl__interest_income",
+   "is_pl__interest_expense",
+   "is_pl__other_income_expense"
   ]
  }
 }

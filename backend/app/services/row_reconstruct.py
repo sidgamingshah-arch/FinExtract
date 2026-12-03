@@ -639,8 +639,11 @@ _HEADING_UNITS = re.compile(
     r"|[€£$¥₹₩₺₽₱₦₫฿₪₸₴]")
 _HEADING_NOTE = re.compile(r"(?i)\b(?:notes?|catatan|notas?|noter)\b(?:\s+no\b\.?)?")
 _HEADING_SIDE = re.compile(r"(?i)\b(?:assets|liabilities|equity|shareholders|stockholders)\b")
+# "Items" is the English of the mainland face's first column heading, 项目: Kweichow Moutai 2025
+# (sheet 82) prints "Items  Note No.  2025  2024" over 'I. Operating revenue', and the years were bound
+# to the face's revenue part, 2,025 / 2,024 over the print (fix-all r3 review P1).
 _HEADING_FILLER = re.compile(r"(?i)\b(?:in|of|per|share|earnings|amounts?|except|for|and|data|figures|"
-                             r"expressed|particulars|the|all|unless|otherwise|stated)\b")
+                             r"expressed|particulars|items|the|all|unless|otherwise|stated)\b")
 _HEADING_PUNCT = re.compile(r"[\s\-–—/,，.。:：;()（）\[\]'’\u00a0\u2009\u202f\"*&]+")
 _HEADING_YEAR = re.compile(r"^(?:19|20)\d{2}$")
 _HEADING_DAY = re.compile(r"^\d{1,2}$")
@@ -652,7 +655,7 @@ def _is_column_heading_caption(label: str) -> bool:
     if not t.strip():
         return False
     if not (_HEADING_UNITS.search(t) or _HEADING_NOTE.search(t) or _HEADING_SIDE.search(t)
-            or re.search(r"(?i)\bparticulars\b", t)):
+            or re.search(r"(?i)\b(?:particulars|items)\b", t)):
         return False
     for rx in (_HEADING_UNITS, _HEADING_NOTE, _HEADING_SIDE, _HEADING_FILLER):
         t = rx.sub(" ", t)
@@ -1125,6 +1128,26 @@ _BARE_LIST_LABEL = re.compile(r"^\s*\d{1,2}\s+(?=[^\W\d_])", re.UNICODE)
 # `_build_line_items` from its `on_face`.
 _FACE_ROWS: ContextVar[bool] = ContextVar("face_rows", default=False)
 _OPENS_A_WORD = re.compile(r"^[^\W\d_]", re.UNICODE)
+_YEAR_TOKEN = re.compile(r"^(?:19|20)\d{2}$")
+
+
+def _bare_list_label_applies(row: list[Word], fmt=None) -> bool:
+    """Whether a face row's first word is a bare list number ("1 Non-Current Liabilities") that is
+    the row's list label (`_scan_row`, `_opens_a_caption`), and not a page's head or foot line.
+
+    (fix-all r3 review CC2) A footer that opens on its page number has the same shape: ADNOC Gas
+    2025 prints '98 ADNOC Gas ––– Integrated Report 2025' under its balance sheet, and Nestlé 2025
+    '80 Consolidated Financial Statements of the Nestlé Group 2025' under its income statement. Read
+    as a caption of its own, the footer became a face row whose one figure was the year (2025, in a
+    statement column), filed under 'Current liabilities' on ADNOC's page. A row printed in the page
+    template's head or foot band (`_in_chrome_band`), or one whose only figures are years, keeps the
+    reading it had before: its number is no list label."""
+    if not (_FACE_ROWS.get() and len(row) > 1 and _BARE_LIST_NUMBER.match(row[0].text.strip())):
+        return False
+    if _in_chrome_band(row):
+        return False
+    figures = [w.text.strip() for w in row[1:] if _is_money_like(w.text, fmt)]
+    return not (figures and all(_YEAR_TOKEN.match(t) for t in figures))
 
 
 @contextmanager
@@ -1502,7 +1525,7 @@ def _scan_row(row: list[Word], fmt=None, *, extract_note_refs: bool = True,
     # lost. A figure is printed after its caption: a one- or two-digit number that opens the row,
     # directly before a capitalised word, with no figure until a word of the caption has been
     # printed, is the caption's. Cased scripts only: a CJK or Arabic caption gives no such sign.
-    elif (_FACE_ROWS.get() and len(row) > 1 and _BARE_LIST_NUMBER.match(row[0].text.strip())
+    elif (_bare_list_label_applies(row, fmt)
             and row[1].text.strip()[:1].isupper() and _OPENS_A_WORD.match(row[1].text.strip())
             and not _is_money_like(row[1].text, fmt)):
         label_words.append(row[0])
@@ -2563,7 +2586,7 @@ def _opens_a_caption(words: list[Word], numbered: bool = False) -> bool:
     # Liabilities") is that line's own list label, whatever the heading above it: the line opens a
     # caption of its own. Mukand 2024-25 (consolidated, sheet 177) prints "Liabilities" over it; read
     # as the head of a wrap, the banner took both list lines and the first figure row beneath them.
-    if _FACE_ROWS.get() and len(ordered) > 1 and _BARE_LIST_NUMBER.match(ordered[0].text.strip()):
+    if _bare_list_label_applies(ordered):
         ordered = ordered[1:]
     first = ordered[0].text.strip()
     text = " ".join(w.text for w in ordered)

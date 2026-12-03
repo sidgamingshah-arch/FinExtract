@@ -182,19 +182,34 @@ def test_a_pl_total_is_its_formula_and_its_printed_figure_the_check(raw):
     items", its printed figure only the check. Each formula is the one Schedule III defines, so it
     holds whatever the layout: Asian Paints and Laurus print 'Total expenses' before finance costs
     and depreciation, then EBITDA, and their printed total is short of the formula by those two
-    lines; every profit below it is the same either way. EBITDA, a line of one layout only, stays
-    read as printed."""
+    lines; every profit below it is the same either way.
+
+    fix-all r3 review R2/R4: EBITDA is its formula too (total income less the five operating
+    expense lines, not a row the sweep puts in Other expenses from below the EBITDA row), and the
+    finance costs and depreciation an EBITDA face prints below its 'Total expenses' are counted in
+    the profit before exceptional items and tax, not in total expenses."""
     nodes = {node["canonical_key"]: node for _st, _sec, node in _nodes(raw[0])}
-    assert "rollup" not in nodes["is_pl__ebitda"]
+    assert nodes["is_pl__ebitda"]["rollup"] == {
+        "op": "diff", "children": ["is_pl__total_income", "is_pl__cost_of_materials_consumed",
+                                   "is_pl__purchases_of_stock_in_trade",
+                                   "is_pl__changes_in_inventories",
+                                   "is_pl__personnel_and_benefit_expenses", "is_pl__other_expenses"],
+        "required_children": ["is_pl__total_income"],
+        "counted_above": {"is_pl__other_expenses": "is_pl__ebitda"}}
     assert nodes["is_pl__total_expenses"]["rollup"] == {"op": "sum", "children": [
         "is_pl__cost_of_materials_consumed", "is_pl__purchases_of_stock_in_trade",
         "is_pl__changes_in_inventories", "is_pl__personnel_and_benefit_expenses",
-        "is_pl__other_expenses", "is_pl__finance_costs", "is_pl__depreciation_and_amortisation"]}
+        "is_pl__other_expenses", "is_pl__finance_costs", "is_pl__depreciation_and_amortisation"],
+        "counted_above": {"is_pl__finance_costs": "is_pl__total_expenses",
+                          "is_pl__depreciation_and_amortisation": "is_pl__total_expenses"}}
     assert nodes["is_pl__profit_before_exceptional_items_and_tax"]["rollup"] == {
         "op": "sum", "children": ["is_pl__total_income", "is_pl__total_expenses",
                                   "is_pl__share_of_profit_of_associates"],
-        "cost_magnitude_children": ["is_pl__total_expenses"],
+        "cost_magnitude_children": ["is_pl__total_expenses", "is_pl__finance_costs",
+                                    "is_pl__depreciation_and_amortisation"],
         "required_children": ["is_pl__total_income", "is_pl__total_expenses"],
+        "added_below": {"is_pl__finance_costs": "is_pl__total_expenses",
+                        "is_pl__depreciation_and_amortisation": "is_pl__total_expenses"},
         "counted_above": {"is_pl__share_of_profit_of_associates": "is_pl__profit_loss_before_tax"}}
     assert nodes["is_pl__profit_loss_before_tax"]["rollup"] == {
         "op": "sum", "children": ["is_pl__profit_before_exceptional_items_and_tax",

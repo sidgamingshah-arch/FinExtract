@@ -2323,7 +2323,7 @@ SIGN_KEY_ROLES = frozenset({
     "profit_before_tax", "tax_charge", "tax_total", "tax_lines", "tax_block_parts",
     "profit_for_the_year", "pl_subtotals", "revenue_lines", "exceptional_line", "inventory_change",
     "nci_share", "owners_share", "liability_totals", "total_liabilities", "total_assets",
-    "total_equity", "total_current_assets",
+    "total_equity", "total_current_assets", "non_operating_parts",
 })
 # THE HONG KONG SET'S LINES FOR EACH ROLE — what a role resolves to where a set does not name it
 # (`stages.normalize.sign_keys`). The Hong Kong set names no block and reads exactly these. The
@@ -2350,6 +2350,10 @@ SIGN_KEY_DEFAULTS: dict[str, tuple[str, ...]] = {
     "total_assets": ("bs_ca__total_assets",),
     "total_equity": ("bs_equity__total_equity_and_reserves",),
     "total_current_assets": ("bs_ca__total_current_assets",),
+    # The rows a set's formula adds between its operating and its pre-tax income, at their income
+    # sign (`normalize.orient_non_operating_rows_by_their_layout`). The Hong Kong set signs its
+    # finance costs by their own rules and names none.
+    "non_operating_parts": (),
 }
 
 

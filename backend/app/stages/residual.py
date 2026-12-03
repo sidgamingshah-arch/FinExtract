@@ -1293,22 +1293,24 @@ _OCI_SUBTOTAL_CAPTION = re.compile(
 # subtotal, and so Delta 2025 and Türk Telekom 2025 print it: the sum of the rows beneath it. Mukand
 # 2024-25 standalone (sheet 120) prints it with the figure of the block's only item, the actuarial
 # loss, and the tax on it under it: 'Items that will not be reclassified to Profit or Loss (6.98)',
-# 'Deferred Tax 1.76', 'IX Total Comprehensive Income for the year 81.73' — 86.95 - 6.98 + 1.76.
-# Refused as a subtotal, the loss reached no line and other comprehensive income came to the tax
-# alone. The printed arithmetic decides: a block name (it names a reclassification and opens on
-# no "Total"/"Net") is an item where the next printed total on its page is the rows above it (the
-# fewest that prove it) plus the rows down to that total WITH the row's figure, and not without it,
-# in every column that tells the two apart. Anywhere else it stays the block's subtotal: ORLEN 2025
-# (sheet 4) prints its 'that will not be reclassified ...' (287) over three rows adding to (347), a
-# row of 60 lost in the reading, and neither reading closes its total.
-OCI_BLOCK_NAME_AS_ITEM_FLAG = "oci_block_name_read_as_its_item_by_arithmetic"
+# 'Deferred Tax 1.76', 'IX Total Comprehensive Income for the year 81.73'. Refused as a subtotal,
+# the loss reached no line and other comprehensive income came to the tax alone.
+#
+# fix-all r3 review R1: THE LAYOUT DECIDES, never a printed total. A block name (it names a
+# reclassification and opens on no "Total"/"Net") is an item where the rows printed under it, down
+# to the next printed total on its page, are only the tax on it (each caption names a tax) — there is
+# no item under it for it to total. Anywhere else it stays the block's subtotal: Türk Telekom and
+# Delta print item rows under it, and so does ORLEN 2025 (sheet 4), whose 'that will not be
+# reclassified ...' (287) is printed over three rows.
+OCI_BLOCK_NAME_AS_ITEM_FLAG = "oci_block_name_read_as_its_item_by_layout"
 # `normalize.ARITHMETIC_PARTS_FLAG`, named here so the sweep needs no import of that stage.
-ARITHMETIC_PARTS_FLAG = "part_of_its_printed_total_by_arithmetic"
+ARITHMETIC_PARTS_FLAG = "part_of_the_block_printed_over_its_total"
 _OCI_BLOCK_OPENS_ON_TOTAL = re.compile(r"^\W*(?:total|net|sub-?\s*total)\b", re.IGNORECASE)
+_TAX_ROW = re.compile(r"\btax(?:es|ation)?\b", re.IGNORECASE)
 
 
 def _oci_block_name_is_an_item(li, ordered: list) -> bool:
-    from app.stages.normalize import _reads_as_block_total, _slots, prove_by_window
+    from app.stages.normalize import _reads_as_block_total, _slots
 
     label = _label(li)
     if not re.search(r"reclassif", label, re.IGNORECASE) or _OCI_BLOCK_OPENS_ON_TOTAL.match(label):
@@ -1324,14 +1326,8 @@ def _oci_block_name_is_an_item(li, ordered: list) -> bool:
     closing = next((r for r in rows[i + 1:] if _slots(r) and _reads_as_block_total(r)), None)
     if closing is None:
         return False
-    last = rows.index(closing) - 1
-
-    def counted(row, col, ev):
-        return ev.value if row is li else None
-
-    def without(row, col, ev):
-        return 0 if row is li else ev.value
-    return prove_by_window(rows, i, last, closing, counted, base=without) is not None
+    under = [r for r in rows[i + 1:rows.index(closing)] if _slots(r)]
+    return bool(under) and all(_TAX_ROW.search(_label(r)) for r in under)
 
 
 # (review R5) THE BOTTOM LINE A SEPARATE STATEMENT OF COMPREHENSIVE INCOME OPENS ON: "Net income for
@@ -2647,8 +2643,8 @@ class ResidualStage:
                                           orient_liabilities_printed_negative)
         orient_liabilities_printed_negative(doc, ctx)
         # fix-all r3 lane B: and so is a cash flow's block printed unsigned under a deducting
-        # heading, by the printed arithmetic; the rows that arithmetic proves are parts of the
-        # printed total are marked so for the sweep below (`normalize.ARITHMETIC_PARTS_FLAG`).
+        # heading, by that heading (review R1); the rows of the block printed over its total are
+        # marked parts of it for the sweep below (`normalize.ARITHMETIC_PARTS_FLAG`).
         orient_deducted_cash_flow_blocks(doc, ctx)
         if framework is not None and doc.line_items:
             token = _THREE_YEAR_FACES.set(bool(getattr(ctx, "us_10k_filing", False)))
@@ -3090,8 +3086,8 @@ class ResidualStage:
                                    | ({_ATTRIBUTION_PHRASE} if in_block[1] == "minority"
                                       else frozenset()))
             if ARITHMETIC_PARTS_FLAG in li.confidence.flags:
-                # fix-all r3 lane B — A ROW THE PRINTED ARITHMETIC PROVES IS A PART of the total
-                # printed under its block (`normalize.orient_deducted_cash_flow_blocks`) is a part
+                # fix-all r3 lane B — A ROW OF THE BLOCK PRINTED OVER ITS TOTAL is a part of that
+                # total (`normalize.orient_deducted_cash_flow_blocks`, review R1: by the layout)
                 # whatever its enumeration: Mukand 2024-25 (sheet 122) numbers every cash-flow row
                 # '(1) Sale of Fixed Assets', '(1) Acquisition of Fixed Assets', which the mainland
                 # sub-enumeration test refused, and the HK investing total came to 0.35.

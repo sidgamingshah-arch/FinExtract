@@ -202,6 +202,9 @@ class MappedValues:
     # (key, slot, anchor) whose every figure is printed below the anchor's row
     # (`rollups.PRINTED_BELOW`): what `Rollup.counted_above` and `Rollup.added_below` read.
     below: set = field(default_factory=set)
+    # (key, slot, anchor) -> the part of the slot's figure printed below the anchor's row, where
+    # some of its figures are and some are not (`rollups.below_part_reader`, review R2).
+    below_part: dict = field(default_factory=dict)
 
     def get(self, key: str, slot: Slot) -> Decimal | None:
         return self.values.get(key, {}).get(slot)
@@ -297,6 +300,8 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
                        if str(f).startswith(PRINTED_BELOW)}
             out.below.update((key, slot, a) for a in anchors)
             not_below.add((key, slot, frozenset(anchors)))
+            for a in anchors:
+                out.below_part[(key, slot, a)] = out.below_part.get((key, slot, a), Decimal(0)) + val
             (out.signed if printed_signed else unsigned_slots).add((key, slot))
             seen = out.values.setdefault(key, {})
             seen[slot] = val if slot not in seen else seen[slot] + val
@@ -320,6 +325,8 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
     # Below its anchor only where EVERY figure of the slot is.
     out.below = {(k, sl, a) for k, sl, a in out.below
                  if all(a in anchors for k2, sl2, anchors in not_below if (k2, sl2) == (k, sl))}
+    # …and part of it below where only some of its figures are.
+    out.below_part = {k: v for k, v in out.below_part.items() if k not in out.below}
     return out
 
 
@@ -696,6 +703,26 @@ def _signed_by_convention(rel: "Relation", costs: frozenset[str]) -> bool:
     if not rel.magnitudes or rel.target in costs:
         return False
     return all(c in rel.magnitudes for c in rel.components if c in costs)
+
+
+def _a_formula_of_declared_magnitudes(rel: "Relation", computed: frozenset[str],
+                                      line_signs: dict[str, str]) -> bool:
+    """fix-all r3 review R3 — A FORMULA TOTAL OF DECLARED MAGNITUDES IS CHECKED against its print.
+
+    The grid shows the template's formula for a total, and its printed figure is only the check.
+    Where the line-item set declares the total and every part a magnitude (`positive_expected`) or
+    a line kept with its printed sign (`either`, a change in inventories), the check adds the parts
+    exactly as the formula does, so a skipped check hid every difference between the two: on the
+    Ind AS template 'Total expenses' was skipped on all eight filings while Asian Paints' formula
+    (30,311.88) and its printed 'Total Expenses (II)' (28,887.62) differ, and 'Total income'
+    stopped being checked on Chemplast, HUL and JSW once the sweep put rows in its parts. A set that
+    declares no line signs (the Hong Kong set) gates as before."""
+    if rel.kind != "rollup" or rel.target not in computed:
+        return False
+    if line_signs.get(rel.target) != "positive_expected":
+        return False
+    return bool(rel.components) and all(
+        line_signs.get(c) in ("positive_expected", "either") for c in rel.components)
 
 
 def _signed_by_their_own_rules(rel: "Relation", vals: "MappedValues", costs: frozenset[str],
@@ -1470,6 +1497,8 @@ def _as_shown(template: TemplateDefinition, vals: MappedValues, rel) -> MappedVa
             tdef, reported, carved=lambda k, slot=slot: (k, slot) in vals.carved,
             signed=lambda k, slot=slot: (k, slot) in vals.signed,
             below=lambda k, a, slot=slot: (k, slot, a) in vals.below,
+            below_part=lambda k, a, slot=slot: (float(vals.below_part[(k, slot, a)])
+                                                if (k, slot, a) in vals.below_part else None),
             swept=lambda k, slot=slot: (vals.get(k, slot) is not None
                                         and (k, slot) not in vals.claimed))
         for k in keys:
@@ -1526,6 +1555,9 @@ def evaluate_structure(template: TemplateDefinition,
         if list(getattr(getattr(m, "sign_rule", None), "flip_if_label_matches", None) or ()))
     established = (None if signed_sections is None
                    else frozenset(signed_sections | signed_here))
+    # …and each line's own declared sign (`_a_formula_of_declared_magnitudes`).
+    line_signs = {str(getattr(m, "canonical_key", "")): str(getattr(m, "sign_convention", "") or "")
+                  for m in (getattr(ontology, "mappings", None) or ())}
     # A statement no key was extracted for is not thin coverage, it is a statement this filing
     # does not contain (a standalone-only filing has no cash flow). Its relations are still
     # reported — silence would be indistinguishable from a pass — but they must not sit in the
@@ -1651,7 +1683,8 @@ def evaluate_structure(template: TemplateDefinition,
         # A SIGNED SUM NEEDS THE SIGNS — see the comment above the derived-input test.
         if (rel.kind == "rollup" and rel.op == "sum" and not rel.signs and not through
                 and not _signs_established(rel, section_of, established, costs)
-                and not _signed_by_their_own_rules(rel, vals, costs, oriented)):
+                and not _signed_by_their_own_rules(rel, vals, costs, oriented)
+                and not _a_formula_of_declared_magnitudes(rel, computed_keys, line_signs)):
             report.results.append(_skip(rel, [], "component_signs_not_established", {
                 "sections": sorted({section_of.get(k, "?") for k in keys})}))
             continue
@@ -1903,14 +1936,26 @@ def _check(rel: Relation, slot: Slot, vals: MappedValues,
                  or (c in rel.counted_above and (c, slot, rel.counted_above[c]) in vals.below)
                  else vals.get(c, slot))
              for c in rel.components}
+    # Only the figures printed above, where some of a part's figures are printed below its anchor.
+    for c, anchor in rel.counted_above.items():
+        if parts.get(c) is not None and (c, slot, anchor) in vals.below_part:
+            parts[c] = parts[c] - vals.below_part[(c, slot, anchor)]
     contributions = _contributions(rel, parts,
                                    {c for c in rel.components if (c, slot) in vals.signed})
     actual = vals.get(rel.target, slot)
     stood_in = dict(stood_in or {})
     # A part the layout prints below its anchor, inside this total (`Rollup.added_below`).
+    # Spent as a magnitude where the rollup spends it so (review R4), else added at its sign.
     for extra, anchor in rel.added_below.items():
         if (extra, slot, anchor) in vals.below and vals.get(extra, slot) is not None:
-            stood_in[extra] = stood_in.get(extra, Decimal(0)) + vals.get(extra, slot)
+            part = vals.get(extra, slot)
+        elif (extra, slot, anchor) in vals.below_part:
+            part = vals.below_part[(extra, slot, anchor)]
+        else:
+            continue
+        if extra in rel.magnitudes and (extra, slot) not in vals.signed:
+            part = -abs(part)
+        stood_in[extra] = stood_in.get(extra, Decimal(0)) + part
     expected = sum(contributions.values(), Decimal(0)) + sum(stood_in.values(), Decimal(0))
     diff = actual - expected
     tol_abs = rel.tol_abs

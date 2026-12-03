@@ -360,14 +360,21 @@ LINES = {
                         "bs_ca__cash_and_cash_equivalents", "bs_ca__other_bank_balances",
                         "bs_ca__loans", "bs_ca__other_financial_assets",
                         "bs_ca__current_tax_receivables", "bs_ca__other_current_assets",
-                        "bs_ca__assets_related_to_disc_ops"])),
+                        "bs_ca__assets_related_to_disc_ops"],
+                # fix-all r3 review R4: assets held for sale are counted where the face prints
+                # them. Mukand 2024-25 consolidated (sheet 177) prints '3 Asset Held For Sale 7.57'
+                # AFTER 'Total Current Assets' 2,699.03: outside that total, inside total assets.
+                {"counted_above": {"bs_ca__assets_related_to_disc_ops":
+                                   "bs_ca__total_current_assets"}})),
         L("bs_ca__total_assets", "Total assets",
           ["Total assets", "Total asset"],
           "Total assets: total non-current assets plus total current assets, as the template "
           "computes it; where the balance sheet prints it, that figure is read and compared.",
           exclude=[r"total\s+assets\s+less", r"net\s+current", r"total\s+(?:non[-\s]?)?current"],
           role="total", scope=TOP,
-          roll=("sum", ["bs_nca__total_non_current_assets", "bs_ca__total_current_assets"])),
+          roll=("sum", ["bs_nca__total_non_current_assets", "bs_ca__total_current_assets"],
+                {"added_below": {"bs_ca__assets_related_to_disc_ops":
+                                 "bs_ca__total_current_assets"}})),
     ],
     "bs_equity": [
         L("bs_equity__common_share_capital", "Equity share capital",
@@ -677,35 +684,48 @@ LINES = {
         # lines, and that check says so, while every profit below it is the same figure either way.
         # Laurus adds its share of associates after tax: the share is counted where the face prints
         # it (`Rollup.counted_above` on this profit, `added_below` on the profit for the year, fix-all
-        # r3 lane E), so its profit before tax is the one printed. EBITDA stays read as printed: it
-        # is a line of one layout only, and a formula would publish one on every face that prints
-        # none (held, see its definition).
+        # r3 lane E), so its profit before tax is the one printed.
+        # fix-all r3 review R2/R4: EBITDA is its formula too, and the parts a face prints BELOW its
+        # printed totals are counted where it prints them. An EBITDA face (Asian Paints, Laurus)
+        # prints its 'Total expenses (II)' before finance costs and depreciation, so those two are
+        # counted in total expenses only where they are printed above its row, and in the profit
+        # before exceptional items and tax where they are printed below it; a row the sweep puts in
+        # Other expenses from below the EBITDA row is not inside the EBITDA.
         L("is_pl__total_expenses", "Total expenses",
           ["Total expenses", "Total expense", "Total Expenses"],
           "Total expenses as Schedule III totals them: cost of materials consumed, purchases of "
           "stock-in-trade, changes in inventories, employee benefits expense, other expenses, "
           "finance costs and depreciation and amortisation, as the template computes it; where the "
           "statement prints it, that figure is read and compared. A statement that prints EBITDA "
-          "prints its total before finance costs and depreciation, and its check differs by them.",
+          "prints its total before finance costs and depreciation: those two are counted only "
+          "where the statement prints them above its total expenses.",
           exclude=[r"tax", r"comprehensive"], scope=PL_EXPENSES, role="subtotal",
           bucket="expenses",
           roll=("sum", ["is_pl__cost_of_materials_consumed", "is_pl__purchases_of_stock_in_trade",
                         "is_pl__changes_in_inventories", "is_pl__personnel_and_benefit_expenses",
                         "is_pl__other_expenses", "is_pl__finance_costs",
-                        "is_pl__depreciation_and_amortisation"])),
+                        "is_pl__depreciation_and_amortisation"],
+                {"counted_above": {"is_pl__finance_costs": "is_pl__total_expenses",
+                                   "is_pl__depreciation_and_amortisation": "is_pl__total_expenses"}})),
         L("is_pl__ebitda", "EBITDA",
           ["EBITDA", "Earnings before interest, tax, depreciation and amortisation (EBITDA)",
            "Earnings before interest, tax, depreciation and amortisation",
            "Earning before interest, tax, depreciation and amortisation (EBITDA)",
            "Profit before finance costs, depreciation and amortisation, exceptional items and tax"],
-          "Earnings before interest, tax, depreciation and amortisation, where the statement "
-          "prints it (total income less total expenses on that layout). Read, not computed; "
-          "empty where the statement does not print it.",
+          "Earnings before interest, tax, depreciation and amortisation: total income less cost "
+          "of materials consumed, purchases of stock-in-trade, changes in inventories, employee "
+          "benefits expense and other expenses, as the template computes it; where the statement "
+          "prints it, that figure is read and compared.",
           regex=[(r"^(?:[ivxl]{1,6}\s+)?earnings?\s+before\s+interest\s+tax\s+depreciation\s+"
                  r"(?:and\s+)?amorti[sz]ation\b.*$"),
                  (r"^(?:[ivxl]{1,6}\s+)?(?:profit|earnings?)\s+before\s+(?:interest|finance\s+costs?)"
                  r"\s+(?:and\s+)?(?:tax(?:ation)?\s+)?depreciation\b.*$")],
-          exclude=[r"\bafter\b"], sign="either", scope=ALL_PL, role="subtotal", bucket="others"),
+          exclude=[r"\bafter\b"], sign="either", scope=ALL_PL, role="subtotal", bucket="others",
+          roll=("diff", ["is_pl__total_income", "is_pl__cost_of_materials_consumed",
+                         "is_pl__purchases_of_stock_in_trade", "is_pl__changes_in_inventories",
+                         "is_pl__personnel_and_benefit_expenses", "is_pl__other_expenses"],
+                {"required_children": ["is_pl__total_income"],
+                 "counted_above": {"is_pl__other_expenses": "is_pl__ebitda"}})),
         L("is_pl__profit_before_exceptional_items_and_tax",
           "Profit before exceptional items and tax",
           ["Profit before exceptional items and tax", "Profit/(loss) before exceptional items and tax",
@@ -717,8 +737,13 @@ LINES = {
           exclude=[r"share\s+of"], sign="either", scope=ALL_PL, role="subtotal", bucket="others",
           roll=("sum", ["is_pl__total_income", "is_pl__total_expenses",
                         "is_pl__share_of_profit_of_associates"],
-                {"cost_magnitude_children": ["is_pl__total_expenses"],
+                {"cost_magnitude_children": ["is_pl__total_expenses", "is_pl__finance_costs",
+                                             "is_pl__depreciation_and_amortisation"],
                  "required_children": ["is_pl__total_income", "is_pl__total_expenses"],
+                 # …and the finance costs and depreciation an EBITDA face prints below its total
+                 # expenses are spent here (fix-all r3 review R4).
+                 "added_below": {"is_pl__finance_costs": "is_pl__total_expenses",
+                                 "is_pl__depreciation_and_amortisation": "is_pl__total_expenses"},
                  # fix-all r3 lane E: the share of associates is inside this profit where the face
                  # prints it above the profit before tax, and inside the profit for the year where
                  # it prints it after the tax (Laurus Labs 2025-26 consolidated, sheet 137).
@@ -1386,8 +1411,9 @@ def build() -> tuple[dict, dict]:
     for spec in (s for sec in SECTIONS for s in LINES[sec[0]]):
         for child in (spec["roll"] or ("", []))[1]:
             assert child in section_of, (spec["key"], child)
-        for child in ((spec["roll"] or ("", [], {}))[2:3] or [{}])[0].get("cost_magnitude_children", []):
-            assert child in spec["roll"][1], (spec["key"], child)
+        extra = ((spec["roll"] or ("", [], {}))[2:3] or [{}])[0]
+        for child in extra.get("cost_magnitude_children", []):
+            assert child in spec["roll"][1] or child in extra.get("added_below", {}), (spec["key"], child)
 
     # ── template ────────────────────────────────────────────────────────────────────────────────
     statements = []

@@ -1,17 +1,19 @@
-"""fix-all r3 lane B: a sign, and whether a block's name is its subtotal, decided by the printed
-arithmetic of the block — never by copying a printed total.
+"""fix-all r3 lane B, review R1: a sign, and whether a block's name is its subtotal, decided by the
+LAYOUT of the block — its heading, its caption cue, what is printed under it — never by comparing
+with a printed total. The printed totals are only the checks.
 
 Every page here is a real page (tests/fixtures/b2/), read as `pdf_extract` reads it, through each
 shipped template's own mapping, residual and normalising stages.
 
 (1) Mukand 2024-25 standalone cash flow (sheets 122-123) prints each activity as an 'Inflow' block and
-    a 'Deduct Outflow' block, every figure unsigned, with the activity's net total under them.
+    a 'Deduct Outflow' block, every figure unsigned, with the activity's net total under them: the
+    block under the deducting heading is deducted.
 (2) review P3: Mukand consolidated (sheet 178) prints 'Less : Deferred Tax Expense 1.76' under the
-    actuarial loss (6.98), and 'Total Other Comprehensive Income (net) (5.22)': the page adds it.
+    actuarial loss (6.98): the tax on a loss is a credit.
 (3) review P4: Mukand standalone (sheet 120) prints 'Items that will not be reclassified to Profit or
-    Loss (6.98)' with the figure of the block's one item, then 'Deferred Tax 1.76' and 'IX Total
-    Comprehensive Income for the year 81.73' (86.95 - 6.98 + 1.76). Türk Telekom 2025 prints the same
-    words over the rows they total, and there they stay the block's subtotal.
+    Loss (6.98)' with only 'Deferred Tax 1.76' under it, before 'IX Total Comprehensive Income for the
+    year 81.73': it is the item. Türk Telekom 2025 prints the same words over the rows they total,
+    and there they stay the block's subtotal.
 """
 from __future__ import annotations
 
@@ -95,10 +97,10 @@ def test_the_financing_payments_under_deduct_outflow_are_negative(set_name):
     assert _added(doc, rows, "prior") == Decimal("-165.47")
 
 
-# ── (2) review P3: a "Less:" row the block adds as printed ────────────────────────────────────────
+# ── (2) review P3: a "Less:" tax row under the loss it is the tax on ──────────────────────────────
 
 @pytest.mark.parametrize("set_name", ("hk", "indas"))
-def test_a_less_row_the_block_adds_as_printed_keeps_its_printed_sign(set_name):
+def test_a_less_tax_row_under_a_loss_is_a_credit(set_name):
     doc, _ = _run(set_name, "xr_mukand_consolidated_income_statement", normalise=True)
     assert _figures(doc, "Less : Deferred Tax Expense") == {
         "current": Decimal("1.76"), "prior": Decimal("2.18")}
@@ -108,12 +110,43 @@ def test_a_less_row_the_block_adds_as_printed_keeps_its_printed_sign(set_name):
 
 
 @pytest.mark.parametrize("set_name", SETS)
-def test_the_net_refund_under_less_is_added_as_the_operating_total_adds_it(set_name):
+def test_a_less_row_of_the_cash_flow_is_deducted_as_its_caption_says(set_name):
     # 'Cash Flow from Operations 159.77', 'Less : Direct taxes paid (net of refunds) 8.65', 'Net Cash
-    # Inflow from Operating Activities 168.42'; the prior year prints (2.37), signed, and keeps it.
+    # Inflow from Operating Activities 168.42'. The printed total adds the row (a net refund), but a
+    # printed total decides nothing (review R1): the cue deducts it, and the operating total's check
+    # shows the difference. The prior year prints (2.37), and -|figure| keeps it.
     doc, _ = _run(set_name, "xt_mukand_standalone_cash_flow", normalise=True)
     assert _figures(doc, "Less : Direct taxes paid (net of refunds)") == {
-        "current": Decimal("8.65"), "prior": Decimal("-2.37")}
+        "current": Decimal("-8.65"), "prior": Decimal("-2.37")}
+
+
+@pytest.fixture
+def altered_total(tmp_path, monkeypatch):
+    """The same real page with only its printed investing TOTAL changed by 1.00 in both columns
+    (review R1's demonstration): (122.33) / 88.05 read as (123.33) / 89.05."""
+    import json
+
+    import tests.b2_page as b2
+
+    src = json.loads((b2.FIXTURES / "xt_mukand_standalone_cash_flow.json").read_text())
+    for w in src["words"]:
+        w[0] = {"88.05": "89.05", "(122.33)": "(123.33)"}.get(w[0], w[0])
+    for p in b2.FIXTURES.glob("*.json"):
+        (tmp_path / p.name).symlink_to(p)
+    (tmp_path / "zz_altered_total.json").write_text(json.dumps(src))
+    monkeypatch.setattr(b2, "FIXTURES", tmp_path)
+    return "zz_altered_total"
+
+
+@pytest.mark.parametrize("set_name", SETS)
+def test_the_printed_total_does_not_decide_the_signs_of_its_parts(set_name, altered_total):
+    # review R1: under the printed arithmetic a misread total turned both payments positive
+    # (investing 163.57). The heading decides, so the parts are the same whatever the total says.
+    doc, _ = _run(set_name, altered_total, normalise=True)
+    assert _figures(doc, "(1) Acquisition of Fixed Assets") == {
+        "current": Decimal("-125.19"), "prior": Decimal("-63.18")}
+    assert _figures(doc, "(2) Acquisition of Investments") == {"current": Decimal("-17.76")}
+    assert _added(doc, INVESTING, "current") == Decimal("-122.33")
 
 
 def test_a_less_row_its_block_deducts_keeps_the_cue():
@@ -124,7 +157,7 @@ def test_a_less_row_its_block_deducts_keeps_the_cue():
     assert got and all(v < 0 for v in got.values())
 
 
-# ── (3) review P4: an OCI block's name, subtotal or item by the arithmetic ────────────────────────
+# ── (3) review P4: an OCI block's name, subtotal or item by what is printed under it ──────────────
 
 @pytest.mark.parametrize("set_name", ("hk", "indas"))
 def test_a_block_name_printed_with_its_one_items_figure_is_that_item(set_name):

@@ -2538,6 +2538,11 @@ def build() -> tuple[dict, dict]:
             "total_assets": ["bs_ca__total_assets"],
             "total_equity": ["bs_equity__total_equity"],
             "total_current_assets": ["bs_ca__total_current_assets"],
+            # The non-operating rows 'Total other income (expense)' adds at their income sign,
+            # signed by the block's layout (fix-all r3 review CC1): Walmart 2025 prints them as
+            # charges ('Interest, net 2,245', 'Other (gains) and losses 794'), NVIDIA as income.
+            "non_operating_parts": ["is_pl__interest_income", "is_pl__interest_expense",
+                                    "is_pl__other_income_expense"],
         },
     }
     return template, line_items

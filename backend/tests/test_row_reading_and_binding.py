@@ -185,3 +185,43 @@ def test_a_bare_list_number_on_a_note_page_is_left_as_it_was_read():
     items, _ = read("r3c_sasol_company_payables_note")
     assert not [r for r in rows(items) if r[0].startswith("7 Trade and other payables")]
     assert ["52", "48"] in [r[2] for r in rows(items) if r[0] == "Trade payables"]
+
+
+# ── fix-all r3 review CC2: a page's footer that opens on its page number ──────────────────────────
+
+@pytest.mark.parametrize("name,footer", [
+    ("adnoc_gas_2025_financial_position", "ADNOC Gas"),
+    ("s3_nestle_income_statement", "Consolidated Financial Statements of the Nestl"),
+    ("s6_nestle_income_statement", "Consolidated Financial Statements of the Nestl"),
+])
+def test_a_footer_that_opens_on_its_page_number_is_no_face_row(name, footer):
+    # ADNOC Gas 2025 prints '98 ADNOC Gas ––– Integrated Report 2025' at the foot of its balance
+    # sheet (y 0.963), Nestlé 2025 '80 Consolidated Financial Statements of the Nestlé Group 2025'.
+    # Read as a list label, the page number made the footer a row whose one figure was the year.
+    items, _ = read(name)
+    assert not [r for r in rows(items) if footer in r[0]]
+    assert not [r for r in rows(items) if r[2] == ["2025"]]
+
+
+def test_the_held_for_sale_row_still_keeps_its_list_label_and_figures():
+    # The same rule leaves a body row alone: '3 Asset Held For Sale 15.b 7.57 23.24' (Mukand).
+    items, _ = read("r3c_mukand_consolidated_balance_sheet")
+    (held,) = [r for r in rows(items) if "Held For Sale" in r[0]]
+    assert held[0].startswith("3 ") and held[2] == ["7.57", "23.24"]
+
+
+# ── fix-all r3 review P1: the mainland face's column-heading line, 'Items  Note No.  2025  2024' ──
+
+@pytest.mark.parametrize("set_name", SETS)
+def test_the_column_heading_line_is_no_part_of_the_face_revenue(set_name):
+    # Kweichow Moutai 2025, company income statement (sheet 82): 'Items 2025 2024' over 'I.
+    # Operating revenue 4 98,318,530,088.73 94,526,736,836.41'. The heading's years were bound to the
+    # face's revenue part on the HK template, 2,025 / 2,024 over the print.
+    items, _ = read("r3c_moutai_company_income_statement")
+    assert not [r for r in rows(items) if r[2] == ["2025", "2024"]]
+    doc, _ = _run(set_name, "r3c_moutai_company_income_statement", normalise=True)
+    revenue = [li for li in doc.line_items if li.canonical_key == "sub__face_principal_revenue"]
+    if set_name == "hk":
+        assert [li.source_label for li in revenue] == ["I. Operating revenue"]
+        assert _figures(doc, "I. Operating revenue") == [Decimal("98318530088.73"),
+                                                         Decimal("94526736836.41")]

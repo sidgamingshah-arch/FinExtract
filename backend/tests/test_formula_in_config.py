@@ -108,7 +108,9 @@ def test_the_configured_formula_is_the_templates_formula(seed, template) -> None
         # `cost_magnitude_children` is the template's way of saying a child arrives as a MAGNITUDE
         # rather than a signed amount; `abs` is `Term`'s. The two must name the same children, or
         # the export path and the configuration would publish different figures for one line.
-        magnitude = set((rollups.get(key) or {}).get("cost_magnitude_children") or ())
+        # (A key the template adds only where the layout prints it, `added_below`, is no term:
+        # it may be spent as a magnitude there too — fix-all r3 review R4.)
+        magnitude = set((rollups.get(key) or {}).get("cost_magnitude_children") or ()) & set(children)
         assert {t.ref for t in item.terms if t.abs} == magnitude, key
         # AND THE SIGN IS DECIDED BY THAT, term for term.
         #
