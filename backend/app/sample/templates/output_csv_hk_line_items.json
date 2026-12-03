@@ -12798,7 +12798,7 @@
    "route": "face",
    "regex_hints": [
     "^Prior\\s+Year\\s+Tax\\s+Adj\\([\\-–—]?\\)$",
-    "^(?:\\(?[a-z]\\)\\s*)?(?:(?:short|excess|under|over)\\s*(?:/\\s*\\(?\\s*(?:short|excess|under|over)\\s*\\)?\\s*)?)?(?:(?:income\\s+)?tax(?:es|ation)?\\s+(?:(?:provision|impact|adjustments?|expense|charge)\\s+)?|provision\\s+)(?:(?:for|of|in|relating\\s+to|in\\s+respect\\s+of|pertaining\\s+to)\\s+)?(?:the\\s+)?(?:earlier|prior|previous)\\s+(?:years?|periods?)$"
+    "^(?:\\(?[a-z]\\)\\s*)?(?:(?:short|excess|under|over)\\s*(?:/\\s*\\(?\\s*(?:short|excess|under|over)\\s*\\)?\\s*)?)?(?:(?:income\\s+)?tax(?:es|ation)?\\s+(?:(?:provision|impact|adjustments?|expense|charge)\\s+)?|provision\\s+(?:(?:for|of|on)\\s+(?:income\\s+)?tax(?:es|ation)?\\s+)?)(?:(?:for|of|in|relating\\s+to|in\\s+respect\\s+of|pertaining\\s+to)\\s+)?(?:the\\s+)?(?:earlier|prior|previous)\\s+(?:years?|periods?)$"
    ]
   },
   {

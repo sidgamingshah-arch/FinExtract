@@ -2479,10 +2479,31 @@ def build() -> tuple[dict, dict]:
                                "keys": cross, "tolerance": 0.5},
         "prose_grammar": copy.deepcopy(policy["prose_grammar"]),
         "strict_face_route": True,
-        # The lines the balance-sheet sign proofs read (`stages.normalize.sign_keys`): this set's
-        # total equity is not the HK key. The P&L roles are not named: the 10-K profit lines are
-        # printed lines, not formulas a stored sign would feed.
-        "sign_keys": {"total_equity": ["bs_equity__total_equity"]},
+        # The lines the sign proofs read (`stages.normalize.sign_keys`), named for every role whose
+        # HK keys this set does not carry (refused at load otherwise). The 10-K profit lines and
+        # the income tax are read as printed, not formulas a stored sign would feed, so the tax
+        # rule is named empty; the between-subtotals rule keeps the keys it read before (gross
+        # profit, from the revenue down). The profit attribution names this set's own lines.
+        "sign_keys": {
+            "profit_before_tax": [],
+            "tax_charge": [],
+            "tax_total": [],
+            "tax_block_parts": [],
+            "profit_for_the_year": [],
+            "tax_lines": [],
+            "pl_subtotals": ["is_pl__gross_profit"],
+            "revenue_lines": ["is_pl__sales_revenues"],
+            "exceptional_line": [],
+            "inventory_change": [],
+            "nci_share": ["is_pl__net_income_attributable_to_nci"],
+            "owners_share": ["is_pl__net_income_attributable_to_parent"],
+            "liability_totals": ["bs_cl__total_current_liabilities",
+                                 "bs_ncl__total_non_current_liabilities"],
+            "total_liabilities": ["bs_cl__total_liabilities"],
+            "total_assets": ["bs_ca__total_assets"],
+            "total_equity": ["bs_equity__total_equity"],
+            "total_current_assets": ["bs_ca__total_current_assets"],
+        },
     }
     return template, line_items
 

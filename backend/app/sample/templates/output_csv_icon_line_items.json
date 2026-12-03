@@ -4827,7 +4827,8 @@
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:short\\s+excess\\s+provision\\s+for\\s+tax\\s+of\\s+earlier\\s+years|short\\s+excess\\s+provision\\s+of\\s+tax\\s+for\\s+earlier\\s+years|adjustment\\s+of\\s+tax\\s+relating\\s+to\\s+earlier\\s+periods|short\\s+excess\\s+tax\\s+provision\\s+for\\s+earlier\\s+years|tax\\s+adjustments\\s+relating\\s+to\\s+earlier\\s+years|current\\s+tax\\s+relating\\s+to\\s+earlier\\s+years|income\\s+tax\\s+relating\\s+to\\s+earlier\\s+years|current\\s+tax\\s+including\\s+earlier\\s+years|current\\s+tax\\s+on\\s+profits\\s+for\\s+the\\s+year|current\\s+tax\\s+on\\s+profit\\s+for\\s+the\\s+year|provision\\s+for\\s+current\\s+income\\s+tax|tax\\s+adjustment\\s+of\\s+earlier\\s+years|tax\\s+in\\s+respect\\s+of\\s+earlier\\s+years|tax\\s+provision\\s+for\\s+earlier\\s+years|tax\\s+relating\\s+to\\s+earlier\\s+years|income\\s+tax\\s+for\\s+earlier\\s+years|tax\\s+impact\\s+for\\s+earlier\\s+years|in\\s+respect\\s+of\\s+earlier\\s+years|income\\s+tax\\s+of\\s+earlier\\s+years|tax\\s+impact\\s+of\\s+earlier\\s+years|current\\s+income\\s+tax\\s+charge|provision\\s+for\\s+current\\s+tax|relating\\s+to\\s+earlier\\s+years|current\\s+tax\\s+for\\s+the\\s+year|provision\\s+for\\s+income\\s+tax|provision\\s+for\\s+taxation|taxes\\s+of\\s+earlier\\s+years|tax\\s+for\\s+earlier\\s+years|tax\\s+of\\s+earlier\\s+years|current\\s+tax\\s+expense|current\\s+income\\s+tax|earlier\\s+years\\s+tax|provision\\s+for\\s+tax|current\\s+year\\s+tax|earlier\\s+year\\s+tax|current\\s+tax\\s+mat|earlier\\s+years|earlier\\s+year|current\\s+tax)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$"
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:short\\s+excess\\s+provision\\s+for\\s+tax\\s+of\\s+earlier\\s+years|short\\s+excess\\s+provision\\s+of\\s+tax\\s+for\\s+earlier\\s+years|adjustment\\s+of\\s+tax\\s+relating\\s+to\\s+earlier\\s+periods|short\\s+excess\\s+tax\\s+provision\\s+for\\s+earlier\\s+years|tax\\s+adjustments\\s+relating\\s+to\\s+earlier\\s+years|current\\s+tax\\s+relating\\s+to\\s+earlier\\s+years|income\\s+tax\\s+relating\\s+to\\s+earlier\\s+years|current\\s+tax\\s+including\\s+earlier\\s+years|current\\s+tax\\s+on\\s+profits\\s+for\\s+the\\s+year|current\\s+tax\\s+on\\s+profit\\s+for\\s+the\\s+year|provision\\s+for\\s+current\\s+income\\s+tax|tax\\s+adjustment\\s+of\\s+earlier\\s+years|tax\\s+in\\s+respect\\s+of\\s+earlier\\s+years|tax\\s+provision\\s+for\\s+earlier\\s+years|tax\\s+relating\\s+to\\s+earlier\\s+years|income\\s+tax\\s+for\\s+earlier\\s+years|tax\\s+impact\\s+for\\s+earlier\\s+years|in\\s+respect\\s+of\\s+earlier\\s+years|income\\s+tax\\s+of\\s+earlier\\s+years|tax\\s+impact\\s+of\\s+earlier\\s+years|current\\s+income\\s+tax\\s+charge|provision\\s+for\\s+current\\s+tax|relating\\s+to\\s+earlier\\s+years|current\\s+tax\\s+for\\s+the\\s+year|provision\\s+for\\s+income\\s+tax|provision\\s+for\\s+taxation|taxes\\s+of\\s+earlier\\s+years|tax\\s+for\\s+earlier\\s+years|tax\\s+of\\s+earlier\\s+years|current\\s+tax\\s+expense|current\\s+income\\s+tax|earlier\\s+years\\s+tax|provision\\s+for\\s+tax|current\\s+year\\s+tax|earlier\\s+year\\s+tax|current\\s+tax\\s+mat|earlier\\s+years|earlier\\s+year|current\\s+tax)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$",
+    "^(?=.*\\btax)(?=.*\\b(?:earlier|prior|previous)\\s+(?:years?|periods?)\\b).*$"
    ],
    "exclude_hints": [
     "deferred",
@@ -5493,7 +5494,29 @@
     "Total outstanding dues of micro and small enterprises",
     "Total outstanding dues of micro & small enterprises",
     "Total outstanding dues of creditors other than micro and small enterprises",
-    "Total outstanding dues of creditors other than micro & small enterprises"
+    "Total outstanding dues of creditors other than micro & small enterprises",
+    "Dues to micro enterprises and small enterprises",
+    "Dues to micro enterprises & small enterprises",
+    "Dues to micro and small enterprises",
+    "Dues to micro & small enterprises",
+    "Dues to other than micro enterprises and small enterprises",
+    "Dues to other than micro enterprises & small enterprises",
+    "Dues to creditors other than micro enterprises and small enterprises",
+    "Dues to creditors other than micro enterprises & small enterprises",
+    "Other than to micro enterprises and small enterprises",
+    "Other than to micro enterprises & small enterprises",
+    "Other than micro enterprises and small enterprises",
+    "Other than micro enterprises & small enterprises",
+    "Micro enterprises and small enterprises",
+    "Micro enterprises & small enterprises",
+    "Micro and small enterprises",
+    "Micro & small enterprises",
+    "Other than micro and small enterprises",
+    "Other than micro & small enterprises",
+    "Dues of micro and small enterprises",
+    "Dues of micro & small enterprises",
+    "Dues of creditors other than micro and small enterprises",
+    "Dues of creditors other than micro & small enterprises"
    ],
    "aliases_i18n": {
     "en": [
@@ -5510,11 +5533,33 @@
      "Total outstanding dues of micro and small enterprises",
      "Total outstanding dues of micro & small enterprises",
      "Total outstanding dues of creditors other than micro and small enterprises",
-     "Total outstanding dues of creditors other than micro & small enterprises"
+     "Total outstanding dues of creditors other than micro & small enterprises",
+     "Dues to micro enterprises and small enterprises",
+     "Dues to micro enterprises & small enterprises",
+     "Dues to micro and small enterprises",
+     "Dues to micro & small enterprises",
+     "Dues to other than micro enterprises and small enterprises",
+     "Dues to other than micro enterprises & small enterprises",
+     "Dues to creditors other than micro enterprises and small enterprises",
+     "Dues to creditors other than micro enterprises & small enterprises",
+     "Other than to micro enterprises and small enterprises",
+     "Other than to micro enterprises & small enterprises",
+     "Other than micro enterprises and small enterprises",
+     "Other than micro enterprises & small enterprises",
+     "Micro enterprises and small enterprises",
+     "Micro enterprises & small enterprises",
+     "Micro and small enterprises",
+     "Micro & small enterprises",
+     "Other than micro and small enterprises",
+     "Other than micro & small enterprises",
+     "Dues of micro and small enterprises",
+     "Dues of micro & small enterprises",
+     "Dues of creditors other than micro and small enterprises",
+     "Dues of creditors other than micro & small enterprises"
     ]
    },
    "regex_hints": [
-    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:total\\s+outstanding\\s+dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+enterprises\\s+and\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+enterprises\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+and\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+micro\\s+enterprises\\s+and\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+micro\\s+enterprises\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+micro\\s+and\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+micro\\s+small\\s+enterprises|sundry\\s+creditors\\s+for\\s+goods|sundry\\s+creditors\\s+trade|creditors\\s+for\\s+goods|sundry\\s+creditors|trade\\s+creditors|trade\\s+payables)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$"
+    "^(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2}(?:(?:financial\\s+liabilities|financial\\s+assets|tax\\s+expenses|liabilities|tax\\s+expense|expenses|equity)\\s+(?:(?:[ivxl]{1,6}[a-h]?|[a-h]|\\d{1,2}[a-h]?)\\s+){0,2})?(?:less\\s+|add\\s+)?(?:total\\s+outstanding\\s+dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+enterprises\\s+and\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+enterprises\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+and\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+small\\s+enterprises|dues\\s+to\\s+creditors\\s+other\\s+than\\s+micro\\s+enterprises\\s+and\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+micro\\s+enterprises\\s+and\\s+small\\s+enterprises|dues\\s+to\\s+creditors\\s+other\\s+than\\s+micro\\s+enterprises\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+micro\\s+enterprises\\s+small\\s+enterprises|dues\\s+to\\s+other\\s+than\\s+micro\\s+enterprises\\s+and\\s+small\\s+enterprises|dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+and\\s+small\\s+enterprises|dues\\s+to\\s+other\\s+than\\s+micro\\s+enterprises\\s+small\\s+enterprises|other\\s+than\\s+to\\s+micro\\s+enterprises\\s+and\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+micro\\s+and\\s+small\\s+enterprises|dues\\s+of\\s+creditors\\s+other\\s+than\\s+micro\\s+small\\s+enterprises|other\\s+than\\s+micro\\s+enterprises\\s+and\\s+small\\s+enterprises|other\\s+than\\s+to\\s+micro\\s+enterprises\\s+small\\s+enterprises|total\\s+outstanding\\s+dues\\s+of\\s+micro\\s+small\\s+enterprises|dues\\s+to\\s+micro\\s+enterprises\\s+and\\s+small\\s+enterprises|other\\s+than\\s+micro\\s+enterprises\\s+small\\s+enterprises|dues\\s+to\\s+micro\\s+enterprises\\s+small\\s+enterprises|micro\\s+enterprises\\s+and\\s+small\\s+enterprises|other\\s+than\\s+micro\\s+and\\s+small\\s+enterprises|dues\\s+of\\s+micro\\s+and\\s+small\\s+enterprises|dues\\s+to\\s+micro\\s+and\\s+small\\s+enterprises|micro\\s+enterprises\\s+small\\s+enterprises|other\\s+than\\s+micro\\s+small\\s+enterprises|dues\\s+of\\s+micro\\s+small\\s+enterprises|dues\\s+to\\s+micro\\s+small\\s+enterprises|micro\\s+and\\s+small\\s+enterprises|sundry\\s+creditors\\s+for\\s+goods|micro\\s+small\\s+enterprises|sundry\\s+creditors\\s+trade|creditors\\s+for\\s+goods|sundry\\s+creditors|trade\\s+creditors|trade\\s+payables)(?:\\s+(?:[ivxl]{1,5}|\\d{1,2}|[a-h]))*(?:\\s+(?:liabilities))?$"
    ],
    "exclude_hints": [
     "creditors?\\s+for\\s+(?:capital|expenses|fixed\\s+assets|services)",
@@ -11288,6 +11333,30 @@
  },
  "strict_face_route": true,
  "sign_keys": {
+  "profit_before_tax": [
+   "pl_icon__profit_before_tax"
+  ],
+  "tax_charge": [
+   "pl_icon__provision_for_taxes",
+   "pl_icon__current_tax"
+  ],
+  "tax_total": [
+   "pl_icon__provision_for_taxes"
+  ],
+  "tax_block_parts": [
+   "pl_icon__current_tax",
+   "pl_icon__deferred_tax"
+  ],
+  "profit_for_the_year": [
+   "pl_icon__profit_after_tax"
+  ],
+  "tax_lines": [],
+  "pl_subtotals": [],
+  "revenue_lines": [],
+  "exceptional_line": [],
+  "inventory_change": [],
+  "nci_share": [],
+  "owners_share": [],
   "liability_totals": [
    "bs_icon__total_current_liabilities",
    "bs_icon__total_term_liabilities"

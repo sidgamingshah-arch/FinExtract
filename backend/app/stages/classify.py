@@ -2143,7 +2143,14 @@ def _note_reference_line(line: dict, lines: list[dict], tol: float = 1.5) -> boo
     reference: Changjiang Pharma 2024 (sheet 173) prints the useful lives '土地使用权  50',
     '专利权  20', '软件  5' in a one-column table, and taken as references they left that notes
     page no note evidence, so the decode read sheets 145-182 (the company's equity statement and 33
-    notes pages) as other matter. See `_features`."""
+    notes pages) as other matter. See `_features`.
+
+    …AND IT STANDS OUTSIDE EVERY FIGURE COLUMN. A number set in the x-span of an amount printed on
+    the rows around it is that column's figure — a lone count under '450,000.00' ('境内会计师事务所审计
+    年限  4', Hyperstrong 2024 sheet 112), or the last digit of an amount wrapped onto the next line
+    of a narrow equity-statement column ('1,108,589.8' / '5', sheets 146 and 150) — and taken for a
+    reference it was dropped from the page's text, and sheet 152 lost its statement. A note column
+    stands apart from the figure columns, so Mukand's '1' and '2 - 53' still are references."""
     if "x0" not in line or not _NOTE_REFERENCE.match(line["text"].strip()):
         return False
     y, x0 = float(line.get("y", 0.0)), float(line["x0"])
@@ -2155,10 +2162,16 @@ def _note_reference_line(line: dict, lines: list[dict], tol: float = 1.5) -> boo
     if not any(float(other["x0"]) < x0 - tol
                and re.search(r"[A-Za-z一-鿿]{2,}", other.get("text") or "") for other in row):
         return False
-    return any(other is not line and "x0" in other and float(other["x0"]) > x1 + tol
-               and (_AMOUNT_TEXT.match((other.get("text") or "").strip())
-                    and re.search(r"[.,]", other.get("text") or ""))
-               for other in lines)
+    amounts = [other for other in lines if other is not line and "x0" in other
+               and _AMOUNT_TEXT.match((other.get("text") or "").strip())
+               and re.search(r"[.,]", other.get("text") or "")]
+    # The rows around it: within three line heights above or below.
+    near = 3.0 * max(float(line.get("size") or 0.0), 8.0)
+    if any(abs(float(other.get("y", 0.0)) - y) <= near
+           and float(other["x0"]) <= x1 + tol and float(other.get("x1", other["x0"])) >= x0 - tol
+           for other in amounts):
+        return False
+    return any(float(other["x0"]) > x1 + tol for other in amounts)
 
 
 def _printed_folio(lines: list[dict], page_h: float) -> str | None:
@@ -2413,8 +2426,8 @@ def _page_lines(page) -> tuple[list[dict], float]:
     lines: list[dict] = []
     if data:
         # a font whose codes are shifted by 29 is read decoded (`pdf_extract.unshift_spans`)
-        unshift_spans(sp for block in data.get("blocks", []) for line in block.get("lines", [])
-                      for sp in line.get("spans") or [])
+        unshift_spans((sp for block in data.get("blocks", []) for line in block.get("lines", [])
+                       for sp in line.get("spans") or []), page)
         for block in data.get("blocks", []):
             for line in block.get("lines", []):
                 spans = line.get("spans") or []

@@ -299,13 +299,17 @@ def test_the_sign_rules_read_their_lines_from_the_active_set():
 
     assert sign_keys(Ctx(), "total_equity") == ("bs_icon__net_worth",)
     assert sign_keys(Ctx(), "total_assets") == ("bs_icon__total_assets",)
-    # A role the set does not name keeps the HK keys, which ICON does not carry: the P&L rules,
-    # whose premise (a charge stored negative) is the opposite of ICON's magnitudes, do not act.
-    assert sign_keys(Ctx(), "tax_charge") == SIGN_KEY_DEFAULTS["tax_charge"]
+    # ICON names its own tax lines (the tax rule reads which way its formula takes the tax), and
+    # names empty the P&L rules whose premise (a charge stored negative) is the opposite of its
+    # magnitudes, so none of them acts here.
+    assert sign_keys(Ctx(), "tax_charge") == ("pl_icon__provision_for_taxes", "pl_icon__current_tax")
+    assert sign_keys(Ctx(), "tax_lines") == ()
+    assert sign_keys(Ctx(), "pl_subtotals") == ()
     Ctx.line_items = _set("indas")
     assert sign_keys(Ctx(), "total_equity") == ("bs_equity__total_equity",)
     Ctx.line_items = _set("hk")
     assert sign_keys(Ctx(), "total_equity") == ("bs_equity__total_equity_and_reserves",)
+    assert sign_keys(Ctx(), "tax_charge") == SIGN_KEY_DEFAULTS["tax_charge"]
 
 
 def test_a_sign_key_this_set_does_not_carry_is_refused():

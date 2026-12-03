@@ -101,6 +101,27 @@ STATEMENT_LABELS = {"balance_sheet": "Balance Sheet",
 _TOTALS = [r"^\W*(?:sub[\s-]*)?total\b(?!\s+outstanding)", r"^\W*particulars\b"]
 
 
+
+# THE TWO ROWS SCHEDULE III PRINTS UNDER 'Trade Payables', in the shorter wordings: Mukand 2024-25
+# prints 'Dues to Micro Enterprises and Small Enterprises' 22.77 and 'Other than to Micro Enterprises
+# and Small Enterprises' 571.57 (standalone, sheet 119) and 'Micro and Small Enterprises' / 'Other
+# than Micro and Small Enterprises' (consolidated, sheet 177); unbound, they were swept into the
+# other current liabilities (900.92 against 306.58 printed). Scoped to the trade-payables lines'
+# own sections, as the 'Total outstanding dues of ...' forms are.
+_MSME_DUES = [
+    "Dues to micro enterprises and small enterprises",
+    "Dues to micro and small enterprises",
+    "Dues to other than micro enterprises and small enterprises",
+    "Dues to creditors other than micro enterprises and small enterprises",
+    "Other than to micro enterprises and small enterprises",
+    "Other than micro enterprises and small enterprises",
+    "Micro enterprises and small enterprises",
+    "Micro and small enterprises",
+    "Other than micro and small enterprises",
+    "Dues of micro and small enterprises",
+    "Dues of creditors other than micro and small enterprises",
+]
+
 def L(key, label, aliases=(), definition="", *, exclude=(), regex=(), sign="positive_expected",
       scope=None, roll=None, role=None, mode=None, bucket=None):
     """One line of the spec. ``roll`` is ``(op, [children])`` for a calculated line."""
@@ -396,7 +417,9 @@ LINES = {
            "Total outstanding dues of micro enterprises and small enterprises",
            "Total outstanding dues of creditors other than micro enterprises and small enterprises",
            "Total outstanding dues of micro and small enterprises",
-           "Total outstanding dues of creditors other than micro and small enterprises"],
+           "Total outstanding dues of creditors other than micro and small enterprises",
+           # The same two rows in the shorter wordings (Mukand 2024-25, sheets 119 and 177).
+           *_MSME_DUES],
           "Trade payables due after more than twelve months: both rows Schedule III prints under "
           "the heading, dues to micro and small enterprises and to other creditors, added.",
           exclude=[r"capital\s+creditors", r"employee"]),
@@ -452,7 +475,9 @@ LINES = {
            "Total outstanding dues of micro enterprises and small enterprises",
            "Total outstanding dues of creditors other than micro enterprises and small enterprises",
            "Total outstanding dues of micro and small enterprises",
-           "Total outstanding dues of creditors other than micro and small enterprises"],
+           "Total outstanding dues of creditors other than micro and small enterprises",
+           # The same two rows in the shorter wordings (Mukand 2024-25, sheets 119 and 177).
+           *_MSME_DUES],
           "Trade payables: both rows Schedule III prints under the heading, total outstanding "
           "dues of micro and small enterprises and of other creditors, added. Not capital "
           "creditors or employee dues, which are other financial liabilities.",
@@ -1418,11 +1443,39 @@ def build() -> tuple[dict, dict]:
                                "keys": cross, "tolerance": 0.5},
         "prose_grammar": copy.deepcopy(policy["prose_grammar"]),
         "strict_face_route": True,
-        # The lines the balance-sheet sign proofs read (`stages.normalize.sign_keys`): this set's
-        # total equity is not the HK key. The P&L roles are not named: this face's profit lines
-        # are printed lines, not formulas a stored sign would feed, and the HK keys they default
-        # to either are absent here or read as before.
-        "sign_keys": {"total_equity": ["bs_equity__total_equity"]},
+        # The lines the sign proofs read (`stages.normalize.sign_keys`), named for every role whose
+        # HK keys this set does not carry (refused at load otherwise). THE TAX RULE: this face's
+        # 'Profit for the year' is profit before tax LESS the tax expense, and the tax lines hold a
+        # charge positive ('a credit is negative'); the template prints the profit and computes no
+        # formula for it, so the set says so (`tax_in_profit`). A face that prints its charge in
+        # brackets (HUL 'Current tax (3,525)') or a credit unsigned (Chemplast 'Deferred tax 58.71'
+        # under a loss) is turned by the proof PBT + tax as printed = the printed profit. The
+        # between-subtotals rule keeps the keys it read before (the profit before tax, from the
+        # revenue down) and reads no tax line: its premise that a charge is stored negative is not
+        # this set's. The inventory change and the exceptional items are kept as printed here,
+        # so the HK rules that turn them are named empty.
+        "sign_keys": {
+            "profit_before_tax": ["is_pl__profit_loss_before_tax"],
+            "tax_charge": ["is_pl__total_income_tax", "is_pl__current_income_taxes"],
+            "tax_total": ["is_pl__total_income_tax"],
+            "tax_block_parts": ["is_pl__current_income_taxes", "is_pl__deferred_income_taxes_nc",
+                                "is_pl__earlier_years_tax"],
+            "profit_for_the_year": ["is_pl__profit_for_the_year"],
+            "tax_lines": [],
+            "pl_subtotals": ["is_pl__profit_loss_before_tax"],
+            "revenue_lines": ["is_pl__sales_revenues"],
+            "exceptional_line": [],
+            "inventory_change": [],
+            "nci_share": ["is_pl__profit_attributable_to_nci"],
+            "owners_share": ["is_pl__profit_attributable_to_owners"],
+            "liability_totals": ["bs_cl__total_current_liabilities",
+                                 "bs_ncl__total_non_current_liabilities"],
+            "total_liabilities": ["bs_cl__total_liabilities"],
+            "total_assets": ["bs_ca__total_assets"],
+            "total_equity": ["bs_equity__total_equity"],
+            "total_current_assets": ["bs_ca__total_current_assets"],
+        },
+        "tax_in_profit": "subtracted",
     }
     return template, line_items
 

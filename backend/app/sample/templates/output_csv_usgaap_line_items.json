@@ -8492,8 +8492,41 @@
  },
  "strict_face_route": true,
  "sign_keys": {
+  "profit_before_tax": [],
+  "tax_charge": [],
+  "tax_total": [],
+  "tax_block_parts": [],
+  "profit_for_the_year": [],
+  "tax_lines": [],
+  "pl_subtotals": [
+   "is_pl__gross_profit"
+  ],
+  "revenue_lines": [
+   "is_pl__sales_revenues"
+  ],
+  "exceptional_line": [],
+  "inventory_change": [],
+  "nci_share": [
+   "is_pl__net_income_attributable_to_nci"
+  ],
+  "owners_share": [
+   "is_pl__net_income_attributable_to_parent"
+  ],
+  "liability_totals": [
+   "bs_cl__total_current_liabilities",
+   "bs_ncl__total_non_current_liabilities"
+  ],
+  "total_liabilities": [
+   "bs_cl__total_liabilities"
+  ],
+  "total_assets": [
+   "bs_ca__total_assets"
+  ],
   "total_equity": [
    "bs_equity__total_equity"
+  ],
+  "total_current_assets": [
+   "bs_ca__total_current_assets"
   ]
  }
 }

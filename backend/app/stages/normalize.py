@@ -64,6 +64,7 @@ from app.core.models import DocumentModel
 from app.core.models.enums import LineRole, PrintedIn
 from app.core.models.line_item import UnitContext
 from app.core.stage import PipelineContext
+from app.schemas.line_items import SIGN_KEY_DEFAULTS
 from app.services.buckets import statement_resolver
 
 # A DEDUCTION CUE, and only that. "Less:" / "Less " / "Deduct" opening the caption, or "less:" as a
@@ -878,15 +879,61 @@ def sign_keys(ctx, role: str) -> tuple[str, ...]:
     calls its lines otherwise (Ind AS 'Total equity' is bs_equity__total_equity; ICON's total
     assets is bs_icon__total_assets), so a rule never acted there. A set names its own lines in
     `LineItemSet.sign_keys`; a role it does not name keeps the Hong Kong keys, which is how every
-    set read before. A set names a role only where the rule's premise holds for its own formulas:
-    the tax rule stores a charge NEGATIVE because the Hong Kong profit for the year ADDS the tax
-    line, and a set whose profit SUBTRACTS it (ICON) or is a printed line (Ind AS, US GAAP) names an
-    empty list instead, or leaves the role to keys it does not carry.
+    set read before, and a set that names a block must name every role whose Hong Kong keys it does
+    not carry (refused at load otherwise). A set names keys for a role only where the rule's premise
+    holds for its own formulas, and an empty list where it does not: the tax rule reads which way
+    the profit takes the tax from the template's formula (`tax_in_profit`), and the inventory and
+    exceptional-items rules, which assume the Hong Kong signs of those lines, are named empty by a
+    set that keeps them as printed (Ind AS).
     """
     declared = getattr(getattr(ctx, "line_items", None), "sign_keys", None) or {}
     if role in declared:
         return tuple(declared[role])
     return SIGN_KEY_DEFAULTS[role]
+
+
+def tax_in_profit(ctx) -> str | None:
+    """How the active template's profit for the year takes the tax charge: "added" (the Hong Kong
+    'Profit(Loss) Bef Extraord Items' = profit before tax + Total Income Tax, so a charge is stored
+    negative), "subtracted" (ICON's 'Net Profit / Loss (12 - 13)' = PBT - Provision for taxes, a
+    charge stored positive), or None where neither the template nor the set says.
+
+    Read from the formula of the `profit_for_the_year` role's line: the child that is, or adds up
+    to, a tax line is subtracted where the rollup is a difference and the child is not its first,
+    or where the rollup spends it as a magnitude (`cost_magnitude_children`); otherwise added. A
+    template that computes no such formula (Ind AS prints its profit) leaves it to the set's own
+    `LineItemSet.tax_in_profit`.
+    """
+    from app.services.rollups import calculated_nodes
+
+    template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+    if hasattr(template, "model_dump"):
+        template = template.model_dump(mode="json")
+    nodes = calculated_nodes(template or {})
+    tax = (set(sign_keys(ctx, "tax_total")) | set(sign_keys(ctx, "tax_block_parts"))
+           | set(sign_keys(ctx, "tax_charge")))
+
+    def holds_tax(key: str, seen: frozenset = frozenset()) -> bool:
+        if key in tax:
+            return True
+        node = nodes.get(key)
+        if node is None or key in seen:
+            return False
+        return any(holds_tax(c, seen | {key}) for c in (node.get("rollup") or {}).get("children") or ())
+
+    if tax:
+        for key in sign_keys(ctx, "profit_for_the_year"):
+            rollup = (nodes.get(key) or {}).get("rollup") or {}
+            children = list(rollup.get("children") or ())
+            for i, child in enumerate(children):
+                if not holds_tax(child):
+                    continue
+                if (rollup.get("op") == "diff" and i > 0) or child in set(
+                        rollup.get("cost_magnitude_children") or ()):
+                    return "subtracted"
+                return "added"
+    declared = getattr(getattr(ctx, "line_items", None), "tax_in_profit", None)
+    return declared if declared in ("added", "subtracted") else None
 
 
 def orient_liabilities_printed_negative(doc: DocumentModel, ctx: PipelineContext) -> int:
@@ -1384,6 +1431,8 @@ class NormalizeStage:
 
         pbt, tax, net = face_slots(keys_pbt), face_slots(keys_tax), face_slots(keys_net)
         parts = face_slots(set(sign_keys(ctx, "tax_block_parts")))
+        if tax_in_profit(ctx) == "subtracted":
+            return NormalizeStage._orient_tax_subtracted(pbt, net, face_slots(keys_total), parts, ctx)
         flipped = 0
         for slot, taxes in tax.items():
             if slot not in pbt or slot not in net:
@@ -1438,6 +1487,68 @@ class NormalizeStage:
         if flipped:
             ctx.log(f"normalize:tax_oriented_by_bottom_line={flipped} (profit before tax less the "
                     f"unsigned tax equals the printed profit)")
+        return flipped
+
+    @staticmethod
+    def _orient_tax_subtracted(pbt: dict, net: dict, totals: dict, parts: dict,
+                               ctx: PipelineContext) -> int:
+        """The tax rule where the profit's formula SUBTRACTS the tax charge (`tax_in_profit`).
+
+        ICON computes 'Net Profit / Loss (12 - 13)' as profit before tax LESS 'Provision for
+        taxes', so a charge is stored POSITIVE and a credit negative; Ind AS defines its tax lines
+        the same way ('Deferred tax ... a credit is negative'). A face that prints its charge in
+        brackets, as a deduction — Hindustan Unilever 2024-25 (sheet 144): 'Profit before tax
+        14,300', 'Current tax (3,525)', 'Deferred tax (131)', 'PROFIT FOR THE YEAR (A) 10,644' — kept
+        the brackets, and ICON's profit after tax, a formula, came to 17,534 against the printed
+        10,644. Chemplast Sanmar prints a tax CREDIT unsigned under a loss ('Deferred tax 58.71',
+        (169.07) before and (110.36) after): stored +58.71, it was read as a charge.
+
+        The block is the slot's printed tax total with the tax parts on its page, or, with no
+        total printed, the tax parts alone; T is the total, or the parts' sum. Per column: where
+        profit before tax PLUS T as stored equals the printed profit, and LESS T does not, every
+        figure of the block is negated (``value_raw`` keeps the print). The profit stays the
+        formula's value; its printed figure is only the proof. A block already oriented by another
+        rule, or with no printed profit on both sides of it, is left as printed."""
+        flipped = 0
+        for slot in sorted(set(totals) | set(parts), key=str):
+            if slot not in pbt or slot not in net:
+                continue
+            tot = totals.get(slot, [])
+            if len(tot) > 1:
+                continue
+            if tot:
+                li, ev = tot[0]
+                here = _page_of(ev)
+                block = [(li, ev)] + [(pl, pe) for pl, pe in parts.get(slot, ())
+                                      if pl is not li and here is not None and _page_of(pe) == here]
+                t = Decimal(str(ev.value))
+            else:
+                block = list(parts.get(slot, ()))
+                if not block or len({_page_of(pe) for _pl, pe in block}) != 1:
+                    continue
+                t = sum((Decimal(str(pe.value)) for _pl, pe in block), Decimal(0))
+            if t == 0 or any(pe.sign_normalised and not _only_contra_normalised(pe)
+                             for _pl, pe in block):
+                continue
+            p_vals = {Decimal(str(e.value)) for _l, e in pbt[slot]}
+            n_vals = {Decimal(str(e.value)) for _l, e in net[slot]}
+            if len(p_vals) != 1 or len(n_vals) != 1:
+                continue
+            p, n = next(iter(p_vals)), next(iter(n_vals))
+            tol = max(Decimal("1.5"), abs(n) * Decimal("0.0005"))
+            if not (abs(p + t - n) <= tol and abs(p - t - n) > tol):
+                continue
+            for pl, pe in block:
+                pe.value = -pe.value
+                pe.sign_normalised = True
+                pe.confidence.flags.append("tax_oriented_by_bottom_line")
+                if "tax_oriented_by_bottom_line" not in pl.confidence.flags:
+                    pl.confidence.flags.append("tax_oriented_by_bottom_line")
+                flipped += 1
+        if flipped:
+            ctx.log(f"normalize:tax_oriented_by_bottom_line={flipped} (the profit's formula "
+                    f"subtracts the tax: profit before tax plus the tax as printed equals the "
+                    f"printed profit)")
         return flipped
 
     @staticmethod
@@ -1892,25 +2003,8 @@ _NCI_LINE = "is_pl__minority_interests_pl"
 _PROFIT_LINE = "is_pl__profit_loss_bef_extraord_items"
 _PER_SHARE_ROW = re.compile(r"per\s+(?:ordinary\s+|equity\s+)?share|\beps\b", re.IGNORECASE)
 # THE HONG KONG SET'S LINES FOR EACH ROLE THE SIGN RULES READ — the default of `sign_keys`, and the
-# whole of it for a set that names none. The roles are `line_items.SIGN_KEY_ROLES`.
-SIGN_KEY_DEFAULTS: dict[str, tuple[str, ...]] = {
-    "profit_before_tax": ("is_pl__profit_loss_before_tax",),
-    "tax_charge": ("is_pl__total_income_tax", "is_pl__current_income_taxes"),
-    "tax_total": ("is_pl__total_income_tax",),
-    "tax_lines": tuple(sorted(_TAX_CHARGES)),
-    "tax_block_parts": tuple(sorted(set(_TAX_CHARGES) | {"is_pl__prior_year_tax_adj"})),
-    "profit_for_the_year": (_PROFIT_LINE,),
-    "pl_subtotals": _PL_SUBTOTALS,
-    "revenue_lines": tuple(sorted(_REVENUE_LINES)),
-    "exceptional_line": (_NON_OPERATING_LINE,),
-    "inventory_change": (_INVENTORY_CHANGE_LINE,),
-    "nci_share": (_NCI_LINE,),
-    "liability_totals": _LIABILITY_TOTALS,
-    "total_liabilities": (_TOTAL_LIABILITIES,),
-    "total_assets": (_TOTAL_ASSETS,),
-    "total_equity": (_TOTAL_EQUITY,),
-    "total_current_assets": (_TOTAL_CURRENT_ASSETS,),
-}
+# whole of it for a set that names none. The roles and their keys are `line_items.SIGN_KEY_ROLES`
+# and `line_items.SIGN_KEY_DEFAULTS`, where a set's block is checked against them at load.
 _OWNERS_ROW = re.compile(
     r"\b(?:group\s+share|owners?\b|equity\s+holders|(?:share|stock)holders\s+of|parent\b)",
     re.IGNORECASE)

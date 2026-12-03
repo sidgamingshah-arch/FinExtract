@@ -806,11 +806,28 @@ def build() -> tuple[dict, dict, dict]:
         # `face` is strict here: a face line takes no component a note itemises either
         # (`LineItemSet.strict_face_route`, `stages.map_ontology.route_fenced_decompositions`).
         "strict_face_route": True,
-        # The lines the balance-sheet sign proofs read (`stages.normalize.sign_keys`), which name
-        # the HK keys by default and so never acted here. The P&L roles are not named: ICON spends
-        # its costs, interest and tax as magnitudes (`op: diff`), the opposite of the HK premise
-        # that a charge is stored negative, so none of those rules may turn an ICON figure.
+        # The lines the sign proofs read (`stages.normalize.sign_keys`), which name the HK keys by
+        # default and so never acted here. THE TAX RULE reads ICON's own lines: the template's
+        # 'Net Profit / Loss (12 - 13)' is profit before tax LESS 'Provision for taxes'
+        # (`normalize.tax_in_profit` reads that from the formula), so a charge is stored positive
+        # and a face that prints it in brackets (HUL: 'Current tax (3,525)') is turned by the proof
+        # PBT + tax as printed = the printed profit. The other P&L rules assume the HK premise that
+        # a cost or a charge is stored negative and its lines are added, the opposite of ICON's
+        # magnitudes (`op: diff`), so they are named empty: none of them may turn an ICON figure.
+        # ICON has no profit-attribution lines.
         "sign_keys": {
+            "profit_before_tax": ["pl_icon__profit_before_tax"],
+            "tax_charge": ["pl_icon__provision_for_taxes", "pl_icon__current_tax"],
+            "tax_total": ["pl_icon__provision_for_taxes"],
+            "tax_block_parts": ["pl_icon__current_tax", "pl_icon__deferred_tax"],
+            "profit_for_the_year": ["pl_icon__profit_after_tax"],
+            "tax_lines": [],
+            "pl_subtotals": [],
+            "revenue_lines": [],
+            "exceptional_line": [],
+            "inventory_change": [],
+            "nci_share": [],
+            "owners_share": [],
             "liability_totals": ["bs_icon__total_current_liabilities",
                                  "bs_icon__total_term_liabilities"],
             "total_liabilities": ["bs_icon__total_outside_liabilities"],

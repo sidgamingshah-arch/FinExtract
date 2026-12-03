@@ -1875,11 +1875,14 @@
   ],
   "route": "face",
   "confidence": "medium",
-  "note": "When 'Provision for taxation' is printed as a valued heading above printed Current/Deferred rows, it double-counts here. The 66 PAT cross-check would flag that. 'Provision for taxation' is also the label of BS line 78 (bs_icon__provision_for_taxation). The statements differ, so it is not a tie. But in a tax note cited from both BS and P&L rows, the statement is None (map_ontology.py:836-838) and the BS label owner wins (mapping.py:1722-1731). Enumerated forms '1. Current tax' and 'Less: Current tax' miss the exact tier. Suggested regex_hint: ^(?:[ivx]{1,4}|[a-h]|\\d{1,2}|less)\\s+current\\s+(?:income\\s+)?tax(?:\\s+expense)?$ (tested; does not hit 'Current tax assets').",
+  "note": "When 'Provision for taxation' is printed as a valued heading above printed Current/Deferred rows, it double-counts here. The 66 PAT cross-check would flag that. 'Provision for taxation' is also the label of BS line 78 (bs_icon__provision_for_taxation). The statements differ, so it is not a tie. But in a tax note cited from both BS and P&L rows, the statement is None (map_ontology.py:836-838) and the BS label owner wins (mapping.py:1722-1731). Enumerated forms '1. Current tax' and 'Less: Current tax' miss the exact tier. Suggested regex_hint: ^(?:[ivx]{1,4}|[a-h]|\\d{1,2}|less)\\s+current\\s+(?:income\\s+)?tax(?:\\s+expense)?$ (tested; does not hit 'Current tax assets'). The tax of earlier years in any wording that names the tax and the earlier years ('Excess/(Short) provision for tax in respect of earlier years', Mukand 2024-25 sheet 178) is read by the reviewed regex_hint, the shape the Ind AS set's is_pl__earlier_years_tax reads; 'deferred', 'payable', 'liabilit' and 'asset' still exclude.",
   "definition": "Current tax charged in the P&L: the '(1) Current tax' face row under 'Tax expense', including tax of earlier years when printed beside it and MAT under Indian GAAP net of MAT credit entitlement. Not advance tax paid or the tax liability.",
   "exclude_criteria": [
    "Deferred tax",
    "Advance tax paid"
+  ],
+  "regex_hints": [
+   "^(?=.*\\btax)(?=.*\\b(?:earlier|prior|previous)\\s+(?:years?|periods?)\\b).*$"
   ]
  },
  "pl_icon__deferred_tax": {
@@ -2177,7 +2180,18 @@
    "Total outstanding dues of micro enterprises and small enterprises",
    "Total outstanding dues of creditors other than micro enterprises and small enterprises",
    "Total outstanding dues of micro and small enterprises",
-   "Total outstanding dues of creditors other than micro and small enterprises"
+   "Total outstanding dues of creditors other than micro and small enterprises",
+   "Dues to micro enterprises and small enterprises",
+   "Dues to micro and small enterprises",
+   "Dues to other than micro enterprises and small enterprises",
+   "Dues to creditors other than micro enterprises and small enterprises",
+   "Other than to micro enterprises and small enterprises",
+   "Other than micro enterprises and small enterprises",
+   "Micro enterprises and small enterprises",
+   "Micro and small enterprises",
+   "Other than micro and small enterprises",
+   "Dues of micro and small enterprises",
+   "Dues of creditors other than micro and small enterprises"
   ],
   "exclude_hints": [
    "creditors?\\s+for\\s+(?:capital|expenses|fixed\\s+assets|services)",

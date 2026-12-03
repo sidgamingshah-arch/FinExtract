@@ -304,6 +304,9 @@ _BS_SECTION_LABEL = {
 POSITION_SECTION_FLAG = "section_from_its_printed_total"
 AFTER_THE_STATEMENT_FLAG = "activity_total_printed_after_the_statement"
 SUM_OF_TOTALS_FLAG = "prints_the_sum_of_two_section_totals"
+#: A balance-sheet row printed after the equity's own total and above the next section's banner,
+#: which the face's totals leave out (`balance_sheet_sections_by_position`): it binds no line.
+OUTSIDE_THE_SECTIONS_FLAG = "printed_outside_every_section"
 NAMED_SECTION_TOTAL_FLAG = "section_name_caption_is_its_total"
 
 
@@ -548,12 +551,26 @@ def balance_sheet_sections_by_position(doc, matcher, statement_of) -> tuple[dict
                 # equity block (US GAAP and Ind AS now do) they were read as equity. A row still
                 # carrying an earlier closed section's banner, above the first row the section's
                 # own banner heads, keeps its place for the residual to decide.
+                # …BUT NOT IN THE SECTION ITS STALE BANNER NAMES WHEN THAT SECTION HAS NO OTHER
+                # HALF. A liabilities banner past its own total is still right about the side, and
+                # the mapper reads the row in the other half (`_balance_sheet_past_total`); a row
+                # printed after the equity's own total is in no part of the equity. Nokia 2025's
+                # parent company (sheet 266) prints 'Total equity 17,269', then 'Provisions 30' as a
+                # block of its own, then the 'Non-current liabilities' banner, and its printed
+                # totals of equity and of liabilities both leave the 30 out: read under the stale
+                # equity banner it was swept into the equity (17,300 against 17,269); closed into
+                # the non-current liabilities (the reading before this guard) those were 30 over.
+                # Read in no section it took the non-current provisions line by its caption; it
+                # binds no line (`OUTSIDE_THE_SECTIONS_FLAG`) and is left for review.
                 owns = [section_of_banner(li.section_hint or "") for li in open_rows]
                 opened_at = next((i for i, own in enumerate(owns) if own == total_of), None)
                 for i, li in enumerate(open_rows):
                     li_own = owns[i]
                     if (opened_at is not None and i < opened_at and li_own is not None
                             and li_own in closed and li_own != total_of):
+                        if statement == "balance_sheet" and li_own == "equity":
+                            where.setdefault(id(li), set()).add("")
+                            named[id(li)] = OUTSIDE_THE_SECTIONS_FLAG
                         continue
                     # fix-all S5 (S5-04): ON A CASH FLOW A BANNER NAMING NO CASH-FLOW SECTION SETS
                     # NONE. Repsol 2025 (sheet 17) prints no activity banners, only totals, and its
@@ -689,6 +706,9 @@ def bind_section_total(li, res, matcher, *, block_totals, named, reader_flag, st
     declares for that section. No alias is added: the caption stays a banner wherever neither proof
     holds. Only a row its own caption matched nothing for is asked.
     """
+    if named.get(id(li)) == OUTSIDE_THE_SECTIONS_FLAG:
+        li.confidence.flags.append(OUTSIDE_THE_SECTIONS_FLAG)
+        return None, "refused"
     if li.id in block_totals:
         if named.get(id(li)) in (AFTER_THE_STATEMENT_FLAG, SUM_OF_TOTALS_FLAG):
             li.confidence.flags.append(named[id(li)])
@@ -2662,37 +2682,69 @@ class MapOntologyStage:
         comprehensive income line that follows the first NCI row is the comprehensive income's
         share; a later row printing the same figures as an earlier one on its page is the same
         share printed again. Both are recorded as breakdowns (`parent_id`), never added.
+
+        THE ACTIVE SET'S OWN ATTRIBUTION LINES (`normalize.sign_keys`, roles ``nci_share`` and
+        ``owners_share``), and the owners' share the same way: the Hong Kong key alone did nothing
+        on Ind AS. HCLTech 2025-26 (consolidated, sheet 375) prints 'Profit (loss) for the year
+        attributable to' Owners 16,642 / NCI 10, 'Other comprehensive income for the year
+        attributable to' Owners 3,705 / NCI 4 and 'Total comprehensive income for the year
+        attributable to' Owners 20,347 / NCI 14: all six bound the two profit lines, and the
+        non-controlling interests' share came to 28 against a printed 10 (the attribution headings
+        are not rows of their own there). An attribution prints the owners' share and the
+        non-controlling interests' share as a pair, so a share's row printed after a row of the
+        OTHER share that follows its first row opens the next attribution, and is released as one
+        after the total comprehensive income is. A set that names no owners' line (Hong Kong: the
+        owners' profit is the profit-for-the-year line) reads as before.
         """
-        nci = "is_pl__minority_interests_pl"
+        from app.stages.normalize import sign_keys
+
+        released = 0
+        nci, owners = set(sign_keys(ctx, "nci_share")), set(sign_keys(ctx, "owners_share"))
+        for share_keys, other in ((nci, owners), (owners, nci)):
+            if share_keys:
+                released += MapOntologyStage._one_share_per_attribution(
+                    doc, statement_of, ctx, share_keys, other)
+        return released
+
+    @staticmethod
+    def _one_share_per_attribution(doc: DocumentModel, statement_of, ctx: PipelineContext,
+                                   share_keys: set, other: set) -> int:
+        """`_nci_from_the_profit_attribution` for one share's lines."""
         face = sorted((li for li in doc.line_items
                        if li.printed_in is PrintedIn.FACE
                        and statement_of(li) == "profit_and_loss"), key=lambda li: li.ordinal)
         released = 0
-        for basis in sorted({b for li in face for b in _bases_of(li)}):
-            rows = [li for li in face if li.canonical_key == nci and basis in _bases_of(li)]
-            if len(rows) < 2:
-                continue
-            first = rows[0]
-            tci = [li for li in face if basis in _bases_of(li) and li.ordinal > first.ordinal
-                   and (li.canonical_key == "sub__total_comprehensive_income"
-                        or _TCI_ROW.match(normalize_label(li.source_label or "")))]
-            cut = tci[0].ordinal if tci else None
-
-            def figures(li, basis=basis):
-                return {p: v for (b, p), v in _slot_figures(li).items() if b == basis}
-
-            for li in rows[1:]:
-                again = any(_page_of(e) == _page_of(li) and figures(e) == figures(li)
-                            for e in rows if e.ordinal < li.ordinal and e.canonical_key == nci)
-                if not ((cut is not None and li.ordinal > cut) or again):
+        for key in sorted(share_keys):
+            for basis in sorted({b for li in face for b in _bases_of(li)}):
+                rows = [li for li in face if li.canonical_key == key and basis in _bases_of(li)]
+                if len(rows) < 2:
                     continue
-                li.canonical_key = None
-                li.parent_id = first.id
-                li.confidence.flags.append("nci_not_the_profit_attribution")
-                released += 1
-                ctx.log(f"map_line_items:nci_not_the_profit_attribution "
-                        f"{(li.source_label or '')[:40]!r} page={_page_of(li)} "
-                        f"({'printed again' if again else 'under the total comprehensive income'})")
+                first = rows[0]
+                tci = [li for li in face if basis in _bases_of(li) and li.ordinal > first.ordinal
+                       and (li.canonical_key == "sub__total_comprehensive_income"
+                            or _TCI_ROW.match(normalize_label(li.source_label or "")))]
+                # …or the other share's row printed after the first: the next attribution opens.
+                paired = [li for li in face if basis in _bases_of(li) and li.ordinal > first.ordinal
+                          and li.canonical_key in other]
+                cuts = [c for c in (tci[0].ordinal if tci else None,
+                                    paired[0].ordinal if paired else None) if c is not None]
+                cut = min(cuts) if cuts else None
+
+                def figures(li, basis=basis):
+                    return {p: v for (b, p), v in _slot_figures(li).items() if b == basis}
+
+                for li in rows[1:]:
+                    again = any(_page_of(e) == _page_of(li) and figures(e) == figures(li)
+                                for e in rows if e.ordinal < li.ordinal and e.canonical_key == key)
+                    if not ((cut is not None and li.ordinal > cut) or again):
+                        continue
+                    li.canonical_key = None
+                    li.parent_id = first.id
+                    li.confidence.flags.append("nci_not_the_profit_attribution")
+                    released += 1
+                    ctx.log(f"map_line_items:nci_not_the_profit_attribution ({key}) "
+                            f"{(li.source_label or '')[:40]!r} page={_page_of(li)} "
+                            f"({'printed again' if again else 'under the comprehensive income'})")
         return released
 
     @staticmethod
@@ -3130,10 +3182,36 @@ class MapOntologyStage:
         lump, treated as a declared aggregate is: unfiled, a subtotal, kept as evidence. The
         formula reads the parts; the lump stays the check. A total line of the template (a printed
         total equity) is never one: it is the check already.
+
+        WHICH ONE IS THE PART is the active set's to say. The lump is a row on one of the set's
+        own EQUITY lines (its `bs_equity` scope, not a Hong Kong key prefix) or on none. Where every
+        component of the basis is on a line of the set, and none on the lump's own line, the
+        components are the parts and the lump is their check, as above. Where a component reaches
+        no line of the set, or sits beside the lump on its line, the components cannot be the
+        parts — the formula would lose the one on no line, or count the lump's line twice — so the
+        LUMP is the part and the components' transposed figures of that basis are taken off the
+        lines they were placed on. Mukand 2024-25 standalone (sheets 119 and 121) prints '(b) Other
+        Equity' 815.31 / 758.29, the sum of its seven components: on Ind AS none is a line (the
+        lump unfiled, total equity was the share capital alone, 144.51 against 959.82 printed), on
+        ICON two are on no line and one shares the lump's (net worth 1,819.12), on HK some are
+        (631.02).
         """
         from app.services.equity_matrix import MATCH_STATEMENT_FLAG, TRANSPOSED_FLAG
 
+        mappings = list(getattr(getattr(ctx, "ontology", None), "mappings", None) or ())
+        line_keys = {m.canonical_key for m in mappings if m.canonical_key}
+        equity_keys = {m.canonical_key for m in mappings
+                       if "bs_equity" in (getattr(m, "section_scope", None) or ())}
+
+        def on_a_line(key: str) -> bool:
+            return bool(key) and not key.startswith("engine_") and (not line_keys or key in line_keys)
+
+        def an_equity_line(key: str) -> bool:
+            return key in equity_keys if equity_keys else key.startswith("bs_equity__")
+
         placed: dict[tuple[str, str], list[Decimal]] = {}
+        # basis -> the transposed component rows that carry a figure of it
+        components: dict[str, list] = {}
         transposed: set[int] = set()
         for li in doc.line_items:
             if f"{MATCH_STATEMENT_FLAG}:balance_sheet" not in (li.confidence.flags or ()):
@@ -3144,6 +3222,9 @@ class MapOntologyStage:
                     continue
                 placed.setdefault((ev.basis.value, str(ev.period_label or "")), []).append(
                     Decimal(str(ev.value)))
+                rows = components.setdefault(ev.basis.value, [])
+                if not any(r is li for r in rows):
+                    rows.append(li)
         sums = {slot: sum(v, Decimal(0)) for slot, v in placed.items() if len(v) >= 2}
         if not sums:
             return 0
@@ -3159,7 +3240,7 @@ class MapOntologyStage:
         for li in doc.line_items:
             key = li.canonical_key or ""
             if (id(li) in transposed or li.role is not LineRole.LINE or key in calculated
-                    or (key and not key.startswith("bs_equity__"))):
+                    or (key and not an_equity_line(key))):
                 continue
             by_basis: dict[str, list[bool]] = {}
             for ev in (li.values or {}).values():
@@ -3170,6 +3251,27 @@ class MapOntologyStage:
                 by_basis.setdefault(ev.basis.value, []).append(
                     total is not None and abs(Decimal(str(ev.value)) - total) <= tol)
             if not by_basis or not all(len(v) >= 2 and all(v) for v in by_basis.values()):
+                continue
+            parts = [r for basis in by_basis for r in components.get(basis, ())]
+            if any(not on_a_line(r.canonical_key or "") or (key and (r.canonical_key or "") == key)
+                   for r in parts):
+                # THE LUMP IS THE PART: its components' figures of these bases leave their lines.
+                taken = 0
+                for r in parts:
+                    if not on_a_line(r.canonical_key or ""):
+                        continue
+                    for slot, ev in list((r.values or {}).items()):
+                        if (ev.basis.value in by_basis
+                                and TRANSPOSED_FLAG in (ev.confidence.flags or ())):
+                            del r.values[slot]
+                            taken += 1
+                    if not r.values:
+                        r.canonical_key = None
+                    r.confidence.flags.append(f"equity_statement_component_of_its_lump:{key or '-'}")
+                ctx.log(f"map_line_items:equity_statement_lump_is_the_part "
+                        f"{(li.source_label or '')[:50]!r} ({key or 'unbound'}): a component is on no line of "
+                        f"the set or on the lump's own line — {taken} transposed figure(s) taken "
+                        f"off the lines")
                 continue
             li.canonical_key = None
             li.role = LineRole.SUBTOTAL

@@ -1188,7 +1188,11 @@ _TOTAL_CAPTION = re.compile(
     # liabilities" (the same page, 7,325)
     r"|^\W*(?:net\s+)?(?:operating|investing|investment|financing)\s+cash\s+flows?\s+(?:from|of|in)\s+(?:continuing|discontinued)\s+operations\W*$"
     r"|\bbefore\s+(?:(?:movements?|changes?)\s+in\s+)?operating\s+assets\s+and\s+liabilities\b"
-    r"|^\W*(?:net\s+)?\(?\s*(?:increase|decrease)\s*\)?\s*(?:/\s*)?\(?\s*(?:increase|decrease)\s*\)?\s+in\s+cash\s+and\s+(?:cash\s+equivalents|bank\s+balances)\b"
+    # …and the net change with ONE direction word and the formula it totals after it: Mukand
+    # 2024-25 (sheet 181) prints 'Net (decrease) in cash and cash equivalents - [A+B+C]' (29.41) /
+    # 11.65 under the financing total, and swept, it went into Other financing (the prior 11.65
+    # into a financing total printed as (152.33)).
+    r"|^\W*(?:net\s+)?\(?\s*(?:increase|decrease)\s*\)?(?:\s*(?:/\s*)?\(?\s*(?:increase|decrease)\s*\)?)?\s+in\s+cash\s+and\s+(?:cash\s+equivalents|bank\s+balances)\b(?!\s+(?:held|restricted|pledged|deposits?|collateral)\b)"
     r"|\bbefore\s+(?:the\s+)?effects?\s+(?:of|from)\s+(?:foreign\s+)?(?:exchange|currency)"
     # "Equity and non-current liabilities" (CLP 2025 p185), "Current and non-current liabilities"
     # (Petrobras 2025 p3): a sum of two sections, never a component of either
@@ -2978,6 +2982,14 @@ class ResidualStage:
                                     "note-reference-only row"}
                                    | ({_ATTRIBUTION_PHRASE} if in_block[1] == "minority"
                                       else frozenset()))
+            if li.id in matched_own:
+                # A PRINTED 'OTHERS' LINE RETURNING TO ITS OWN BUCKET (an exact match on the
+                # residual's caption, released above) is that line, whatever list label it is
+                # printed with. Mukand 2024-25 (standalone, sheet 119) numbers its Schedule III
+                # lines '(5) Other Non-Current Assets' 39.39 and '(3) Other Current Assets' 114.52;
+                # the bracketed number read as a CAS sub-enumeration, both were refused, and the
+                # assets' totals (formulas) came out 39.39 and 114.52 short.
+                lifted = lifted | {"sub-enumerated component"}
             # Membership of a per-share BLOCK is tested at the per-share position in the ordering,
             # not after every other phrase: a bare "基本" is two characters, so the
             # note-reference-only catch-all matches it too, and a per-share row sent to review as an

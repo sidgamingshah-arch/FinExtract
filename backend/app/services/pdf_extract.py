@@ -92,7 +92,7 @@ def _text_lines(page) -> list[dict]:
     except Exception:                        # a malformed page must not stop extraction
         return []
     lines = [line for block in blocks for line in block.get("lines", [])]
-    unshift_spans([span for line in lines for span in line.get("spans", [])])
+    unshift_spans([span for line in lines for span in line.get("spans", [])], page)
     return lines
 
 
@@ -166,20 +166,73 @@ _PLAIN_SPAN = re.compile(
     r"|[A-H]\)|\([A-H]\)|[A-H]\.)[)\] .:]*")
 
 
-def in_shifted_font(span: dict, fonts: frozenset[str]) -> bool:
+# …BUT THE GLYPHS SAY WHICH FONT A SPAN IS SET IN, WHERE THE TEXT CANNOT. The shifted font is the
+# embedded subset with NO ToUnicode map (Mukand: 'ArialMT-Identity-H'); the plain one, under the
+# same base name, maps its codes ('CJEGLP+ArialMT'). A span made only of letters that the shift
+# turns into digits and figure punctuation reads as a plain figure: Mukand's shifted 'EURO' is
+# '(852' (sheet 168) and 'KMP' is '.03' (sheet 158), so the shape test above left them undecoded,
+# and the notes carried an 852 and a 0.03 nobody printed; the plain 'USD' beside them, in the
+# mapped font, was decoded to 'rpa'. The page's text trace says, glyph by glyph, which codes have
+# no Unicode (U+FFFD): a span is in the shifted font where its first glyph is one of those, keyed
+# by the glyph's origin. Where the trace is unavailable, or does not reach the span, the shape test
+# decides as before.
+_UNMAPPED = "\ufffd"
+
+
+def unmapped_glyph_origins(page) -> frozenset[tuple[float, float]] | None:
+    """The origins of the page's glyphs whose font maps them to no character, or None when the
+    page's text trace cannot be read."""
+    try:
+        trace = page.get_texttrace()
+    except Exception:  # noqa: BLE001 — without it the shape test decides
+        return None
+    out: set[tuple[float, float]] = set()
+    for span in trace or ():
+        for ch in span.get("chars") or ():
+            try:
+                if chr(ch[0]) == _UNMAPPED:
+                    out.add((round(float(ch[2][0]), 1), round(float(ch[2][1]), 1)))
+            except (TypeError, ValueError, IndexError):
+                continue
+    return frozenset(out)
+
+
+def _span_origin(span: dict) -> tuple[float, float] | None:
+    origin = span.get("origin")
+    if origin is None and span.get("chars"):
+        origin = (span["chars"][0] or {}).get("origin")
+    try:
+        return (round(float(origin[0]), 1), round(float(origin[1]), 1))
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def in_shifted_font(span: dict, fonts: frozenset[str],
+                    unmapped: frozenset[tuple[float, float]] | None = None) -> bool:
+    """Whether ``span`` is set in the shifted font: one of the page's shifted font names, made of
+    shifted codes only, and — where the page's text trace is given (`unmapped_glyph_origins`) — set
+    in glyphs that map to no character; with no trace, not shaped as plain text (`_PLAIN_SPAN`)."""
     text = _span_text(span)
-    return (str(span.get("font") or "") in fonts and _shifted_codes_only(text)
-            and not _PLAIN_SPAN.fullmatch(text))
+    if str(span.get("font") or "") not in fonts or not _shifted_codes_only(text):
+        return False
+    if unmapped:
+        origin = _span_origin(span)
+        if origin is not None:
+            return origin in unmapped
+    return not _PLAIN_SPAN.fullmatch(text)
 
 
-def unshift_spans(spans) -> int:
+def unshift_spans(spans, page=None, *, unmapped=None) -> int:
     """Decode, in place, the ``text`` of each span (``get_text("dict")`` shape) in a shifted font;
-    the number decoded."""
+    the number decoded. ``page`` (or ``unmapped``, its `unmapped_glyph_origins`) tells the shifted
+    glyphs from plain ones set under the same font name."""
     spans = list(spans)
     fonts = shifted_fonts(spans)
     n = 0
+    if fonts and unmapped is None and page is not None:
+        unmapped = unmapped_glyph_origins(page)
     for span in spans if fonts else ():
-        if in_shifted_font(span, fonts):
+        if in_shifted_font(span, fonts, unmapped):
             span["text"] = unshifted(span.get("text", ""))
             n += 1
     return n
@@ -196,6 +249,7 @@ def _unshifted_words(page) -> list[tuple] | None:
                           for sp in line.get("spans", []))
     if not fonts:
         return None
+    unmapped = unmapped_glyph_origins(page)
     out: list[tuple] = []
     for bi, block in enumerate(blocks):
         for li, line in enumerate(block.get("lines", [])):
@@ -212,7 +266,7 @@ def _unshifted_words(page) -> list[tuple] | None:
                     wno += 1
                 token = []
             for span in line.get("spans", []):
-                shifted = in_shifted_font(span, fonts)
+                shifted = in_shifted_font(span, fonts, unmapped)
                 for ch in span.get("chars") or []:
                     c = ch.get("c", "")
                     if shifted:

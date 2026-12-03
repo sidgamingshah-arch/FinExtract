@@ -2317,13 +2317,40 @@ class ProseGrammar(BaseModel):
     subjects: dict[str, list[str]] = Field(default_factory=dict)
 
 
-# The roles `LineItemSet.sign_keys` may name — one per line a sign rule of `stages.normalize` reads.
+# The roles `LineItemSet.sign_keys` may name — one per line a sign rule of `stages.normalize`, or
+# the profit attribution of `stages.map_ontology`, reads.
 SIGN_KEY_ROLES = frozenset({
     "profit_before_tax", "tax_charge", "tax_total", "tax_lines", "tax_block_parts",
     "profit_for_the_year", "pl_subtotals", "revenue_lines", "exceptional_line", "inventory_change",
-    "nci_share", "liability_totals", "total_liabilities", "total_assets", "total_equity",
-    "total_current_assets",
+    "nci_share", "owners_share", "liability_totals", "total_liabilities", "total_assets",
+    "total_equity", "total_current_assets",
 })
+# THE HONG KONG SET'S LINES FOR EACH ROLE — what a role resolves to where a set does not name it
+# (`stages.normalize.sign_keys`). The Hong Kong set names no block and reads exactly these. The
+# owners' share is empty: there the owners' profit is the profit-for-the-year line itself.
+SIGN_KEY_DEFAULTS: dict[str, tuple[str, ...]] = {
+    "profit_before_tax": ("is_pl__profit_loss_before_tax",),
+    "tax_charge": ("is_pl__total_income_tax", "is_pl__current_income_taxes"),
+    "tax_total": ("is_pl__total_income_tax",),
+    "tax_lines": ("is_pl__current_income_taxes", "is_pl__deferred_income_taxes_nc",
+                  "is_pl__earlier_years_tax", "is_pl__total_income_tax"),
+    "tax_block_parts": ("is_pl__current_income_taxes", "is_pl__deferred_income_taxes_nc",
+                        "is_pl__earlier_years_tax", "is_pl__prior_year_tax_adj",
+                        "is_pl__total_income_tax"),
+    "profit_for_the_year": ("is_pl__profit_loss_bef_extraord_items",),
+    "pl_subtotals": ("is_pl__gross_profit", "is_pl__net_operating_profit",
+                     "is_pl__profit_loss_before_tax", "is_pl__profit_loss_bef_extraord_items"),
+    "revenue_lines": ("is_pl__sales_revenues", "sub__face_principal_revenue"),
+    "exceptional_line": ("is_pl__other_non_operating_inc_exp",),
+    "inventory_change": ("is_pl__changes_in_inventories_incr_dcr",),
+    "nci_share": ("is_pl__minority_interests_pl",),
+    "owners_share": (),
+    "liability_totals": ("bs_cl__total_current_liabilities", "bs_ncl__total_non_current_liabilities"),
+    "total_liabilities": ("bs_cl__total_liabilities",),
+    "total_assets": ("bs_ca__total_assets",),
+    "total_equity": ("bs_equity__total_equity_and_reserves",),
+    "total_current_assets": ("bs_ca__total_current_assets",),
+}
 
 
 class LineItemSet(BaseModel):
@@ -2461,16 +2488,28 @@ class LineItemSet(BaseModel):
     strict_face_route: bool = False
     # WHICH OF THIS SET'S LINES THE SIGN RULES READ (`stages.normalize.sign_keys`), by role: role ->
     # the keys of this set that hold that line. A role the set does not name keeps the Hong Kong
-    # set's keys (`normalize.SIGN_KEY_DEFAULTS`), which is how every set read before this block
-    # existed; an empty list says the rule does not apply to this set's formulas. Each named key
-    # must be a line of this set and each role one of `SIGN_KEY_ROLES`.
+    # set's keys (`SIGN_KEY_DEFAULTS`), which is how every set read before this block existed; an
+    # empty list says the rule does not apply to this set's formulas. Each named key must be a line
+    # of this set and each role one of `SIGN_KEY_ROLES`; a set that names a block must name every
+    # role whose Hong Kong keys it does not carry (see the validator below).
     sign_keys: dict[str, list[str]] = Field(default_factory=dict)
+    # HOW THIS SET'S PROFIT FOR THE YEAR TAKES THE TAX CHARGE, where its template does not say. The
+    # tax rule (`normalize._orient_tax_by_bottom_line`) stores the charge with the sign the
+    # profit's formula needs: the Hong Kong profit ADDS the tax line (a charge is negative), ICON's
+    # 'Net Profit (12 - 13)' SUBTRACTS it (a charge is positive). Both are read from the template's
+    # formula of the `profit_for_the_year` role. A set whose template prints the profit and computes
+    # no formula for it (Ind AS) says here which it is: "subtracted" for a profit that is profit
+    # before tax LESS the tax charge. None leaves it to the template.
+    tax_in_profit: Literal["added", "subtracted"] | None = None
     items: list[LineItemDef] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _sign_keys_name_this_sets_lines(self):
         """A role nobody reads, or a key this set does not carry, would make a rule silently stop
-        acting — the failure this block exists to end — so both are refused at load."""
+        acting — the failure this block exists to end — so both are refused at load. So is a role
+        the block leaves to the Hong Kong keys when the set carries none of them: that role would
+        resolve to nothing and its rule would never run, with nothing said. Such a role is named,
+        with this set's own keys or with an empty list (the rule does not apply here)."""
         if not self.sign_keys:
             return self
         stray = sorted(set(self.sign_keys) - SIGN_KEY_ROLES)
@@ -2482,6 +2521,12 @@ class LineItemSet(BaseModel):
             raise ValueError(
                 f"sign_keys names {len(missing)} line item(s) this set does not have: "
                 + ", ".join(missing[:10]))
+        unnamed = sorted(role for role, keys in SIGN_KEY_DEFAULTS.items()
+                         if role not in self.sign_keys and keys and not set(keys) & known)
+        if unnamed:
+            raise ValueError(
+                "sign_keys leaves role(s) to Hong Kong keys this set does not carry, so their rules "
+                "would never run: " + ", ".join(unnamed) + " (name this set's own keys, or [])")
         return self
 
     @model_validator(mode="after")
