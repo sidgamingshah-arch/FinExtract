@@ -172,7 +172,13 @@ STATEMENT_LABELS = {"profit_and_loss": "Profit and Loss Statement",
                     "balance_sheet": "Balance Sheet",
                     "covenants_supplemental": "Additional Information"}
 
-ALL_PL = ["pl_income", "pl_expenses", "pl_tax_expense", "pl_exceptional_items", "is_pl"]
+# THE STATEMENT'S OWN PART FIRST (fix-all r4 lane B). A row bound to one of these profits is placed,
+# for the sweep, in its first section (`stages.residual`, `section_by_key`): first 'pl_income', it
+# pulled the rows printed after a bound profit before tax (HUL 2024-25's wrapped 'tax' row 14,118 /
+# 13,924, 'Exceptional items (net) 305 / 6') into the income section and so into Misc Income once
+# that line sweeps. First 'is_pl', the part of the statement with no leftover line, those rows go to
+# review ("printed in another section"). The caption gate is the same set of sections.
+ALL_PL = ["is_pl", "pl_income", "pl_expenses", "pl_tax_expense", "pl_exceptional_items"]
 # Per-line caption gates that differ from their section's.
 SCOPE_OVERRIDES = {
     "pl_icon__profit_before_tax": ALL_PL, "pl_icon__profit_after_tax": ALL_PL,
@@ -245,11 +251,24 @@ DERIVE = {
 # One catch-all per balance-sheet section: the rows no line claims are swept here, itemised.
 CATCH_ALLS = ["bs_icon__other_current_liabilities_others", "bs_icon__net_worth_others",
               "bs_icon__other_current_assets_others", "bs_icon__other_non_current_assets_others"]
+# fix-all r4 lane B — THE P&L'S LEFTOVER LINES. "These line items should go into others of the
+# relevant sections": a P&L face row no ICON line reads goes to the others line of the section it is
+# printed in, Others under selling, general and administrative expenses for the expenses and Misc
+# Income for the income, itemised. Both keep their own captions ('Other expenses', 'Other income'). A
+# row printed after a bound profit is in no such section (see ALL_PL) and stays in review. Measured
+# on IndiGo 2024-25 (sheets 151 and 233): 'Aircraft fuel expenses', 'Aircraft and engine rentals',
+# 'Supplementary rentals ...', 'Airport fees and charges', 'Purchase of stock-in-trade (In-flight)'
+# read no line, and the computed profit before tax was 541,560 against 75,934 printed.
+PL_CATCH_ALLS = {"pl_icon__sga_others": "pl_expenses", "pl_icon__misc_income": "pl_income"}
 # Rows a catch-all never takes. A Schedule III face prints totals ICON does not carry ("Total
 # non-current assets", "Total equity") and its column header can surface as a row ("Particulars"
 # with the year as its figure); swept, either is counted twice. "Total outstanding dues of ..." is
 # the MSME creditor caption, not a total.
 _SWEEP_EXCLUDES = [r"^\W*(?:sub[\s-]*)?total\b(?!\s+outstanding)", r"^\W*particulars\b"]
+# …and a P&L catch-all never takes a printed profit (the Ind AS set's own profit-caption veto): a
+# 'Profit before exceptional items and tax' or 'Profit for the year' row is a total, not a part.
+_PROFIT_CAPTION = (r"(?i)^\W*(?:[ivxl]{1,6}\W+)?\(?(?:profit|loss|earnings?)\)?"
+                   r"(?:\s*/\s*\(?(?:profit|loss)\)?)?\s+(?:before|after|for\s+the)\b")
 # Calculated lines whose printed figure is read off the filing and compared with the computed one.
 CROSS_CHECK = [
     "pl_icon__net_sales", "pl_icon__total_operating_income", "pl_icon__raw_materials",
@@ -749,6 +768,15 @@ def build() -> tuple[dict, dict, dict]:
                 "population": "sweep_only", "cross_section": False, "notes_as_source": False,
                 "plug": False, "itemise": True}
             item["exclude_hints"] = list(_SWEEP_EXCLUDES)
+        if k in PL_CATCH_ALLS:
+            # A P&L leftover line that also reads its own captions (`exclude_hints` gate both).
+            item["residual_policy"] = {
+                "framework": "residual_framework", "section_scope": PL_CATCH_ALLS[k],
+                "population": "sweep_only", "cross_section": False, "notes_as_source": False,
+                "plug": False, "itemise": True}
+            item["exclude_hints"] = (list(item.get("exclude_hints") or [])
+                                     + [h for h in (*_SWEEP_EXCLUDES, _PROFIT_CAPTION)
+                                        if h not in (item.get("exclude_hints") or [])])
         items.append(item)
 
     # Section closing totals outrank the section's other calculated lines.
@@ -804,9 +832,12 @@ def build() -> tuple[dict, dict, dict]:
         "scope_selection": scope_sel,
         "residual_framework": _shared_framework(indas["residual_framework"]),
         "items": items,
-        "others_master": {"note": "One catch-all per balance-sheet section; the P&L has none, "
-                                  "so a P&L row no line claims is left for review.",
-                          "keys": CATCH_ALLS},
+        "others_master": {"note": "One catch-all per balance-sheet section, and on the P&L Others "
+                                  "(selling, general and administrative) for the expenses and "
+                                  "Misc Income for the income: a face row no line claims is swept "
+                                  "into the others line of the section it is printed in, itemised; "
+                                  "a row printed after a bound profit is left for review.",
+                          "keys": CATCH_ALLS + list(PL_CATCH_ALLS)},
         "cross_check_master": {"note": "Calculated ICON lines that filings print, whose printed "
                                        "figure is compared with the computed one.",
                                "keys": CROSS_CHECK, "tolerance": 0.5},

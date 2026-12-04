@@ -731,7 +731,10 @@
         "children": [
          "is_pl__sales_revenues",
          "is_pl__other_income"
-        ]
+        ],
+        "counted_above": {
+         "is_pl__other_income": "is_pl__total_income"
+        }
        }
       },
       {
@@ -874,7 +877,8 @@
         ],
         "added_below": {
          "is_pl__finance_costs": "is_pl__total_expenses",
-         "is_pl__depreciation_and_amortisation": "is_pl__total_expenses"
+         "is_pl__depreciation_and_amortisation": "is_pl__total_expenses",
+         "is_pl__other_income": "is_pl__total_income"
         },
         "counted_above": {
          "is_pl__share_of_profit_of_associates": "is_pl__profit_loss_before_tax"

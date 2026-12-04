@@ -2272,6 +2272,136 @@ def _income_lines_of(ctx, key: str) -> frozenset[str]:
 _CAPTION_METHODS = frozenset({"exact", "rule", "regex", "fuzzy", "embedding"})
 
 
+def _banners_closed_by_an_unbound_total(ordered: list, statement_of, printings) -> dict:
+    """fix-all r4 lane B — A PRINTED TOTAL CLOSES ITS BANNER, BOUND OR NOT.
+
+    ``{row id: banner tokens}`` for the income-statement face rows printed below an unbound row
+    reading as a total (`_reads_as_total`) that was read under the same banner, in the same
+    printing (same statement, its page or the next, no new statement title between). The banner
+    is sticky (``row_reconstruct`` carries it down the page), and where the template has no line
+    for the printed total ('Total expenses' on ICON, whose operating expenses are a CMA formula)
+    nothing said the section had ended: HCLTech 2025-26 standalone (sheet 299) prints 'Total
+    expenses 40,531', 'III Profit before exceptional items and tax 16,705', 'IV Exceptional items',
+    'One time impact of New labour codes 948' and '... (BAPA) 5,733', 'V Profit before tax 10,024',
+    all under the carried 'II Expenses' banner, and the two exceptional rows were placed in the
+    expenses. Below such a total the banner places nothing and the printing's structure decides
+    (the bound profit before tax: the part of the statement with no leftover, so review). A bound
+    closing total already spends its banner (``closed_at``)."""
+    out: dict = {}
+    state: dict[str, tuple] = {}            # statement -> (last row, spent tokens)
+    for li in ordered:
+        if getattr(li, "printed_in", None) is not PrintedIn.FACE:
+            continue
+        stmt = statement_of(li) or ""
+        if stmt != "profit_and_loss":
+            continue
+        prev = state.get(stmt)
+        spent: frozenset = frozenset()
+        if prev is not None:
+            at, spent = prev
+            pa, pb = _page_of_row(at), _page_of_row(li)
+            if (pa is not None and pb is not None
+                    and (pb - pa > 1 or pb < pa or _another_printing(at, li, printings))):
+                spent = frozenset()
+        if spent:
+            out[li.id] = spent
+        token = section_of_row(li)
+        if (token and _row_values(li)
+                and (not li.canonical_key or li.canonical_key.startswith("engine_"))
+                and _reads_as_total(li.source_label or "") is not None):
+            spent = spent | {token}
+        if _page_of_row(li) is not None:
+            state[stmt] = (li, spent)
+    return out
+
+
+def rebind_totals_to_the_scope_their_block_covers(doc: DocumentModel, ctx) -> int:
+    """fix-all r4 lane B — A PRINTED TOTAL CHECKS THE SCOPE ITS BLOCK COVERS.
+
+    Two template totals can add the same parts but one: the US GAAP template's 'Total operating
+    expenses' (research and development, selling, general and administrative ...) and 'Total costs
+    and expenses' (the same and the cost of revenue). A 10-K's caption does not say which one it
+    prints; its block does. Madrigal Pharmaceuticals 2025 (sheet 6) prints 'Operating expenses:',
+    'Cost of sales 56,148 / 6,233', 'Research and development', 'Selling, general and
+    administrative', then 'Total operating expenses 1,258,500 / 678,008': the printed total holds
+    the cost of sales, so it is the figure of total costs and expenses and checks that formula;
+    total operating expenses is its formula, unchecked there. NVIDIA, Apple: the same caption over
+    a block of operating expenses only, under the gross profit, stays where it is.
+
+    The block of a row bound by caption to a total (a template node of role subtotal or total, the
+    row's caption reading as a total): the rows printed above it in the same printing
+    (same statement, its page or the one before), back to a row bound to another total or to a
+    bound row that is a part of neither total. Where the block holds two of the total's children
+    and a bound part that is not one, and the smallest other total of the template whose children
+    hold the row's total's children and every bound part of the block is bound to no row of that
+    printing, the row is bound to that total (`binding_moved`). The layout decides, never a figure; each total
+    stays its formula."""
+    from app.services.rollups import calculated_nodes
+
+    template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+    if hasattr(template, "model_dump"):
+        template = template.model_dump(mode="json")
+    try:
+        nodes = calculated_nodes(template or {})
+    except Exception:  # noqa: BLE001
+        return 0
+    # Only the template's TOTALS (role subtotal or total) that add their children: a line that
+    # carries a cascade of its own parts (the HK template's research and development) is no total.
+    sums = {k: frozenset((n.get("rollup") or {}).get("children") or ())
+            for k, n in nodes.items()
+            if ((n.get("rollup") or {}).get("op") or "sum") == "sum"
+            and str(n.get("role") or "") in ("subtotal", "total")}
+    wider = {k: [w for w in sums if w != k and kids and kids < sums[w]] for k, kids in sums.items()}
+    if not any(wider.values()):
+        return 0
+    _, statement_of = _statement_map(doc)
+    printings = _printings(doc) or {}
+    face = sorted((li for li in doc.line_items if li.printed_in is PrintedIn.FACE),
+                  key=lambda li: li.ordinal)
+
+    def bound(r) -> bool:
+        return bool(r.canonical_key) and (r.confidence.method or "") not in ("", "residual")
+
+    def same_printing(a, b) -> bool:
+        pa, pb = _page_of_row(a), _page_of_row(b)
+        return (statement_of(a) == statement_of(b) and pa is not None and pb is not None
+                and 0 <= pa - pb <= 1 and not _another_printing(a, b, printings))
+
+    n = 0
+    for i, total in enumerate(face):
+        key = total.canonical_key or ""
+        if (not wider.get(key) or (total.confidence.method or "") not in _CAPTION_METHODS
+                or not _row_values(total) or _reads_as_total(total.source_label or "") is None):
+            continue
+        reach = sums[key].union(*(sums[w] for w in wider[key]))
+        parts: set = set()
+        for prev in reversed(face[:i]):
+            if not same_printing(total, prev):
+                break
+            if not _row_values(prev) or not bound(prev):
+                continue
+            pk = prev.canonical_key or ""
+            if pk in nodes or pk not in reach:
+                break
+            parts.add(pk)
+        # The block is the total's own: two of its parts at least, and one that is not.
+        if not parts - sums[key] or len(parts & sums[key]) < 2:
+            continue
+        fits = [w for w in wider[key] if parts <= sums[w]
+                and not any((r.canonical_key or "") == w and bound(r) and same_printing(total, r)
+                            for r in face if r is not total)]
+        if not fits:
+            continue
+        to = min(fits, key=lambda w: len(sums[w]))
+        total.confidence.flags.append(
+            f"binding_moved:{key} -> {to} (its block holds {', '.join(sorted(parts - sums[key]))})")
+        total.canonical_key = to
+        n += 1
+    if n:
+        ctx.log(f"residual:totals_bound_to_the_scope_their_block_covers moved={n}")
+    return n
+
+
 def _income_lines_below_the_operating_profit(ordered: list, cut_of: dict, cuts: list, ctx) -> int:
     """fix-all S5 (S5-02) — AN OPERATING INCOME LINE BOUND BY CAPTION BELOW THE BOUND OPERATING PROFIT
     is not inside it. A row printed after the bound operating profit (`position_cuts`) that a
@@ -2349,6 +2479,9 @@ class _Cut:
     # positive and no row of that line is bound in the block (the revenue).
     before: tuple[str, ...] = ()
     opening: str = ""
+    # fix-all r4 lane B: the line an INCOME printed among the cut's charges goes to (see
+    # `_credit_among_the_charges`); empty: such a row goes to ``residual`` like any other.
+    income: str = ""
 
 
 def _read_cuts(framework) -> list[_Cut]:
@@ -2361,8 +2494,59 @@ def _read_cuts(framework) -> list[_Cut]:
         if get("section") and (after or before):
             out.append(_Cut(section=str(get("section")), after=after,
                             residual=str(get("residual") or ""), reason=str(get("reason") or ""),
-                            before=before, opening=str(get("opening") or "")))
+                            before=before, opening=str(get("opening") or ""),
+                            income=str(get("income") or "")))
     return out
+
+
+#: A caption that names an income and no cost ('Finance income', 'Interest income').
+_INCOME_CAPTION = re.compile(r"\b(?:income|gains?)\b", re.IGNORECASE)
+CREDIT_AMONG_CHARGES_FLAG = "residual_credit_among_the_charges"
+
+
+def _credit_among_the_charges(li, cut: _Cut, ordered: list, cut_of: dict, ctx) -> bool:
+    """fix-all r4 lane B — AN INCOME PRINTED AMONG THE CHARGES IS AN INCOME.
+
+    A Schedule III face that prints its EBITDA prints the charges below it unsigned ('Depreciation
+    and amortisation expense 480.05', 'Finance costs 170.73') and an income among them in brackets:
+    Laurus Labs 2025-26 consolidated (sheet 137) 'Finance income (6.57) / (15.17)', standalone
+    (sheet 104) '(46.57) / (35.37)'; 1,826.09 - 480.05 + 6.57 - 170.73 = 1,181.88. The cut's
+    ``income`` line takes such a row, at its income sign, where its caption names an income and no
+    cost, it is printed in brackets in every column it prints, and in each of those columns every
+    charge bound under the same cut (a line the template spends as a magnitude,
+    ``cost_magnitude_children``) is printed unsigned, at least one. The layout decides, never a
+    printed total."""
+    if not cut.income:
+        return False
+    label = li.source_label or ""
+    from app.stages.normalize import _COST_WORDS, _cost_magnitude_keys
+
+    if not _INCOME_CAPTION.search(label) or _COST_WORDS.search(label):
+        return False
+    own = {c: v for c, v in _row_values(li).items() if v != 0}
+    if not own or not all(v < 0 for v in own.values()):
+        return False
+    costs = _cost_magnitude_keys(ctx)
+    charges: dict[str, list] = {}
+    for r in ordered:
+        if (r is li or cut_of.get(r.id) is not cut or (r.canonical_key or "") not in costs
+                or (r.confidence.method or "") in ("residual", "")):
+            continue
+        for c, v in _row_values(r).items():
+            if v != 0:
+                charges.setdefault(c, []).append(v)
+    return all(charges.get(c) and all(v > 0 for v in charges[c]) for c in own)
+
+
+def _as_income(li) -> None:
+    """The figures of a credit printed among the charges, at their income sign (``value_raw``
+    keeps the print)."""
+    for ev in li.values.values():
+        if ev.value is not None and ev.value < 0:
+            ev.value = -ev.value
+            ev.sign_normalised = True
+            ev.confidence.flags.append(f"sign_normalised:{CREDIT_AMONG_CHARGES_FLAG}")
+    li.confidence.flags.append(CREDIT_AMONG_CHARGES_FLAG)
 
 
 def _cut_of_rows(ordered: list, cuts: list[_Cut], statement_of, printings) -> dict:
@@ -2664,6 +2848,8 @@ class ResidualStage:
         orient_deducted_cash_flow_blocks(doc, ctx)
         # fix-all r4 lane A: and so are the rows of a numbered list printed directly over a total.
         mark_numbered_lists_printed_over_their_total(doc, ctx)
+        # fix-all r4 lane B: a printed total checks the total whose parts its block holds.
+        rebind_totals_to_the_scope_their_block_covers(doc, ctx)
         if framework is not None and doc.line_items:
             token = _THREE_YEAR_FACES.set(bool(getattr(ctx, "us_10k_filing", False)))
             columns = _PAGE_COLUMNS.set(_page_columns(doc.line_items))
@@ -2958,6 +3144,7 @@ class ResidualStage:
         closed_above = self._closed_above(ordered, closers, statement_of, printings or {})
         cuts = _read_cuts(framework)
         cut_of = _cut_of_rows(ordered, cuts, statement_of, printings or {})
+        spent_banners = _banners_closed_by_an_unbound_total(ordered, statement_of, printings or {})
         _release_tax_lines_below_the_profit(ordered, cut_of, ctx)
         # A bound line is moved to a cut's line only by a cut of a section with a leftover of its
         # own (the HK operating profit): a cut of a section with none moves unclaimed rows only.
@@ -2966,6 +3153,20 @@ class ResidualStage:
         cut_res: dict[str, _Residual] = {}
         for cut in cuts:
             main = by_section.get(cut.section)
+            # fix-all r4 lane B: the cut's income line (`_credit_among_the_charges`), swept under
+            # the cut's section and its own exclusions.
+            income = next((m for m in ontology.mappings if m.canonical_key == cut.income), None)
+            if cut.income and cut.income not in cut_res:
+                if income is None or (main is None and cut.section not in placeable_all):
+                    ctx.log(f"residual:position_cut_income_ignored({cut.section}:{cut.income})")
+                else:
+                    token, stmt_ = ((main.token, main.statement) if main is not None
+                                    else placeable_all[cut.section])
+                    cut_res[cut.income] = _Residual(
+                        key=cut.income, section=cut.section, token=token, statement=stmt_,
+                        itemise=terms.itemise_required,
+                        section_sign=_section_sign(ontology, cut.section),
+                        exclude_patterns=tuple(income.exclude_hints or []))
             concept = next((m for m in ontology.mappings if m.canonical_key == cut.residual), None)
             if not cut.residual or cut.residual in cut_res:
                 continue
@@ -3178,7 +3379,8 @@ class ResidualStage:
                                             subtotal_of, stmt, statement_of, closed_at, past_total,
                                             closed_bases,
                                             printings=printings, closed_above=closed_above,
-                                            siblings=siblings))
+                                            siblings=siblings,
+                                            spent_banners=spent_banners.get(li.id)))
             target = by_section.get(section or "")
             own = by_key.get(matched_own.get(li.id) or "")
             if (own is not None and target is not own
@@ -3206,10 +3408,16 @@ class ResidualStage:
             # item, whatever its caption; after the bound profit before tax it is part of the tax
             # charge, which no residual holds.
             cut = cut_of.get(li.id)
+            credit = False
             if (cut is not None and target is None and section == cut.section
                     and cut.section not in by_section):
                 # The cut of a section with no leftover of its own (see `cut_res` above).
-                if cut.residual in cut_res:
+                credit = (cut.income in cut_res
+                          and _credit_among_the_charges(li, cut, ordered, cut_of, ctx))
+                if credit:
+                    target = cut_res[cut.income]
+                    li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
+                elif cut.residual in cut_res:
                     target = cut_res[cut.residual]
                     li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
                 else:
@@ -3220,7 +3428,12 @@ class ResidualStage:
                     continue
             elif (cut is not None and target is not None and section == cut.section
                     and target is by_section.get(cut.section)):
-                if cut.residual in cut_res:
+                credit = (cut.income in cut_res
+                          and _credit_among_the_charges(li, cut, ordered, cut_of, ctx))
+                if credit:
+                    target = cut_res[cut.income]
+                    li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
+                elif cut.residual in cut_res:
                     target = cut_res[cut.residual]
                     li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
                 else:
@@ -3360,7 +3573,8 @@ class ResidualStage:
                         f"residual_ineligible:total caption({total_caption[:60]})")
                     continue
 
-            wrong_way = (_sign_contradicts_section(target, li) if terms.sign_must_agree else None)
+            wrong_way = (_sign_contradicts_section(target, li)
+                         if terms.sign_must_agree and not credit else None)
             if wrong_way is not None:
                 # Review trigger 5 — "residual sign is opposite to the section's sign_convention" —
                 # applied to the ROW before it is absorbed rather than to the bucket's total after.
@@ -3398,6 +3612,8 @@ class ResidualStage:
                 continue
 
             self._claim(li, target)
+            if credit:
+                _as_income(li)
             reported_other = matched_own.get(li.id) == target.key
             if reported_other:
                 li.confidence.flags.append(REPORTED_OTHER)
@@ -3449,7 +3665,8 @@ class ResidualStage:
                         closed_bases: dict[str, list[tuple[int, frozenset]]] | None = None,
                         printings: dict[int, str] | None = None,
                         closed_above: dict | None = None,
-                        siblings: dict | None = None) -> str | None:
+                        siblings: dict | None = None,
+                        spent_banners: frozenset | None = None) -> str | None:
         """The rulebook section a row was printed inside, by the three signals in the docstring.
 
         ``placeable`` is every section a row can be printed inside — including the ones with no
@@ -3496,6 +3713,10 @@ class ResidualStage:
         # them in non-current and current liabilities by the totals that close their blocks, and
         # the sweep, reading the bare banner, put 3,103,670 / 1,013,982 into equity's Other Reserves.
         token = section_of_row(li)
+        # fix-all r4 lane B: a banner the printing closed with a total no line binds
+        # (`_banners_closed_by_an_unbound_total`) places nothing below that total.
+        if token and token in (spent_banners or ()):
+            token = None
         if token:
             for section, (sec_token, sec_stmt) in placeable.items():
                 if sec_token != token or (statement and sec_stmt != statement):

@@ -75,16 +75,20 @@ def test_the_check_of_a_formula_total_runs_and_reports_the_difference():
     # fix-all r3 review R3/P2. 'Total operating expenses' was never checked on a 10-K
     # (`component_signs_not_established`, then `components_not_mapped`): the set declares the total
     # and its parts magnitudes, and a part the face does not print is nil, as the formula counts it.
-    # NVIDIA's formula is its print; Madrigal's printed total holds its cost of sales, and the check
-    # now says so (1,202,352 against 1,258,500) instead of saying nothing.
+    # NVIDIA's formula is its print. Madrigal's printed total holds its cost of sales: r3 checked it
+    # against total operating expenses (1,202,352 against 1,258,500, fail); fix-all r4 lane B: its
+    # block holds the cost of sales row, so it checks total costs and expenses, and passes.
     from app.schemas.template import TemplateDefinition
     from app.services.structural_checks import evaluate_structure
 
-    for fixture, status in (("xc_nvidia_income_statement", "pass"),
-                            ("xc_madrigal_operations", "fail")):
+    for fixture, rule in (("xc_nvidia_income_statement", "rollup:is_pl__total_operating_expenses"),
+                          ("xc_madrigal_operations", "rollup:is_pl__total_costs_and_expenses")):
         doc, _logs = _run("usgaap", fixture, normalise=True)
         report = evaluate_structure(TemplateDefinition.model_validate(_template("usgaap")),
                                     doc.line_items, build_working_view(_set("usgaap")))
-        got = [r for r in report.results if r.rule_id == "rollup:is_pl__total_operating_expenses"
-               and r.scope_key.endswith("/current")]
-        assert got and got[0].status == status, (fixture, [(r.scope_key, r.status) for r in got])
+        got = [r for r in report.results if r.rule_id == rule
+               and r.scope_key.endswith(("/current", "/prior"))]
+        assert len(got) == 2 and all(r.status == "pass" for r in got), (
+            fixture, [(r.scope_key, r.status) for r in got])
+        assert not any(r.status == "fail" for r in report.results
+                       if r.rule_id.startswith("rollup:is_pl__total_")), fixture

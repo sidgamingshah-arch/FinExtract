@@ -2946,8 +2946,20 @@
     "(?i)^\\s*other\\s+(?:operating\\s+)?income",
     "(?i)non[\\s-]*operating",
     "(?i)other\\s+manufacturing|manufacturing\\s+expenses|factory",
-    "(?i)other\\s+comprehensive"
-   ]
+    "(?i)other\\s+comprehensive",
+    "^\\W*(?:sub[\\s-]*)?total\\b(?!\\s+outstanding)",
+    "^\\W*particulars\\b",
+    "(?i)^\\W*(?:[ivxl]{1,6}\\W+)?\\(?(?:profit|loss|earnings?)\\)?(?:\\s*/\\s*\\(?(?:profit|loss)\\)?)?\\s+(?:before|after|for\\s+the)\\b"
+   ],
+   "residual_policy": {
+    "framework": "residual_framework",
+    "section_scope": "pl_expenses",
+    "population": "sweep_only",
+    "cross_section": false,
+    "notes_as_source": false,
+    "plug": false,
+    "itemise": true
+   }
   },
   {
    "key": "pl_icon__total_operating_expenses",
@@ -2992,11 +3004,11 @@
     "profit_and_loss"
    ],
    "section_scope": [
+    "is_pl",
     "pl_income",
     "pl_expenses",
     "pl_tax_expense",
-    "pl_exceptional_items",
-    "is_pl"
+    "pl_exceptional_items"
    ],
    "order": 36,
    "definition": "Operating profit before financing expense: total operating income less cost of sales and selling/general/administrative expense. Actual workbook formula includes incidental operating income although label references net sales. Not EBITDA because depreciation and amortization are deducted.",
@@ -3290,11 +3302,11 @@
     "profit_and_loss"
    ],
    "section_scope": [
+    "is_pl",
     "pl_income",
     "pl_expenses",
     "pl_tax_expense",
-    "pl_exceptional_items",
-    "is_pl"
+    "pl_exceptional_items"
    ],
    "order": 41,
    "definition": "Operating Profit after Interest (8 - 9): Operating Profit before Interest (3 - 7) less Interest, as the template computes it. Use complete inputs on the same entity basis, reporting date/period, currency and scale. Do not sum both a component and its descendants or treat missing inputs as reported zeros.",
@@ -3723,8 +3735,20 @@
     "written\\s+(?:off|back)",
     "operating\\s+revenue",
     "from\\s+operations",
-    "investment\\s+propert"
-   ]
+    "investment\\s+propert",
+    "^\\W*(?:sub[\\s-]*)?total\\b(?!\\s+outstanding)",
+    "^\\W*particulars\\b",
+    "(?i)^\\W*(?:[ivxl]{1,6}\\W+)?\\(?(?:profit|loss|earnings?)\\)?(?:\\s*/\\s*\\(?(?:profit|loss)\\)?)?\\s+(?:before|after|for\\s+the)\\b"
+   ],
+   "residual_policy": {
+    "framework": "residual_framework",
+    "section_scope": "pl_income",
+    "population": "sweep_only",
+    "cross_section": false,
+    "notes_as_source": false,
+    "plug": false,
+    "itemise": true
+   }
   },
   {
    "key": "pl_icon__non_operating_income_cash_subtotal",
@@ -4563,11 +4587,11 @@
     "profit_and_loss"
    ],
    "section_scope": [
+    "is_pl",
     "pl_income",
     "pl_expenses",
     "pl_tax_expense",
-    "pl_exceptional_items",
-    "is_pl"
+    "pl_exceptional_items"
    ],
    "order": 62,
    "definition": "Profit before tax/loss [10 + 11(iii)] (PBT): the sum of Operating Profit after Interest (8 - 9) and Net of other non-operating income/expenses, as the template computes it. Use complete inputs on the same entity basis, reporting date/period, currency and scale. Do not sum both a component and its descendants or treat missing inputs as reported zeros.",
@@ -4922,11 +4946,11 @@
     "profit_and_loss"
    ],
    "section_scope": [
+    "is_pl",
     "pl_income",
     "pl_expenses",
     "pl_tax_expense",
-    "pl_exceptional_items",
-    "is_pl"
+    "pl_exceptional_items"
    ],
    "order": 66,
    "definition": "The profit or loss for the year that the statement of profit and loss prints after the share of profit or loss of associates and joint ventures: the group's profit for the year, before other comprehensive income and before it is split between owners and non-controlling interests. Where the statement prints a profit for the year before that share and another after it, this line is the row after it. Where no such share is printed, it is the profit or loss for the year after tax.",
@@ -5035,11 +5059,11 @@
     "profit_and_loss"
    ],
    "section_scope": [
+    "is_pl",
     "pl_income",
     "pl_expenses",
     "pl_tax_expense",
-    "pl_exceptional_items",
-    "is_pl"
+    "pl_exceptional_items"
    ],
    "order": 67,
    "definition": "Equity dividend for the year, paid and proposed: interim dividend paid plus final dividend proposed or recommended for the year, taken from 'Interim dividend' and 'Proposed dividend' rows printed on the face of the statement of profit and loss (the appropriation section of an older Indian GAAP face). An Ind AS (Schedule III Division II) face prints no dividend row, so the line is blank. The figure is read off the face, not from a note. Exclude dividend distribution tax and the prior year's final dividend paid in this year.",
@@ -5102,11 +5126,11 @@
     "profit_and_loss"
    ],
    "section_scope": [
+    "is_pl",
     "pl_income",
     "pl_expenses",
     "pl_tax_expense",
-    "pl_exceptional_items",
-    "is_pl"
+    "pl_exceptional_items"
    ],
    "order": 69,
    "definition": "Retained Profit (14 - 15): Net Profit / Loss (12 -13) (PAT) less Equity dividend (paid+proposed), as the template computes it. Use complete inputs on the same entity basis, reporting date/period, currency and scale. Do not sum both a component and its descendants or treat missing inputs as reported zeros.",
@@ -11278,12 +11302,14 @@
   }
  ],
  "others_master": {
-  "note": "One catch-all per balance-sheet section; the P&L has none, so a P&L row no line claims is left for review.",
+  "note": "One catch-all per balance-sheet section, and on the P&L Others (selling, general and administrative) for the expenses and Misc Income for the income: a face row no line claims is swept into the others line of the section it is printed in, itemised; a row printed after a bound profit is left for review.",
   "keys": [
    "bs_icon__other_current_liabilities_others",
    "bs_icon__net_worth_others",
    "bs_icon__other_current_assets_others",
-   "bs_icon__other_non_current_assets_others"
+   "bs_icon__other_non_current_assets_others",
+   "pl_icon__sga_others",
+   "pl_icon__misc_income"
   ]
  },
  "cross_check_master": {

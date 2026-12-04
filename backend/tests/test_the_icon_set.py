@@ -343,7 +343,9 @@ def test_every_catch_all_sweeps_one_section():
     residuals = [m for m in view.mappings if m.value_scope == "exclusive_residual"]
     assert sorted(m.canonical_key for m in residuals) == sorted([
         B + "other_current_liabilities_others", B + "net_worth_others",
-        B + "other_current_assets_others", B + "other_non_current_assets_others"])
+        B + "other_current_assets_others", B + "other_non_current_assets_others",
+        # fix-all r4 lane B: the P&L's leftover lines.
+        "pl_icon__sga_others", "pl_icon__misc_income"])
     for m in residuals:
         scopes = set(m.section_scope or []) | {m.residual_policy.section_scope}
         assert len(scopes) == 1, (m.canonical_key, scopes)

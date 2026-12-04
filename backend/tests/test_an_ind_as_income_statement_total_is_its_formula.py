@@ -78,20 +78,25 @@ def test_an_ebitda_layout_reaches_the_printed_profits_through_the_schedule_iii_f
 def test_a_row_the_sweep_puts_below_the_ebitda_is_not_inside_it():
     # Laurus Labs 2025-26 (sheet 137): 'Total expenses ( II )' 5,035.19, 'III. EBITDA (I-II)'
     # 1,826.09, then 'Depreciation and amortisation expense' 480.05, 'Finance income (6.57)' (a row no
-    # line claims, swept into Other expenses at its printed sign) and 'Finance costs' 170.73, and
-    # 'IV. Profit before tax' 1,181.88. The swept row is printed below the EBITDA row and is not part
-    # of it; the depreciation and finance costs are printed below the total expenses row and are
-    # spent in the profit before tax.
+    # line claims: an income printed among the charges, swept into Other income at its income sign,
+    # fix-all r4 lane B) and 'Finance costs' 170.73, and 'IV. Profit before tax' 1,181.88. The swept
+    # row is printed below the EBITDA and the total income rows and is part of neither; the
+    # depreciation and finance costs are printed below the total expenses row and are spent in the
+    # profit before tax.
     got, _logs, _doc = _shown("indas", "fix_laurus_income_statement")
     shown, calc = got["current"]
     assert shown["is_pl__ebitda"] == pytest.approx(1826.09)
     assert rollups.check_status(calc["is_pl__ebitda"], 1826.09) == "agrees"
     assert got["prior"][0]["is_pl__ebitda"] == pytest.approx(1115.21)
     assert shown["is_pl__profit_loss_before_tax"] == pytest.approx(1181.88)
-    # Total expenses holds the swept finance income, printed below its row: its check differs by
-    # that one row (5,028.62 against 5,035.19), and says so.
-    assert shown["is_pl__total_expenses"] == pytest.approx(5035.19 - 6.57)
-    assert rollups.check_status(calc["is_pl__total_expenses"], 5035.19) == "differs"
+    # Total expenses no longer holds the finance income (r3 lane E put it there: 5,028.62 against
+    # 5,035.19), and total income does not either: both formulas are their prints.
+    assert shown["is_pl__total_expenses"] == pytest.approx(5035.19)
+    assert rollups.check_status(calc["is_pl__total_expenses"], 5035.19) == "agrees"
+    assert shown["is_pl__total_income"] == pytest.approx(6861.28)
+    assert rollups.check_status(calc["is_pl__total_income"], 6861.28) == "agrees"
+    assert got["prior"][0]["is_pl__total_expenses"] == pytest.approx(4498.68)
+    assert got["prior"][0]["is_pl__profit_loss_before_tax"] == pytest.approx(484.29)
 
 
 def test_a_face_that_prints_no_ebitda_computes_it_from_its_parts():
@@ -154,9 +159,10 @@ def test_assets_held_for_sale_printed_after_the_current_assets_total_are_outside
 def test_a_formula_total_of_declared_magnitudes_is_checked_against_its_print():
     # fix-all r3 review R3/P2. The rollup check of total expenses and total income ran on no Ind AS
     # filing (`component_signs_not_established`): the set declares the totals and their parts
-    # magnitudes, so the check adds them as the formula does, and a difference is reported. Laurus
-    # Labs 2025-26 (sheet 137): the sweep put 'Finance income (6.57)', printed below 'Total expenses
-    # ( II )' 5,035.19, in Other expenses, and that check says so.
+    # magnitudes, so the check adds them as the formula does. Laurus Labs 2025-26 (sheet 137): r3
+    # lane E's sweep put 'Finance income (6.57)', printed below 'Total expenses ( II )' 5,035.19, in
+    # Other expenses and the check failed; it is other income printed below the total income now
+    # (fix-all r4 lane B), and both checks run and pass in both years.
     from app.schemas.template import TemplateDefinition
     from app.services.structural_checks import evaluate_structure
 
@@ -168,6 +174,7 @@ def test_a_formula_total_of_declared_magnitudes_is_checked_against_its_print():
         by.setdefault(r.rule_id, []).append(r)
     expenses = by["rollup:is_pl__total_expenses"]
     assert all(r.details.get("reason") != "component_signs_not_established" for r in expenses)
-    assert any(r.status == "fail" for r in expenses)
+    assert expenses and all(r.status == "pass" for r in expenses)
     income = by["rollup:is_pl__total_income"]
     assert all(r.details.get("reason") != "component_signs_not_established" for r in income)
+    assert income and all(r.status == "pass" for r in income)
