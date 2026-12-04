@@ -1442,7 +1442,8 @@ def _reads_as_total(label: str) -> str | None:
 # Cement 2026 sheet 288, its profit before tax -14,560,032 -> -139,318,859), 'Income before income
 # taxes' and 'Net income' into Misc Income (Ahold Delhaize 2025 sheet 211), 'Operating income',
 # 'Loss from operations', 'Net profit before minority interests', a loss per common share. A caption
-# that opens on a result: gross, operating or net profit / loss / income / earnings (not followed by
+# that opens on a result (refused from a leftover line inside the set's profit, `profit_parts`):
+# gross, operating or net profit / loss / income / earnings (not followed by
 # 'on', 'from', 'of' or 'in' other than 'from (continuing) operations': 'Net loss on disposal', 'Net
 # income from equity-accounted investments' are parts), or profit / loss / income / earnings before,
 # after, for the period or from operations; or a figure per common, ordinary or equity share.
@@ -3211,6 +3212,13 @@ class ResidualStage:
         closed_above = self._closed_above(ordered, closers, statement_of, printings or {})
         cuts = _read_cuts(framework)
         cut_of = _cut_of_rows(ordered, cuts, statement_of, printings or {})
+        # fix-all r4 review CR1: the leftover lines inside this set's profit (the template's reach
+        # of the lines it names for its profit roles), where a printed result is never a part.
+        from app.stages.normalize import sign_keys
+        reach = _template_reach(ctx)
+        profit_parts = (frozenset().union(*(reach(k) for k in (*sign_keys(ctx, "profit_before_tax"),
+                                                                *sign_keys(ctx, "profit_for_the_year"))))
+                        if reach is not None else frozenset())
         spent_banners = _banners_closed_by_an_unbound_total(
             ordered, statement_of, printings or {},
             closable=frozenset(tok for sec, (tok, _st) in placeable_all.items()
@@ -3597,7 +3605,12 @@ class ResidualStage:
 
             if ("section subtotal" in terms.exclusions and not discontinued and not opens_statement
                     and (target.statement or stmt) == "profit_and_loss"
-                    and target.token != "other_comprehensive_income"):
+                    and target.token != "other_comprehensive_income"
+                    # Only a leftover inside the profit: a retained-profits roll-forward takes the
+                    # year's profit and its other comprehensive income as parts (the HK set's other
+                    # adjustments to retained profits, Phoenix Beverages 2025 'Other comprehensive
+                    # income/(loss) for the year' 72,569).
+                    and target.key in profit_parts):
                 result = _reads_as_a_printed_result(li.source_label or "")
                 if result is not None:
                     ineligible += 1
