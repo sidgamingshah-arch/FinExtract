@@ -102,17 +102,15 @@ def test_rows_under_an_exceptional_items_heading_are_the_exceptional_items():
     assert _row(doc, "Outsourcing costs").canonical_key == "is_pl__other_expenses"
 
 
-def test_an_income_among_the_charges_below_ebitda_is_other_income():
+def test_a_credit_among_the_charges_below_ebitda_is_an_other_expense():
     # Laurus Labs 2025-26 consolidated (sheet 137): 'III. Earnings before Interest, Tax,
     # Depreciation and Amortisation' 1,826.09, 'Depreciation and amortisation expense' 480.05,
     # 'Finance income' (6.57) / (15.17), 'Finance costs' 170.73, 'IV. Profit before tax' 1,181.88.
-    # 1,826.09 - 480.05 + 6.57 - 170.73 = 1,181.88: an income printed in brackets among unsigned
-    # charges. fix-all r4 lane B: it is other income, at its income sign (the cut's `income`).
+    # 1,826.09 - 480.05 + 6.57 - 170.73 = 1,181.88: a credit among the charges, at its printed sign.
     doc, shown, _logs = _through("fix_laurus_income_statement")
     li = _row(doc, "Finance income")
-    assert li.canonical_key == "is_pl__other_income"
-    assert _figures(li) == [Decimal("6.57"), Decimal("15.17")]
-    assert [ev.value_raw for ev in li.values.values()] == [Decimal("-6.57"), Decimal("-15.17")]
+    assert li.canonical_key == "is_pl__other_expenses"
+    assert _figures(li) == [Decimal("-6.57"), Decimal("-15.17")]
     assert "residual_printed_below:is_pl__ebitda" in li.confidence.flags
     assert shown["current"]["is_pl__profit_for_the_year"] == pytest.approx(890.14)
     assert shown["prior"]["is_pl__profit_for_the_year"] == pytest.approx(358.34)

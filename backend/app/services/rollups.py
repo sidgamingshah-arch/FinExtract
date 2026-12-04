@@ -828,6 +828,9 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
         if signed is not None and magnitude:
             magnitude = {c for c in magnitude if not signed(c)}
         counted_above = rollup.get("counted_above") or {}
+        # How each part entered this total, per unit of its figure (+1 or -1): what a part printed
+        # below it as its anchor is entered by (`added_below`).
+        direction: dict[str, int] = {}
         for i, child in enumerate(children):
             # A FIGURE ALREADY INSIDE ITS SIBLINGS is not added again — in a sum or in a residual's
             # deductions alike. See ``CascadeRung.carved_from_face``.
@@ -854,9 +857,17 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
             if contribution is not None:
                 total = (sign * contribution if total is None
                          else total + sign * contribution)
+                if val:
+                    direction[child] = 1 if sign * contribution / val > 0 else -1
         # …AND IT IS INSIDE THE TOTAL THAT NAMES IT IN `added_below`, which adds it at its sign.
         # A cost the rollup spends as a magnitude (`cost_magnitude_children`) is spent here too
         # (fix-all r3 review R4); anything else is added at its sign, in a `diff` as in a `sum`.
+        # fix-all r4 review R1: A PART OF ONE OF THIS TOTAL'S OWN PARTS (its anchor) ENTERS AS THE
+        # ANCHOR DOES: it was printed under the anchor's row instead of inside it, so it is the
+        # same kind of figure, spent or added the way the anchor's figure is. A credit printed
+        # among the charges below the total expenses (Laurus Labs 2025-26 'Finance income (6.57)',
+        # swept into the other expenses at its printed sign) reduces the charges as it would have
+        # inside the total expenses, where spending it as a magnitude would charge it.
         for extra, anchor in (rollup.get("added_below") or {}).items():
             if below is None:
                 continue
@@ -867,6 +878,14 @@ def evaluate(template_def: dict | None, reported, *, labels: dict[str, str] | No
                 if val is None:
                     continue
             sign = 1
+            if anchor in direction:
+                component = Component(canonical_key=extra, label=names.get(extra, extra),
+                                      value=val, sign=direction[anchor], as_magnitude=False)
+                calc.components.append(component)
+                if component.contribution is not None:
+                    total = (component.sign * component.contribution if total is None
+                             else total + component.sign * component.contribution)
+                continue
             component = Component(canonical_key=extra, label=names.get(extra, extra),
                                   value=val, sign=sign, as_magnitude=extra in magnitude)
             calc.components.append(component)

@@ -265,10 +265,8 @@ PL_CATCH_ALLS = {"pl_icon__sga_others": "pl_expenses", "pl_icon__misc_income": "
 # with the year as its figure); swept, either is counted twice. "Total outstanding dues of ..." is
 # the MSME creditor caption, not a total.
 _SWEEP_EXCLUDES = [r"^\W*(?:sub[\s-]*)?total\b(?!\s+outstanding)", r"^\W*particulars\b"]
-# …and a P&L catch-all never takes a printed profit (the Ind AS set's own profit-caption veto): a
-# 'Profit before exceptional items and tax' or 'Profit for the year' row is a total, not a part.
-_PROFIT_CAPTION = (r"(?i)^\W*(?:[ivxl]{1,6}\W+)?\(?(?:profit|loss|earnings?)\)?"
-                   r"(?:\s*/\s*\(?(?:profit|loss)\)?)?\s+(?:before|after|for\s+the)\b")
+# A printed profit is never swept on any template's income statement (`stages.residual`,
+# `_PL_RESULT_CAPTION`, fix-all r4 review CR1), so the P&L catch-alls carry no profit pattern.
 # Calculated lines whose printed figure is read off the filing and compared with the computed one.
 CROSS_CHECK = [
     "pl_icon__net_sales", "pl_icon__total_operating_income", "pl_icon__raw_materials",
@@ -775,7 +773,7 @@ def build() -> tuple[dict, dict, dict]:
                 "population": "sweep_only", "cross_section": False, "notes_as_source": False,
                 "plug": False, "itemise": True}
             item["exclude_hints"] = (list(item.get("exclude_hints") or [])
-                                     + [h for h in (*_SWEEP_EXCLUDES, _PROFIT_CAPTION)
+                                     + [h for h in _SWEEP_EXCLUDES
                                         if h not in (item.get("exclude_hints") or [])])
         items.append(item)
 

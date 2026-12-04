@@ -607,11 +607,7 @@ LINES = {
           "where the statement prints it, that figure is read and compared.",
           exclude=[r"comprehensive", r"from\s+operations", r"tax"], scope=PL_INCOME,
           role="subtotal", bucket="income",
-          roll=("sum", ["is_pl__sales_revenues", "is_pl__other_income"],
-                # fix-all r4 lane B: an income the face prints among the charges below its EBITDA
-                # (Laurus Labs 2025-26 'Finance income (6.57)', sheet 137) is other income printed
-                # below this total's row: not inside it, inside the profit (`added_below` there).
-                {"counted_above": {"is_pl__other_income": "is_pl__total_income"}})),
+          roll=("sum", ["is_pl__sales_revenues", "is_pl__other_income"])),
         L("is_pl__cost_of_materials_consumed", "Cost of materials consumed",
           ["Cost of materials consumed", "Cost of raw materials consumed", "Cost of raw material consumed",
            "Raw materials consumed", "Cost of raw materials and components consumed",
@@ -710,7 +706,14 @@ LINES = {
                         "is_pl__other_expenses", "is_pl__finance_costs",
                         "is_pl__depreciation_and_amortisation"],
                 {"counted_above": {"is_pl__finance_costs": "is_pl__total_expenses",
-                                   "is_pl__depreciation_and_amortisation": "is_pl__total_expenses"}})),
+                                   "is_pl__depreciation_and_amortisation": "is_pl__total_expenses",
+                                   # fix-all r4 review R1: and so is a row of the other expenses
+                                   # printed below it — a row no line reads among the charges
+                                   # below the EBITDA is swept into the other expenses (the cut's
+                                   # leftover), and is spent in the profit below, where it is
+                                   # printed (Laurus Labs 2025-26 'Finance income (6.57)', sheet
+                                   # 137; '(46.57)', sheet 104).
+                                   "is_pl__other_expenses": "is_pl__total_expenses"}})),
         L("is_pl__ebitda", "EBITDA",
           ["EBITDA", "Earnings before interest, tax, depreciation and amortisation (EBITDA)",
            "Earnings before interest, tax, depreciation and amortisation",
@@ -748,9 +751,9 @@ LINES = {
                  # expenses are spent here (fix-all r3 review R4).
                  "added_below": {"is_pl__finance_costs": "is_pl__total_expenses",
                                  "is_pl__depreciation_and_amortisation": "is_pl__total_expenses",
-                                 # fix-all r4 lane B: and the other income printed below the
-                                 # total income (an income among the charges below EBITDA).
-                                 "is_pl__other_income": "is_pl__total_income"},
+                                 # fix-all r4 review R1: the other expenses printed below the
+                                 # total expenses row, spent as that total is.
+                                 "is_pl__other_expenses": "is_pl__total_expenses"},
                  # fix-all r3 lane E: the share of associates is inside this profit where the face
                  # prints it above the profit before tax, and inside the profit for the year where
                  # it prints it after the tax (Laurus Labs 2025-26 consolidated, sheet 137).
@@ -1390,13 +1393,7 @@ SIGN_CONVENTION = {
 # * below the bound profit before tax, nothing: the tax charge and the profits after it.
 POSITION_CUTS = [
     {"section": "is_pl", "after": ["is_pl__ebitda"], "residual": "is_pl__other_expenses",
-     "income": "is_pl__other_income",
-     "reason": "printed among the charges below EBITDA",
-     "note": "A row printed among the charges below the bound EBITDA that no line claims is an "
-             "other expense; one whose caption names an income and that is printed in brackets in "
-             "every column where every charge bound there is printed unsigned is an income among "
-             "the charges: it goes to other income at its income sign (Laurus Labs 2025-26 "
-             "'Finance income (6.57) / (15.17)', sheet 137, and (46.57) / (35.37), sheet 104)."},
+     "reason": "printed among the charges below EBITDA"},
     {"section": "is_pl", "after": ["is_pl__profit_before_exceptional_items_and_tax"],
      "residual": "is_pl__exceptional_items",
      "reason": "printed between the profit before exceptional items and tax and the profit before tax"},

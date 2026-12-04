@@ -201,7 +201,10 @@ def test_a_pl_total_is_its_formula_and_its_printed_figure_the_check(raw):
         "is_pl__changes_in_inventories", "is_pl__personnel_and_benefit_expenses",
         "is_pl__other_expenses", "is_pl__finance_costs", "is_pl__depreciation_and_amortisation"],
         "counted_above": {"is_pl__finance_costs": "is_pl__total_expenses",
-                          "is_pl__depreciation_and_amortisation": "is_pl__total_expenses"}}
+                          "is_pl__depreciation_and_amortisation": "is_pl__total_expenses",
+                          # fix-all r4 review R1: and a row of the other expenses printed below it
+                          # (the cut's leftover below the EBITDA), counted in the profit below.
+                          "is_pl__other_expenses": "is_pl__total_expenses"}}
     assert nodes["is_pl__profit_before_exceptional_items_and_tax"]["rollup"] == {
         "op": "sum", "children": ["is_pl__total_income", "is_pl__total_expenses",
                                   "is_pl__share_of_profit_of_associates"],
@@ -210,13 +213,12 @@ def test_a_pl_total_is_its_formula_and_its_printed_figure_the_check(raw):
         "required_children": ["is_pl__total_income", "is_pl__total_expenses"],
         "added_below": {"is_pl__finance_costs": "is_pl__total_expenses",
                         "is_pl__depreciation_and_amortisation": "is_pl__total_expenses",
-                        "is_pl__other_income": "is_pl__total_income"},
+                        "is_pl__other_expenses": "is_pl__total_expenses"},
         "counted_above": {"is_pl__share_of_profit_of_associates": "is_pl__profit_loss_before_tax"}}
-    # fix-all r4 lane B: an income printed among the charges below EBITDA is other income printed
-    # below the total income: not inside it, inside the profit before exceptional items and tax.
+    # Total income is revenue and other income, wherever a row is printed (fix-all r4 review R1:
+    # no row is moved into other income by its caption).
     assert nodes["is_pl__total_income"]["rollup"] == {
-        "op": "sum", "children": ["is_pl__sales_revenues", "is_pl__other_income"],
-        "counted_above": {"is_pl__other_income": "is_pl__total_income"}}
+        "op": "sum", "children": ["is_pl__sales_revenues", "is_pl__other_income"]}
     assert nodes["is_pl__profit_loss_before_tax"]["rollup"] == {
         "op": "sum", "children": ["is_pl__profit_before_exceptional_items_and_tax",
                                   "is_pl__exceptional_items"],

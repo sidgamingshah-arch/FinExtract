@@ -987,7 +987,35 @@ def _totals_of_residuals(ctx, residual_keys: set[str]) -> dict[str, tuple[str, f
             if len(totals) == 1}
 
 
-def _against_its_own_total(mem, own_total, values: dict, col) -> object:
+def _template_reach(ctx):
+    """``key -> every key its template rollup reaches`` (a key with no rollup reaches itself)."""
+    template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
+    if hasattr(template, "model_dump"):
+        template = template.model_dump(mode="json")
+    from app.services.rollups import calculated_nodes
+
+    nodes = calculated_nodes(template or {})
+    if not nodes:
+        return None
+    kids = {key: list((node.get("rollup") or {}).get("children") or [])
+            for key, node in nodes.items()}
+    memo: dict[str, frozenset[str]] = {}
+
+    def reach(key: str, seen: frozenset[str] = frozenset()) -> frozenset[str]:
+        if key in memo:
+            return memo[key]
+        if key not in kids or key in seen:
+            return frozenset({key})
+        out: frozenset[str] = frozenset({key})
+        for child in kids[key]:
+            out |= reach(child, seen | {key})
+        memo[key] = out
+        return out
+    return reach
+
+
+def _against_its_own_total(mem, own_total, values: dict, col, reach_of=None,
+                           res_key: str | None = None) -> object:
     """The section to reconcile one column against — `mem`, unless the section rule would take a
     total other than the residual's own (`_totals_of_residuals`).
 
@@ -1001,8 +1029,24 @@ def _against_its_own_total(mem, own_total, values: dict, col) -> object:
     total, reached = own_total
     chosen = next((k for k in reversed(mem.subtotals)
                    if values.get(k, {}).get(col) is not None), None)
-    if chosen is None or chosen == total or values.get(total, {}).get(col) is None:
+    if chosen is None or chosen == total:
         return mem
+    if values.get(total, {}).get(col) is None:
+        # fix-all r4 review F1 — A SUBTOTAL THAT DOES NOT TOTAL THE RESIDUAL IS NOT ITS SECTION'S
+        # TOTAL. ICON's income and expenses sections hold several sibling subtotals and no closing
+        # one: the section rule took the printed revenue (total operating income) as the income
+        # section's total and the printed finance costs (interest) as the expenses', neither of
+        # which sums Misc Income or Others, and reported a gap of revenue less other income
+        # (IndiGo 2024-25 sheet 234: 775,076) on every ICON filing where the faces tie. Where the
+        # residual's own total is not printed in this column and the subtotal the section rule
+        # would take does not reach the residual, nothing printed checks the section: it is
+        # itemised and unreconciled. Where it reaches it (an HKFRS or CAS section's closing total
+        # over an intermediate one), the section rule stands.
+        if reach_of is None or res_key is None or res_key in reach_of(chosen):
+            return mem
+        return SectionMembers(section=mem.section, statement=mem.statement, subtotals=[],
+                              dedicated=[k for k in mem.dedicated if k in reached],
+                              residuals=list(mem.residuals))
     return SectionMembers(section=mem.section, statement=mem.statement, subtotals=[total],
                           dedicated=[k for k in mem.dedicated if k in reached],
                           residuals=list(mem.residuals))
@@ -1388,6 +1432,36 @@ def _reads_as_total(label: str) -> str | None:
     spellings = list(dict.fromkeys(
         t for seg in label_segments(label or "") for t in (seg, to_simplified(seg)) if t))
     return next((t for t in spellings if _TOTAL_CAPTION.search(t)), None)
+
+
+# fix-all r4 review CR1 — A PRINTED PROFIT IS A TOTAL, NOT A PART, on the income statement of every
+# template. The balance sheet and cash flow are guarded by caption (`_TOTAL_CAPTION`); the income
+# statement relied on each set's own exclusions, so a set whose profit lines read few captions (ICON's
+# CMA lines) swept a face's printed results into its leftover lines once it had P&L leftovers, and
+# each was then added again inside its own formula: 'Gross Profit' 131,305,027 into Others (Lucky
+# Cement 2026 sheet 288, its profit before tax -14,560,032 -> -139,318,859), 'Income before income
+# taxes' and 'Net income' into Misc Income (Ahold Delhaize 2025 sheet 211), 'Operating income',
+# 'Loss from operations', 'Net profit before minority interests', a loss per common share. A caption
+# that opens on a result: gross, operating or net profit / loss / income / earnings (not followed by
+# 'on', 'from', 'of' or 'in' other than 'from (continuing) operations': 'Net loss on disposal', 'Net
+# income from equity-accounted investments' are parts), or profit / loss / income / earnings before,
+# after, for the period or from operations; or a figure per common, ordinary or equity share.
+_PL_RESULT_CAPTION = re.compile(
+    r"^\W*(?:[ivxl]{1,6}\W+|[a-h]\W+|\d{1,2}\W+)?"
+    r"(?:(?:gross|operating|net)\s+\(?(?:profit|loss|income|earnings)\)?"
+    r"(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?(?:\s*\(\s*loss\s*\))?"
+    r"(?!\s+(?:on|from|of|in)\b(?!\s+(?:continuing\s+)?operations\b))(?:\W|$)"
+    r"|\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?"
+    r"(?:\s*\(\s*loss\s*\))?\s+(?:before|after|for\s+the\b|from\s+(?:continuing\s+)?operations))"
+    r"|\bper\s+(?:common|ordinary|equity)\s+share\b",
+    re.IGNORECASE)
+
+
+def _reads_as_a_printed_result(label: str) -> str | None:
+    """The spelling of this caption that reads as a printed profit (`_PL_RESULT_CAPTION`) or as an
+    OCI block's own line (`_OCI_SUBTOTAL_CAPTION`), or None."""
+    return next((t for seg in label_segments(label or "") for t in (seg, to_simplified(seg))
+                 if t and (_PL_RESULT_CAPTION.search(t) or _OCI_SUBTOTAL_CAPTION.search(t))), None)
 
 
 # A STATEMENT OF CHANGES IN EQUITY IS A MATRIX: its columns are equity components and its rows are
@@ -2286,7 +2360,14 @@ def _banners_closed_by_an_unbound_total(ordered: list, statement_of, printings) 
     all under the carried 'II Expenses' banner, and the two exceptional rows were placed in the
     expenses. Below such a total the banner places nothing and the printing's structure decides
     (the bound profit before tax: the part of the statement with no leftover, so review). A bound
-    closing total already spends its banner (``closed_at``)."""
+    closing total already spends its banner (``closed_at``).
+
+    fix-all r4 review CR2 — ONLY A TOTAL OF THE BANNER'S OWN SECTION CLOSES IT: the total's caption,
+    read as a banner (`section_of_banner`), names the banner's section ('Total expenses' under 'II
+    Expenses'). Any unbound total closing any banner moved six rows of a real Asian Paints page on
+    the HK template (sheet 232, read under one garbled banner 'REVENUE FROM OPERATIONS PROFIT
+    ATTRIBUTABLE TO'): 'Total Income (I)' closed it and the EBITDA, an EPS figure and four charges
+    fell into the HK other operating expenses."""
     out: dict = {}
     state: dict[str, tuple] = {}            # statement -> (last row, spent tokens)
     for li in ordered:
@@ -2308,7 +2389,8 @@ def _banners_closed_by_an_unbound_total(ordered: list, statement_of, printings) 
         token = section_of_row(li)
         if (token and _row_values(li)
                 and (not li.canonical_key or li.canonical_key.startswith("engine_"))
-                and _reads_as_total(li.source_label or "") is not None):
+                and _reads_as_total(li.source_label or "") is not None
+                and section_of_banner(li.source_label or "") == token):
             spent = spent | {token}
         if _page_of_row(li) is not None:
             state[stmt] = (li, spent)
@@ -2479,9 +2561,6 @@ class _Cut:
     # positive and no row of that line is bound in the block (the revenue).
     before: tuple[str, ...] = ()
     opening: str = ""
-    # fix-all r4 lane B: the line an INCOME printed among the cut's charges goes to (see
-    # `_credit_among_the_charges`); empty: such a row goes to ``residual`` like any other.
-    income: str = ""
 
 
 def _read_cuts(framework) -> list[_Cut]:
@@ -2494,59 +2573,36 @@ def _read_cuts(framework) -> list[_Cut]:
         if get("section") and (after or before):
             out.append(_Cut(section=str(get("section")), after=after,
                             residual=str(get("residual") or ""), reason=str(get("reason") or ""),
-                            before=before, opening=str(get("opening") or ""),
-                            income=str(get("income") or "")))
+                            before=before, opening=str(get("opening") or "")))
     return out
 
 
-#: A caption that names an income and no cost ('Finance income', 'Interest income').
-_INCOME_CAPTION = re.compile(r"\b(?:income|gains?)\b", re.IGNORECASE)
-CREDIT_AMONG_CHARGES_FLAG = "residual_credit_among_the_charges"
+def _itemise_rows_below_the_cuts(ctx, cut_res: dict) -> None:
+    """fix-all r4 review F3 — A ROW A CUT SENT TO A LINE IS ITEMISED ON THAT LINE.
 
-
-def _credit_among_the_charges(li, cut: _Cut, ordered: list, cut_of: dict, ctx) -> bool:
-    """fix-all r4 lane B — AN INCOME PRINTED AMONG THE CHARGES IS AN INCOME.
-
-    A Schedule III face that prints its EBITDA prints the charges below it unsigned ('Depreciation
-    and amortisation expense 480.05', 'Finance costs 170.73') and an income among them in brackets:
-    Laurus Labs 2025-26 consolidated (sheet 137) 'Finance income (6.57) / (15.17)', standalone
-    (sheet 104) '(46.57) / (35.37)'; 1,826.09 - 480.05 + 6.57 - 170.73 = 1,181.88. The cut's
-    ``income`` line takes such a row, at its income sign, where its caption names an income and no
-    cost, it is printed in brackets in every column it prints, and in each of those columns every
-    charge bound under the same cut (a line the template spends as a magnitude,
-    ``cost_magnitude_children``) is printed unsigned, at least one. The layout decides, never a
-    printed total."""
-    if not cut.income:
-        return False
-    label = li.source_label or ""
-    from app.stages.normalize import _COST_WORDS, _cost_magnitude_keys
-
-    if not _INCOME_CAPTION.search(label) or _COST_WORDS.search(label):
-        return False
-    own = {c: v for c, v in _row_values(li).items() if v != 0}
-    if not own or not all(v < 0 for v in own.values()):
-        return False
-    costs = _cost_magnitude_keys(ctx)
-    charges: dict[str, list] = {}
-    for r in ordered:
-        if (r is li or cut_of.get(r.id) is not cut or (r.canonical_key or "") not in costs
-                or (r.confidence.method or "") in ("residual", "")):
+    The rows swept below a cut (`position_cuts`) go to the cut's line, but the itemisation the run
+    keeps (``ctx.residual_itemisation``, the drill-down of an Others line) listed only the rows of
+    the section's own sweep, so the line's figure could not be traced to its rows: Laurus Labs
+    2025-26 'Finance income (6.57)', printed among the charges below the EBITDA (sheet 137), is in
+    the other expenses, and the itemisation of the other expenses named only 'Other expenses'. Each
+    cut's components join the entry of the line that holds them (one is added where the section's
+    sweep has none), marked ``below_cut``; the reconciliation is the section's, unchanged."""
+    report = list(getattr(ctx, "residual_itemisation", None) or [])
+    added = False
+    for res in cut_res.values():
+        if not res.components:
             continue
-        for c, v in _row_values(r).items():
-            if v != 0:
-                charges.setdefault(c, []).append(v)
-    return all(charges.get(c) and all(v > 0 for v in charges[c]) for c in own)
-
-
-def _as_income(li) -> None:
-    """The figures of a credit printed among the charges, at their income sign (``value_raw``
-    keeps the print)."""
-    for ev in li.values.values():
-        if ev.value is not None and ev.value < 0:
-            ev.value = -ev.value
-            ev.sign_normalised = True
-            ev.confidence.flags.append(f"sign_normalised:{CREDIT_AMONG_CHARGES_FLAG}")
-    li.confidence.flags.append(CREDIT_AMONG_CHARGES_FLAG)
+        entry = next((e for e in report if e.get("residual") == res.key), None)
+        if entry is None:
+            entry = {"residual": res.key, "section": res.section, "statement": res.statement,
+                     "components": [], "conflicts": [], "reconciliation": [],
+                     "review_triggers": []}
+            report.append(entry)
+        entry["components"] = list(entry.get("components") or []) + [
+            {**c, "below_cut": True} for c in res.components]
+        added = True
+    if added:
+        ctx.residual_itemisation = report
 
 
 def _cut_of_rows(ordered: list, cuts: list[_Cut], statement_of, printings) -> dict:
@@ -3153,20 +3209,6 @@ class ResidualStage:
         cut_res: dict[str, _Residual] = {}
         for cut in cuts:
             main = by_section.get(cut.section)
-            # fix-all r4 lane B: the cut's income line (`_credit_among_the_charges`), swept under
-            # the cut's section and its own exclusions.
-            income = next((m for m in ontology.mappings if m.canonical_key == cut.income), None)
-            if cut.income and cut.income not in cut_res:
-                if income is None or (main is None and cut.section not in placeable_all):
-                    ctx.log(f"residual:position_cut_income_ignored({cut.section}:{cut.income})")
-                else:
-                    token, stmt_ = ((main.token, main.statement) if main is not None
-                                    else placeable_all[cut.section])
-                    cut_res[cut.income] = _Residual(
-                        key=cut.income, section=cut.section, token=token, statement=stmt_,
-                        itemise=terms.itemise_required,
-                        section_sign=_section_sign(ontology, cut.section),
-                        exclude_patterns=tuple(income.exclude_hints or []))
             concept = next((m for m in ontology.mappings if m.canonical_key == cut.residual), None)
             if not cut.residual or cut.residual in cut_res:
                 continue
@@ -3408,16 +3450,10 @@ class ResidualStage:
             # item, whatever its caption; after the bound profit before tax it is part of the tax
             # charge, which no residual holds.
             cut = cut_of.get(li.id)
-            credit = False
             if (cut is not None and target is None and section == cut.section
                     and cut.section not in by_section):
                 # The cut of a section with no leftover of its own (see `cut_res` above).
-                credit = (cut.income in cut_res
-                          and _credit_among_the_charges(li, cut, ordered, cut_of, ctx))
-                if credit:
-                    target = cut_res[cut.income]
-                    li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
-                elif cut.residual in cut_res:
+                if cut.residual in cut_res:
                     target = cut_res[cut.residual]
                     li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
                 else:
@@ -3428,12 +3464,7 @@ class ResidualStage:
                     continue
             elif (cut is not None and target is not None and section == cut.section
                     and target is by_section.get(cut.section)):
-                credit = (cut.income in cut_res
-                          and _credit_among_the_charges(li, cut, ordered, cut_of, ctx))
-                if credit:
-                    target = cut_res[cut.income]
-                    li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
-                elif cut.residual in cut_res:
+                if cut.residual in cut_res:
                     target = cut_res[cut.residual]
                     li.confidence.flags.append(f"residual_printed_below:{cut.after[0]}")
                 else:
@@ -3550,6 +3581,15 @@ class ResidualStage:
                         f"residual_ineligible:total caption({oci_total[:60]})")
                     continue
 
+            if ("section subtotal" in terms.exclusions and not discontinued and not opens_statement
+                    and (target.statement or stmt) == "profit_and_loss"
+                    and target.token != "other_comprehensive_income"):
+                result = _reads_as_a_printed_result(li.source_label or "")
+                if result is not None:
+                    ineligible += 1
+                    li.confidence.flags.append(f"residual_ineligible:printed result({result[:60]})")
+                    continue
+
             if ("section subtotal" in terms.exclusions
                     and (target.statement or stmt) in _TOTAL_CAPTION_STATEMENTS):
                 total_caption = _reads_as_total(li.source_label or "")
@@ -3573,8 +3613,7 @@ class ResidualStage:
                         f"residual_ineligible:total caption({total_caption[:60]})")
                     continue
 
-            wrong_way = (_sign_contradicts_section(target, li)
-                         if terms.sign_must_agree and not credit else None)
+            wrong_way = (_sign_contradicts_section(target, li) if terms.sign_must_agree else None)
             if wrong_way is not None:
                 # Review trigger 5 — "residual sign is opposite to the section's sign_convention" —
                 # applied to the ROW before it is absorbed rather than to the bucket's total after.
@@ -3611,12 +3650,19 @@ class ResidualStage:
                         f"{untested}'s own caption")
                 continue
 
+            own_score = li.confidence.mapping
             self._claim(li, target)
-            if credit:
-                _as_income(li)
             reported_other = matched_own.get(li.id) == target.key
             if reported_other:
                 li.confidence.flags.append(REPORTED_OTHER)
+                # fix-all r4 review CR3 — A PRINTED ROW RETURNING TO ITS OWN LINE KEEPS ITS
+                # CAPTION'S SCORE. It was released only because a leftover line is filled by the
+                # sweep (prohibition 2); its caption is the line's own, exactly, so it is not a
+                # routed row in doubt. ICON's 'Other income' and 'Other expenses' (Asian Paints,
+                # Chemplast, HUL, IndiGo) went from exact 1.0 to 0.5 and into review once their
+                # lines sweep the P&L's leftovers.
+                if own_score is not None:
+                    li.confidence.mapping = max(li.confidence.mapping or 0.0, own_score)
             if target.itemise:
                 target.components.append(
                     {**_component(terms, ontology, doc, li, target, where="face",
@@ -3641,6 +3687,7 @@ class ResidualStage:
                                    captions)
         self._audit_prohibitions(ctx, terms, usable, doc)
         self._reconcile(doc, ctx, ontology, terms, usable, members)
+        _itemise_rows_below_the_cuts(ctx, cut_res)
 
         ctx.log(f"residual:swept={swept} ineligible={ineligible} section_unresolved={unresolved} "
                 f"unmapped_remaining={sum(1 for li in doc.line_items if not li.canonical_key)}")
@@ -3975,6 +4022,7 @@ class ResidualStage:
         """
         values, rows_by_key = _by_canonical_key(doc)
         totalled_by = _totals_of_residuals(ctx, {res.key for res in usable})
+        reach_of = _template_reach(ctx)
         report: list[dict] = []
         for res in usable:
             mem = members.get(res.section)
@@ -3989,7 +4037,7 @@ class ResidualStage:
                 comps = [float(v) for li in res.rows
                          for c, v in _row_values(li).items() if c == col]
                 recon = reconcile_section(
-                    _against_its_own_total(mem, own_total, values, col),
+                    _against_its_own_total(mem, own_total, values, col, reach_of, res.key),
                     lambda k, _c=col: values.get(k, {}).get(_c), comps,
                     rounding_unit=terms.rounding_unit, per_row_tolerance=terms.per_row_tolerance)
                 entry["reconciliation"].append({
@@ -4057,9 +4105,11 @@ class ResidualStage:
                     f" residual={recon.residual_total} tolerance={recon.tolerance}")
         elif recon.status == "no_reported_subtotal" and terms.no_subtotal_unreconciled:
             # Itemised, but nothing printed to check it against: lower confidence, and say why.
+            # A printed row on its own line by its own caption (`REPORTED_OTHER`) keeps its score.
             for li in res.rows:
                 li.confidence.flags.append(f"residual_unreconciled:{res.section}")
-                li.confidence.mapping = min(li.confidence.mapping or 0.4, 0.4)
+                if REPORTED_OTHER not in li.confidence.flags:
+                    li.confidence.mapping = min(li.confidence.mapping or 0.4, 0.4)
 
         for name in fired:
             flag = f"residual_review:{name}"

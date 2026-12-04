@@ -543,9 +543,7 @@
       "is_pl__ebitda"
      ],
      "residual": "is_pl__other_expenses",
-     "income": "is_pl__other_income",
-     "reason": "printed among the charges below EBITDA",
-     "note": "A row printed among the charges below the bound EBITDA that no line claims is an other expense; one whose caption names an income and that is printed in brackets in every column where every charge bound there is printed unsigned is an income among the charges: it goes to other income at its income sign (Laurus Labs 2025-26 'Finance income (6.57) / (15.17)', sheet 137, and (46.57) / (35.37), sheet 104)."
+     "reason": "printed among the charges below EBITDA"
     },
     {
      "section": "is_pl",

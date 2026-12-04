@@ -121,17 +121,8 @@ def test_the_operating_cash_flow_is_its_formula_over_every_row_printed(set_name)
     assert got["prior"][0][key] == pytest.approx(91.21)
 
 
-def test_a_list_that_does_not_open_on_its_first_item_is_left_alone():
-    from app.stages.normalize import _list_number
-
-    class Row:
-        def __init__(self, label):
-            self.source_label = label
-
-    assert _list_number(Row("(1) (Increase)/Decrease in Trade Receivables")) == 1
-    assert _list_number(Row("(13) Increase/(Decrease) in Others Financial Liabilities")) == 13
-    assert _list_number(Row("(Increase)/Decrease in inventories")) is None
-    assert _list_number(Row("2024-25")) is None
+# The lists the rule leaves alone (one that does not open on its first item, or does not close on a
+# total) are pinned on the real sheet in tests/test_the_r4_review_holds_on_every_template.py.
 
 
 # ── (A3) a part printed below the subtotal that counts it only above ──────────────────────────────

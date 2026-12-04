@@ -4,11 +4,13 @@ The user's rules: "These line items should go into others of the relevant sectio
 row no line reads goes to the others line of the section it is printed in), a total "has to be
 computed from its sub line items", and printed figures are only checks. Three gaps:
 
-* B1 — AN INCOME PRINTED AMONG THE CHARGES IS OTHER INCOME. Laurus Labs 2025-26 prints 'Finance
-  income' in brackets among the unsigned charges below its EBITDA. r3 swept it into Other expenses
-  at its printed sign, so the Ind AS total expenses read 5,028.62 against 5,035.19 printed. The
-  Ind AS cut below EBITDA names an ``income`` line (other income), and the template counts other
-  income printed below the total income row in the profit before exceptional items and tax.
+* B1 — A ROW PRINTED BELOW THE TOTAL EXPENSES IS COUNTED WHERE IT IS PRINTED. Laurus Labs 2025-26
+  prints 'Finance income' in brackets among the charges below its EBITDA. The sweep puts it in Other
+  expenses, the leftover the Ind AS cut names for that block, at its printed sign; r3 counted it
+  inside the total expenses, printed above it (5,028.62 against 5,035.19). fix-all r4 review R1: the
+  total expenses counts the other expenses printed above its row, and the profit before exceptional
+  items and tax spends the ones printed below, as it spends finance costs and depreciation there.
+  (Lane B had moved the row into other income by its caption; held: no line was moved by caption.)
 * B2 — ICON'S P&L LEFTOVERS. Others (selling, general and administrative) and Misc Income sweep
   their sections' unread rows; a row printed after a printed profit is in no such section and
   stays in review (exceptional items whose direction is the user's decision).
@@ -62,13 +64,13 @@ def _checks(set_name: str, fixture: str) -> dict:
     ("xb_laurus_standalone_income_statement",
      (6119.93, 5282.08), {"current": (4650.81, 1469.12, 994.09), "prior": (4272.65, 1009.43, 503.81)}),
 ])
-def test_an_income_among_the_charges_is_other_income_and_every_total_is_its_formula(
+def test_a_credit_below_the_total_expenses_is_an_other_expense_counted_where_it_is_printed(
         fixture, income, figures):
     got, _logs, doc = _shown("indas", fixture)
     li = _row(doc, "Finance income")
-    assert li.canonical_key == "is_pl__other_income"
-    assert all(ev.value > 0 and ev.value_raw < 0 for ev in li.values.values())
-    assert "residual_credit_among_the_charges" in li.confidence.flags
+    assert li.canonical_key == "is_pl__other_expenses"
+    assert "residual_printed_below:is_pl__ebitda" in li.confidence.flags
+    assert all(ev.value < 0 and ev.value == ev.value_raw for ev in li.values.values())
     for (period, (expenses, ebitda, pbt)), total_income in zip(figures.items(), income):
         shown, calc = got[period]
         assert shown["is_pl__total_income"] == pytest.approx(total_income)
@@ -84,14 +86,22 @@ def test_an_income_among_the_charges_is_other_income_and_every_total_is_its_form
         assert checks[rule] and set(checks[rule]) == {"pass"}, (rule, checks[rule])
 
 
+def test_the_other_income_line_is_its_printed_row():
+    # The line is the face's own 'Other income 48.38 / 59.93' (sheet 137), and total income is
+    # revenue plus it (6,812.90 + 48.38 = 6,861.28).
+    got, _logs, doc = _shown("indas", "fix_laurus_income_statement")
+    assert got["current"][0]["is_pl__other_income"] == pytest.approx(48.38)
+    assert got["prior"][0]["is_pl__other_income"] == pytest.approx(59.93)
+    assert got["current"][0]["is_pl__total_income"] == pytest.approx(
+        got["current"][0]["is_pl__sales_revenues"] + 48.38)
+
+
 def test_a_charge_below_ebitda_stays_a_charge():
-    # The same block's unsigned charges are bound to their own lines; no other row of the block
-    # names an income, so nothing else moves (Laurus Labs consolidated, sheet 137).
+    # The same block's unsigned charges are bound to their own lines (Laurus Labs consolidated,
+    # sheet 137).
     _got, _logs, doc = _shown("indas", "fix_laurus_income_statement")
     assert _row(doc, "Finance costs").canonical_key == "is_pl__finance_costs"
     assert _row(doc, "Depreciation").canonical_key == "is_pl__depreciation_and_amortisation"
-    assert not any("residual_credit_among_the_charges" in li.confidence.flags
-                   for li in doc.line_items if (li.source_label or "") != "Finance income")
 
 
 # ── B2: ICON's P&L leftovers ─────────────────────────────────────────────────────────────────────
@@ -105,6 +115,9 @@ def test_the_icon_set_sweeps_its_pnl_leftovers_and_places_its_profits_in_the_sta
         assert items[key]["section_scope"] == [section]
         assert key in raw["others_master"]["keys"]
         assert r"^\W*particulars\b" in items[key]["exclude_hints"]
+        # No profit pattern of their own: a printed profit is refused on every template's income
+        # statement (fix-all r4 review CR1, `residual._PL_RESULT_CAPTION`).
+        assert not any("before|after" in h for h in items[key]["exclude_hints"]), key
         assert items[key]["aliases"]                       # its own captions still bind it
     for key in ("pl_icon__operating_profit_before_interest",
                 "pl_icon__operating_profit_after_interest", "pl_icon__profit_before_tax",

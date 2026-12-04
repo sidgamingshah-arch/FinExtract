@@ -2948,8 +2948,7 @@
     "(?i)other\\s+manufacturing|manufacturing\\s+expenses|factory",
     "(?i)other\\s+comprehensive",
     "^\\W*(?:sub[\\s-]*)?total\\b(?!\\s+outstanding)",
-    "^\\W*particulars\\b",
-    "(?i)^\\W*(?:[ivxl]{1,6}\\W+)?\\(?(?:profit|loss|earnings?)\\)?(?:\\s*/\\s*\\(?(?:profit|loss)\\)?)?\\s+(?:before|after|for\\s+the)\\b"
+    "^\\W*particulars\\b"
    ],
    "residual_policy": {
     "framework": "residual_framework",
@@ -3737,8 +3736,7 @@
     "from\\s+operations",
     "investment\\s+propert",
     "^\\W*(?:sub[\\s-]*)?total\\b(?!\\s+outstanding)",
-    "^\\W*particulars\\b",
-    "(?i)^\\W*(?:[ivxl]{1,6}\\W+)?\\(?(?:profit|loss|earnings?)\\)?(?:\\s*/\\s*\\(?(?:profit|loss)\\)?)?\\s+(?:before|after|for\\s+the)\\b"
+    "^\\W*particulars\\b"
    ],
    "residual_policy": {
     "framework": "residual_framework",

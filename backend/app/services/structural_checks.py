@@ -1992,7 +1992,11 @@ def _check(rel: Relation, slot: Slot, vals: MappedValues,
             part = vals.below_part[(extra, slot, anchor)]
         else:
             continue
-        if extra in rel.magnitudes and (extra, slot) not in vals.signed:
+        # …entered as its anchor is, where the anchor is one of this total's own parts
+        # (`rollups.evaluate`, fix-all r4 review R1).
+        if parts.get(anchor) and anchor in contributions:
+            part = part if contributions[anchor] / parts[anchor] > 0 else -part
+        elif extra in rel.magnitudes and (extra, slot) not in vals.signed:
             part = -abs(part)
         stood_in[extra] = stood_in.get(extra, Decimal(0)) + part
     expected = sum(contributions.values(), Decimal(0)) + sum(stood_in.values(), Decimal(0))
