@@ -181,6 +181,27 @@ def test_an_unbound_total_of_another_section_closes_no_banner():
                 if li.canonical_key == "is_pl__other_operating_expenses"]
 
 
+def test_a_banner_of_a_section_with_no_leftover_line_is_not_closed():
+    # MediaTek 2025 on the Ind AS set: 'Total non-operating income and expenses' closes its own
+    # 'Non-operating income and expenses' banner, a section with no leftover line. Closing it handed
+    # 'Net income before income tax' and 'Income tax expense' to the structure signals, which put
+    # them into the other comprehensive income items; under their banner they stay in review.
+    doc, _logs = _run("indas", "s5_mediatek_income_statement", normalise=True)
+    for caption in ("Net income before income tax", "Income tax expense"):
+        li = _row(doc, caption)
+        assert li.canonical_key != "is_oci__other_comprehensive_income_items", caption
+
+
+@pytest.mark.parametrize("fixture_name", ["r3c_moutai_consolidated_income_statement",
+                                          "s3_moutai_income_statement"])
+def test_a_total_printed_as_its_own_banner_opens_its_block(fixture_name):
+    # Kweichow Moutai 2024 'I. Total operating revenue' heads its block ('Including: Operating
+    # revenue', 'Interest income' under it): the total is its own banner, so it opens the income
+    # section, and its first 'Interest income' is still other income on the Ind AS set.
+    doc, _logs = _run("indas", fixture_name, normalise=True)
+    assert _row(doc, "Interest income").canonical_key == "is_pl__other_income"
+
+
 def test_a_total_of_its_own_section_still_closes_it():
     # HCLTech 2025-26 (sheet 299): 'Total expenses' closes the carried 'II Expenses' banner, so the
     # exceptional rows printed under it are not expenses on ICON.

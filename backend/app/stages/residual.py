@@ -2346,7 +2346,8 @@ def _income_lines_of(ctx, key: str) -> frozenset[str]:
 _CAPTION_METHODS = frozenset({"exact", "rule", "regex", "fuzzy", "embedding"})
 
 
-def _banners_closed_by_an_unbound_total(ordered: list, statement_of, printings) -> dict:
+def _banners_closed_by_an_unbound_total(ordered: list, statement_of, printings,
+                                        closable: frozenset | None = None) -> dict:
     """fix-all r4 lane B — A PRINTED TOTAL CLOSES ITS BANNER, BOUND OR NOT.
 
     ``{row id: banner tokens}`` for the income-statement face rows printed below an unbound row
@@ -2367,7 +2368,11 @@ def _banners_closed_by_an_unbound_total(ordered: list, statement_of, printings) 
     Expenses'). Any unbound total closing any banner moved six rows of a real Asian Paints page on
     the HK template (sheet 232, read under one garbled banner 'REVENUE FROM OPERATIONS PROFIT
     ATTRIBUTABLE TO'): 'Total Income (I)' closed it and the EBITDA, an EPS figure and four charges
-    fell into the HK other operating expenses."""
+    fell into the HK other operating expenses. …AND ONLY A BANNER THAT PLACES ROWS IN A LEFTOVER LINE
+    (``closable``: the banner tokens of the sections the set sweeps): a banner of a section with no
+    leftover places nothing to stop, and closing it handed the rows to the structure signals, which
+    put MediaTek 2025's 'Net income before income tax' and 'Income tax expense', printed under its
+    closed 'Non-operating income and expenses' banner, into the Ind AS other comprehensive income."""
     out: dict = {}
     state: dict[str, tuple] = {}            # statement -> (last row, spent tokens)
     for li in ordered:
@@ -2390,7 +2395,13 @@ def _banners_closed_by_an_unbound_total(ordered: list, statement_of, printings) 
         if (token and _row_values(li)
                 and (not li.canonical_key or li.canonical_key.startswith("engine_"))
                 and _reads_as_total(li.source_label or "") is not None
-                and section_of_banner(li.source_label or "") == token):
+                and section_of_banner(li.source_label or "") == token
+                and (closable is None or token in closable)
+                # A total printed as its own banner HEADS its block, its parts printed under it
+                # (Kweichow Moutai 2024 'I. Total operating revenue', then 'Including: Operating
+                # revenue', 'Interest income'): it opens the section, it does not close it.
+                and normalize_label(getattr(li, "section_hint", None) or "")
+                != normalize_label(li.source_label or "")):
             spent = spent | {token}
         if _page_of_row(li) is not None:
             state[stmt] = (li, spent)
@@ -3200,7 +3211,10 @@ class ResidualStage:
         closed_above = self._closed_above(ordered, closers, statement_of, printings or {})
         cuts = _read_cuts(framework)
         cut_of = _cut_of_rows(ordered, cuts, statement_of, printings or {})
-        spent_banners = _banners_closed_by_an_unbound_total(ordered, statement_of, printings or {})
+        spent_banners = _banners_closed_by_an_unbound_total(
+            ordered, statement_of, printings or {},
+            closable=frozenset(tok for sec, (tok, _st) in placeable_all.items()
+                               if sec in by_section and tok))
         _release_tax_lines_below_the_profit(ordered, cut_of, ctx)
         # A bound line is moved to a cut's line only by a cut of a section with a leftover of its
         # own (the HK operating profit): a cut of a section with none moves unclaimed rows only.
