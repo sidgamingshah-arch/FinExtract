@@ -263,10 +263,11 @@ def _few(values: Iterable[str], n: int = 6) -> str:
 
 
 def _locales() -> set[str]:
-    """The locale codes a label or an alias may be filed under: the language registry's own."""
-    from app.schemas.languages import SEED_LANGUAGES
+    """The locale codes a label or an alias may be filed under: the language registry's own (the
+    product's languages and the languages a filing is only read in)."""
+    from app.schemas.languages import known_locales
 
-    return set(SEED_LANGUAGES)
+    return known_locales()
 
 
 # ── templates ─────────────────────────────────────────────────────────────────────────────────

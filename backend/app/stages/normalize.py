@@ -1285,6 +1285,7 @@ class NormalizeStage:
         _orient_inventory_change_among_unsigned_costs(doc, ctx)
         _orient_exceptional_items_by_printed_profits(doc, ctx)
         mark_parts_printed_below_their_anchor(doc, ctx)
+        mark_rows_printed_signed_in_an_add_block(doc, ctx)
         # AFTER the swept costs are oriented: the proof adds the rows as the formulas will.
         _orient_rows_between_printed_subtotals(doc, ctx)
         _orient_nci_by_owners_line(doc, ctx)
@@ -2431,6 +2432,68 @@ def orient_deducted_cash_flow_blocks(doc: DocumentModel, ctx: PipelineContext) -
             ctx.log(f"normalize:deducted_block_oriented page={page} {head[:30]!r} rows={len(block)}")
             i = k + 1
     return changed
+
+
+# fix-all r4 lane C: AN "ADD:" BLOCK OF AN INCOME STATEMENT IS PRINTED SIGNED. Its lead row opens
+# on "Add:" / "Plus:" / 加：; the block runs to the next "Less:" / 减： row, a numbered line ("III.",
+# 三、) or a printed total.
+_ADD_BLOCK_LEAD = re.compile(r"^\W*(?:add|plus)\s*[:：]|^\W*加\s*[:：]", re.IGNORECASE)
+_LESS_BLOCK_LEAD = re.compile(r"^\W*(?:less|deduct)\s*[:：]|^\W*减\s*[:：]", re.IGNORECASE)
+_NUMBERED_FACE_LINE = re.compile(r"^\s*(?:[IVX]{1,5}\s*\.|[一二三四五六七八九十]+\s*[、.])")
+
+
+def mark_rows_printed_signed_in_an_add_block(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """fix-all r4 lane C — A COST ROW PRINTED IN AN "ADD:" BLOCK IS PRINTED SIGNED.
+
+    A CAS income statement adds a block of rows to its operating costs: "Add: Other income",
+    investment income, fair-value gains, CREDIT and ASSET IMPAIRMENT, gains on disposal, up to
+    "III. Operating profit". Every row of it is added as printed, a loss with a minus; the Chinese
+    face says so on each caption (信用减值损失（损失以"－"号填列）, read by
+    `rollups.prints_loss_with_minus`). An English translation may drop that note and keep only
+    the block: Kweichow Moutai 2025 (p81) prints 'Credit impairment loss 17,234,379.37 /
+    -23,248,436.03' under 'Add: Other income' — a reversal in 2025, a loss in 2024. The template
+    spends the bad-debt line as a cost magnitude (`cost_magnitude_children`), so the 2025 reversal
+    was charged as a loss: profit before tax 34,468,758.74 short (company: 344,490.00).
+
+    THE LAYOUT DECIDES, never a printed total. On an income statement face, a row whose caption
+    opens on "Add:" (加：) opens the block, and the block holds the rows after it up to a row that
+    opens on "Less:" (减：), a numbered line or a printed total (`_reads_as_block_total`). The
+    figures, as printed, of the rows in it bound to a line the template spends as a cost
+    magnitude are marked `rollups.PRINTED_SIGNED_FLAG`: the formulas then follow the printed sign
+    for them, as they do for a caption that carries the note. A figure a sign rule already turned
+    (`sign_normalised`) is not printed as it stands, and is left alone.
+    """
+    from app.services.rollups import PRINTED_SIGNED_FLAG
+
+    costs = _cost_magnitude_keys(ctx)
+    if not costs:
+        return 0
+    marked = 0
+    for (page, _stmt), rows in _face_pages(doc, ("profit_and_loss",)).items():
+        open_block = False
+        for li in rows:
+            label = li.source_label or ""
+            if (_LESS_BLOCK_LEAD.match(label) or _NUMBERED_FACE_LINE.match(label)
+                    or _reads_as_block_total(li)):
+                open_block = False
+            if _ADD_BLOCK_LEAD.match(label):
+                open_block = True
+            if not open_block or li.canonical_key not in costs:
+                continue
+            turned = 0
+            for ev in _slots(li).values():
+                if ev.sign_normalised or ev.value_raw is None or ev.value != ev.value_raw:
+                    continue
+                if PRINTED_SIGNED_FLAG not in ev.confidence.flags:
+                    ev.confidence.flags.append(PRINTED_SIGNED_FLAG)
+                    turned += 1
+            if turned:
+                marked += turned
+                if PRINTED_SIGNED_FLAG not in li.confidence.flags:
+                    li.confidence.flags.append(PRINTED_SIGNED_FLAG)
+                ctx.log(f"normalize:row_printed_signed_in_an_add_block page={page} "
+                        f"{label[:40]!r} -> {li.canonical_key}")
+    return marked
 
 
 # A ROW'S PRINTED LIST NUMBER: '(1) Depreciation', '(13) Increase/(Decrease) in ...', '1. ...', '1) ...'.

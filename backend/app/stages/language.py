@@ -35,8 +35,10 @@ _FRENCH_WORDS = re.compile(r"\b(?:le|la|les|des|du|et|pour|avec|dans|est|sont|un
 # SPANISH AND PORTUGUESE ARE NOT FRENCH. Their accents ("é", "ç") are in the French set and "la" is
 # a French word too, so Ecopetrol's Spanish statements (co, 2025: "Estados financieros
 # consolidados", 211 Spanish function words to 21 French ones in the sample) came out "fr". Neither
-# is a locale this product reads (`supported_locales` is ["en"] on every shipped set), so such a
-# text is Latin text, read as "en" — the locale whose number format is the default parser.
+# is a locale of this product (`schemas.languages.SEED_LANGUAGES`), so such a text is Latin text,
+# read as "en" — the locale whose number format is the default parser. Spanish captions are still
+# bound: a set files them under "es" (`schemas.languages.READING_LANGUAGES`), and the matcher
+# indexes every locale's aliases whatever the document's locale.
 _IBERIAN_WORDS = re.compile(r"\b(?:el|los|las|del|y|con|por|una|al|sus|os|dos|das|em|na|com|uma)\b",
                             re.I)
 _LATIN = re.compile(r"[A-Za-zÀ-ÿ]")

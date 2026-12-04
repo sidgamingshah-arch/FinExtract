@@ -1049,25 +1049,31 @@ SECTION_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("non_current_liabilities", ("non current liabilities", "noncurrent liabilities",
                                 "long term liabilities", "liabilities due after one year",
                                 "liabilities due after more than one year",
-                                "非流动负债", "长期负债")),
+                                "非流动负债", "长期负债",
+                                # fix-all r4 lane C: the Spanish banners (Ecopetrol 2025, p10).
+                                "pasivos no corrientes", "pasivo no corriente")),
     ("non_current_assets", ("non current assets", "noncurrent assets", "long term assets",
-                           "非流动资产", "长期资产")),
+                           "非流动资产", "长期资产", "activos no corrientes", "activo no corriente")),
     ("current_liabilities", ("current liabilities", "liabilities due within one year",
-                            "short term liabilities", "流动负债")),
-    ("current_assets", ("current assets", "流动资产")),
+                            "short term liabilities", "流动负债", "pasivos corrientes",
+                            "pasivo corriente")),
+    ("current_assets", ("current assets", "流动资产", "activos corrientes", "activo corriente")),
     ("equity", ("equity", "capital and reserves", "stockholders deficit", "shareholders deficit",
                 "stockholders deficiency", "shareholders deficiency", "members deficit",
                 "partners capital", "partners deficit",
-                "权益", "股本及储备", "资本及储备")),
+                "权益", "股本及储备", "资本及储备", "patrimonio")),
     # The cash flow statement is namespaced the same way, and its captions repeat across
     # activities: "Interest received" and "Dividends received" appear under both operating and
     # investing, "Acquisition of subsidiaries" under investing and financing.
-    ("cash_flow_from_operating_activities", ("operating activities", "经营活动", "营运活动")),
+    ("cash_flow_from_operating_activities", ("operating activities", "经营活动", "营运活动",
+                                             "actividades de operacion")),
     # …"investment activities" too: Jeronimo Martins 2025 heads its investing section "Investment
     # activities" and totals it "Cash flow from investment activities".
     ("cash_flow_from_investing_activities", ("investing activities", "investment activities",
-                                             "投资活动")),
-    ("cash_flow_from_financing_activities", ("financing activities", "融资活动", "筹资活动")),
+                                             "投资活动", "actividades de inversion")),
+    ("cash_flow_from_financing_activities", ("financing activities", "融资活动", "筹资活动",
+                                             "actividades de financiacion",
+                                             "actividades de financiamiento")),
     # The income statement ends with the SAME two captions twice — "Owners of the parent" and
     # "Non-controlling interests" — once splitting profit for the year and once splitting total
     # comprehensive income. Only the sub-heading above them tells the pairs apart; without it
@@ -1091,7 +1097,8 @@ SECTION_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # income ATTRIBUTION section, and were swept into the profit and loss.
     ("other_comprehensive_income", ("other comprehensive income", "other comprehensive loss",
                                     "other comprehensive expense", "其他综合收益", "其他綜合收益",
-                                    "其他全面收益", "其他全面收入")),
+                                    "其他全面收益", "其他全面收入", "otros resultados integrales",
+                                    "otro resultado integral")),
     ("income_and_expenses", ("income_and_expenses", "income and expenses", "income expenses")),
     ("adjustments_to_retained_profits", ("adjustments to retained profits",
                                          "adjustments to retained earnings")),
@@ -1103,10 +1110,12 @@ SECTION_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # …BUT NOT "comprehensive financing": Grupo Bimbo 2025 heads its finance costs "Comprehensive
     # financing cost:" (p12), the Mexican "resultado integral de financiamiento", and its interest
     # rows were read in the comprehensive-income attribution section (`_COMPREHENSIVE_FINANCING`).
-    ("total_comprehensive_income_attributable_to", ("comprehensive", "全面收", "全面亏")),
+    ("total_comprehensive_income_attributable_to", ("comprehensive", "全面收", "全面亏",
+                                                    "resultado integral")),
     ("profit_attributable_to",
      ("profit attributable", "loss attributable", "attributable to",
-      "溢利归属", "亏损归属", "应占溢利")),
+      "溢利归属", "亏损归属", "应占溢利", "utilidad atribuible", "perdida atribuible",
+      "atribuible a")),
     # The income statement's ordinary sections. Absent until now, which meant `section_of_key`
     # returned None for every `pl_income__*`, `pl_expenses__*`, `pl_non_operating_expenses__*`,
     # `pl_exceptional_items__*` and `pl_tax_expense__*` key — 34 of the 173 shipped concepts — so
@@ -1200,7 +1209,7 @@ def _review_cap(settings) -> int:
     return max(0, int(cap if cap is not None else 5))
 
 
-_COMPREHENSIVE_FINANCING = re.compile(r"\bcomprehensive\s+financ")
+_COMPREHENSIVE_FINANCING = re.compile(r"\bcomprehensive\s+financ|\bresultado\s+integral\s+de\s+financ")
 _SIDE_WORD = re.compile(r"assets?|equity|liabilities")
 _SIDES_ONLY = re.compile(r"(?:assets?|equity|liabilities)(?:\s+(?:and\s+)?(?:assets?|equity|liabilities))+")
 
@@ -1216,7 +1225,8 @@ def section_of_banner(text: str | None) -> str | None:
     if not text:
         return None
     folded = normalize_label(text)
-    if ("equity" in folded or "权益" in folded) and ("liabilit" in folded or "负债" in folded):
+    if (("equity" in folded or "权益" in folded or "patrimonio" in folded)
+            and ("liabilit" in folded or "负债" in folded or "pasivo" in folded)):
         return None
     # …AND SO DOES A HEADING MADE ONLY OF THE NAMES OF TWO SIDES. Atlas Copco 2025 prints its
     # balance sheet as two tables side by side under one line, "ASSETS  EQUITY" (p106); read as

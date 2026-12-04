@@ -68,6 +68,22 @@ SEED_LANGUAGES: dict[str, dict] = {
 # UI bundles present in the frontend. Backend tracks the fact for the parity gate.
 UI_BUNDLES: set[str] = {"en", "zh", "ar", "fr"}
 
+# LANGUAGES A FILING IS READ IN, WITHOUT BEING A LANGUAGE OF THE PRODUCT. A line-item set may file
+# captions under one of these (`aliases_i18n`), so a statement printed in it binds its existing
+# lines, but the product is not offered in it: no UI bundle, no template labels, no number format of
+# its own — `stages.language` reads such a text as Latin text, "en". Kept apart from
+# `SEED_LANGUAGES` because that set is what the language picker offers. fix-all r4 lane C: Spanish,
+# for Ecopetrol 2025 (Colombia), whose faces bound two captions of 159 with English aliases alone.
+READING_LANGUAGES: dict[str, dict] = {
+    "es": {"name": "Spanish"},
+}
+
+
+def known_locales() -> set[str]:
+    """The locale codes a label or an alias may be filed under: the product's own languages and
+    the languages a filing is only read in."""
+    return set(SEED_LANGUAGES) | set(READING_LANGUAGES)
+
 
 def evaluate_parity(
     template: TemplateDefinition | None,

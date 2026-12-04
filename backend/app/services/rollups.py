@@ -57,11 +57,36 @@ OF_WHICH_FLAG = "of_which_of"
 _LOSS_PRINTED_WITH_MINUS = re.compile(
     r"[（(][^（()）]{0,8}(?:损失|亏损|損失|虧損)[^（()）]{0,6}以\s*[\"“”'‘’「」]?\s*[-－−—–]\s*"
     r"[\"“”'‘’「」]?\s*[号號]\s*填\s*列")
+#: …AND THE SAME NOTE IN AN ENGLISH CAS FACE. A mainland filing translated into English prints the
+#: note in one of two shapes: the minus spelled out — 'Credit impairment losses (losses are listed
+#: with "-")', '(loss is indicated by "-")' — or as the deduction it stands for — Kweichow Moutai 2025
+#: (p81) 'Investment income (or less: losses)', 'IV. Profit before tax (or less: total loss)'.
+#: Either says the line is printed SIGNED, a loss negative, as the Chinese note does.
+_LOSS_PRINTED_WITH_MINUS_EN = re.compile(
+    r"[(（][^()（）]{0,30}\blos(?:s|ses)\b[^()（）]{0,30}?[\"“”'‘’]\s*[-－−—–]\s*[\"“”'‘’]\s*[)）]"
+    r"|[(（]\s*or\s+less\s*[:：]\s*[^()（）]{0,20}\blos(?:s|ses)\b\s*[)）]",
+    re.IGNORECASE)
+
+#: A FACE ROW PRINTED INSIDE AN "ADD:" BLOCK of a CAS income statement, on the values of a line the
+#: template spends as a cost magnitude (`stages.normalize.mark_rows_printed_signed_in_an_add_block`).
+#: The block's lead says how its rows are printed: every row under "Add: Other income" (加：其他收益)
+#: is ADDED as printed, a loss with a minus, up to the next "Less:" row or printed subtotal. So a
+#: credit-impairment row there is printed signed even where its English caption drops the note
+#: that says so (Kweichow Moutai 2025, p81: 'Credit impairment loss 17,234,379.37 / -23,248,436.03').
+PRINTED_SIGNED_FLAG = "printed_signed_in_an_add_block"
 
 
 def prints_loss_with_minus(label: str | None) -> bool:
-    """Whether a printed caption says its own losses are printed with a minus sign (CAS)."""
-    return bool(_LOSS_PRINTED_WITH_MINUS.search(label or ""))
+    """Whether a printed caption says its own losses are printed with a minus sign (CAS, in
+    Chinese or in its English translation)."""
+    text = label or ""
+    return bool(_LOSS_PRINTED_WITH_MINUS.search(text) or _LOSS_PRINTED_WITH_MINUS_EN.search(text))
+
+
+def printed_signed(label: str | None, flags) -> bool:
+    """Whether one face figure is printed SIGNED: its caption says so (`prints_loss_with_minus`)
+    or the block it is printed in does (`PRINTED_SIGNED_FLAG`)."""
+    return prints_loss_with_minus(label) or PRINTED_SIGNED_FLAG in (flags or ())
 
 
 #: How far a printed line may differ from its disclosed parts and still be taken to contain them.
@@ -398,15 +423,25 @@ def _readers(rows: list[dict], basis: str, period: str, netted: dict[str, float]
                 and all(x.get("mapping_method") == "residual" for x in figured))
 
     def signed(key: str) -> bool:
-        """The figure is printed SIGNED by the filing's own caption: every row that gives it in this
-        column is a face row whose caption says a loss is printed with a minus
-        (`prints_loss_with_minus`). An analyst's answer is a figure, not a printing, and is not."""
+        """The figure is printed SIGNED by the filing: every row that gives it in this column is a
+        face row whose caption says a loss is printed with a minus (`prints_loss_with_minus`), or
+        whose figure here is printed inside an "Add:" block (`PRINTED_SIGNED_FLAG`). An analyst's
+        answer is a figure, not a printing, and is not."""
         figured = [x for x in groups.get(key, [])
                    if any(v.get("basis") == basis and v.get("period_label") == period
                           and v.get("value") is not None for v in x.get("values") or ())]
+
+        def in_column(x) -> list:
+            return [v for v in x.get("values") or ()
+                    if v.get("basis") == basis and v.get("period_label") == period
+                    and v.get("value") is not None]
+
         return (bool(figured) and not overridden(key)
                 and all(x.get("printed_in") == "face"
-                        and prints_loss_with_minus(x.get("source_label")) for x in figured))
+                        and (prints_loss_with_minus(x.get("source_label"))
+                             or all(PRINTED_SIGNED_FLAG in ((v.get("confidence") or {}).get("flags")
+                                                            or ()) for v in in_column(x)))
+                        for x in figured))
 
     return groups, reported, overridden, carved, swept, signed
 

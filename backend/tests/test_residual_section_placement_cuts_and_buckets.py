@@ -386,11 +386,16 @@ def test_a_rolled_up_line_read_as_a_subtotal_does_not_end_the_block():
 # ── S5-10: a section reached by position ends at an unbound printed total ──────────────────────
 
 def test_no_row_below_an_unbound_total_is_swept_into_the_section_above_it():
-    # Ecopetrol 2025 sheet 9 (Spanish): only 'Goodwill' binds.
+    # Ecopetrol 2025 sheet 9 (Spanish). fix-all r4 lane C gave its captions and banners Spanish
+    # spellings of the HK lines, so the totals now bind too; the rows the others line holds are
+    # still only the non-current assets no line reads, every one printed above 'Total activos no
+    # corrientes', and none of the liabilities or equity printed below it.
     doc, _ = _run("s5_ecopetrol_balance_sheet")
     swept = [li.source_label for li in doc.line_items
              if li.canonical_key == "bs_nca__other_non_current_assets"]
-    assert swept == ["Otros activos"]
+    assert swept == ["Cuentas comerciales y otras cuentas por cobrar", "Otros activos financieros",
+                     "Recursos naturales y del medio ambiente",
+                     "Activos por impuestos no corrientes", "Otros activos"]
     for caption in ("Préstamos y financiaciones", "Reservas", "Participación no controladora"):
         for li in _rows(doc, caption):
             assert li.canonical_key != "bs_nca__other_non_current_assets", caption

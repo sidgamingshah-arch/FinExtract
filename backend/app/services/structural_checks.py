@@ -49,7 +49,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
-from app.services.rollups import CARVED_FROM_FACE, PRINTED_BELOW, prints_loss_with_minus
+from app.services.rollups import (CARVED_FROM_FACE, PRINTED_BELOW, PRINTED_SIGNED_FLAG,
+                                   prints_loss_with_minus)
 from app.core.models import LineItem, RuleResult, StructuralReport
 from app.core.models.enums import LineRole
 from app.schemas.template import TemplateDefinition
@@ -277,8 +278,8 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
         key = li.canonical_key
         if not key:
             continue
-        printed_signed = (getattr(li.printed_in, "value", li.printed_in) == "face"
-                          and prints_loss_with_minus(li.source_label))
+        on_face = getattr(li.printed_in, "value", li.printed_in) == "face"
+        printed_signed = on_face and prints_loss_with_minus(li.source_label)
         names = caption_key({"source_label": li.source_label})
         for ev in li.values.values():
             val = _printed(ev)
@@ -302,7 +303,10 @@ def collect_values(items: Iterable[LineItem]) -> MappedValues:
             not_below.add((key, slot, frozenset(anchors)))
             for a in anchors:
                 out.below_part[(key, slot, a)] = out.below_part.get((key, slot, a), Decimal(0)) + val
-            (out.signed if printed_signed else unsigned_slots).add((key, slot))
+            # …or the "Add:" block the figure is printed in says so (`rollups.PRINTED_SIGNED_FLAG`).
+            signed_here = printed_signed or (on_face and PRINTED_SIGNED_FLAG
+                                             in (ev.confidence.flags or ()))
+            (out.signed if signed_here else unsigned_slots).add((key, slot))
             seen = out.values.setdefault(key, {})
             seen[slot] = val if slot not in seen else seen[slot] + val
             rank = (0 if getattr(li.printed_in, "value", li.printed_in) == "face" else 1,

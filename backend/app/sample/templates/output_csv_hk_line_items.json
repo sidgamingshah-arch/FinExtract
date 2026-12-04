@@ -4,7 +4,8 @@
  "target_template_key": "output_csv_hk_v1",
  "locale": "en",
  "supported_locales": [
-  "en"
+  "en",
+  "es"
  ],
  "metadata": {
   "name": "Output CSV (HK) line items",
@@ -260,7 +261,9 @@
      "liabilities due after one year",
      "liabilities due after more than one year",
      "非流动负债",
-     "长期负债"
+     "长期负债",
+     "pasivos no corrientes",
+     "pasivo no corriente"
     ],
     "heading_row": true
    },
@@ -271,7 +274,9 @@
      "noncurrent assets",
      "long term assets",
      "非流动资产",
-     "长期资产"
+     "长期资产",
+     "activos no corrientes",
+     "activo no corriente"
     ],
     "heading_row": true
    },
@@ -281,7 +286,9 @@
      "current liabilities",
      "liabilities due within one year",
      "short term liabilities",
-     "流动负债"
+     "流动负债",
+     "pasivos corrientes",
+     "pasivo corriente"
     ],
     "heading_row": true
    },
@@ -289,7 +296,9 @@
     "token": "current_assets",
     "headings": [
      "current assets",
-     "流动资产"
+     "流动资产",
+     "activos corrientes",
+     "activo corriente"
     ],
     "heading_row": true
    },
@@ -307,7 +316,8 @@
      "partners deficit",
      "权益",
      "股本及储备",
-     "资本及储备"
+     "资本及储备",
+     "patrimonio"
     ],
     "heading_row": true
    },
@@ -316,7 +326,8 @@
     "headings": [
      "operating activities",
      "经营活动",
-     "营运活动"
+     "营运活动",
+     "actividades de operacion"
     ],
     "heading_row": true
    },
@@ -325,7 +336,8 @@
     "headings": [
      "investing activities",
      "investment activities",
-     "投资活动"
+     "投资活动",
+     "actividades de inversion"
     ],
     "heading_row": true
    },
@@ -334,7 +346,9 @@
     "headings": [
      "financing activities",
      "融资活动",
-     "筹资活动"
+     "筹资活动",
+     "actividades de financiacion",
+     "actividades de financiamiento"
     ],
     "heading_row": true
    },
@@ -347,7 +361,9 @@
      "其他综合收益",
      "其他綜合收益",
      "其他全面收益",
-     "其他全面收入"
+     "其他全面收入",
+     "otros resultados integrales",
+     "otro resultado integral"
     ],
     "heading_row": false
    },
@@ -373,7 +389,8 @@
     "headings": [
      "comprehensive",
      "全面收",
-     "全面亏"
+     "全面亏",
+     "resultado integral"
     ],
     "heading_row": false
    },
@@ -385,7 +402,10 @@
      "attributable to",
      "溢利归属",
      "亏损归属",
-     "应占溢利"
+     "应占溢利",
+     "utilidad atribuible",
+     "perdida atribuible",
+     "atribuible a"
     ],
     "heading_row": false
    },
@@ -443,11 +463,13 @@
     "groups": [
      [
       "equity",
-      "权益"
+      "权益",
+      "patrimonio"
      ],
      [
       "liabilit",
-      "负债"
+      "负债",
+      "pasivo"
      ]
     ],
     "note": "IFRS statements print EQUITY AND LIABILITIES above the Equity, Non-current and Current sub-banners; reading it as equity would refuse every liability line item beneath it."
@@ -916,6 +938,9 @@
      "物业、厂房及设备",
      "物业及设备",
      "物業、廠房及設備"
+    ],
+    "es": [
+     "Propiedades, planta y equipo"
     ]
    },
    "keyword_hints": [
@@ -1012,6 +1037,9 @@
      "使用权资产",
      "油气资产",
      "生产性生物资产"
+    ],
+    "es": [
+     "Activos por derecho de uso"
     ]
    },
    "keyword_hints": [
@@ -1435,6 +1463,10 @@
     "zh": [
      "其他无形资产",
      "无形资产"
+    ],
+    "es": [
+     "Intangibles",
+     "Activos intangibles"
     ]
    },
    "keyword_hints": [
@@ -1636,6 +1668,10 @@
      "购买投资",
      "购买金融资产",
      "长期股权投资"
+    ],
+    "es": [
+     "Inversiones en asociadas y negocios conjuntos",
+     "Inversiones en asociadas"
     ]
    },
    "keyword_hints": [
@@ -2446,6 +2482,9 @@
      "递延税项开支",
      "递延税项抵免",
      "递延税项资产"
+    ],
+    "es": [
+     "Activos por impuestos diferidos"
     ]
    },
    "keyword_hints": [
@@ -2714,6 +2753,10 @@
      "非流动资产合计",
      "非流动资产总计",
      "非流动资产总额"
+    ],
+    "es": [
+     "Total activos no corrientes",
+     "Total activo no corriente"
     ]
    },
    "keyword_hints": [
@@ -2999,6 +3042,9 @@
     "zh": [
      "存货",
      "存货及其他合同成本"
+    ],
+    "es": [
+     "Inventarios"
     ]
    },
    "keyword_hints": [
@@ -3563,6 +3609,9 @@
      "Income tax receivables",
      "Current tax assets",
      "Current tax asset"
+    ],
+    "es": [
+     "Activos por impuestos corrientes"
     ]
    },
    "keyword_hints": [
@@ -4124,6 +4173,10 @@
      "预付款项、按金及其他应收款项",
      "预付款项及其他应收款项",
      "贸易及其他应收款项"
+    ],
+    "es": [
+     "Cuentas comerciales y otras cuentas por cobrar",
+     "Deudores comerciales y otras cuentas por cobrar"
     ]
    },
    "keyword_hints": [
@@ -4558,6 +4611,9 @@
      "银行存款及现金",
      "银行结余及现金",
      "货币资金"
+    ],
+    "es": [
+     "Efectivo y equivalentes de efectivo"
     ]
    },
    "keyword_hints": [
@@ -4588,6 +4644,10 @@
      "流动资产合计",
      "流动资产总计",
      "流动资产总额"
+    ],
+    "es": [
+     "Total activos corrientes",
+     "Total activo corriente"
     ]
    },
    "keyword_hints": [
@@ -4786,6 +4846,10 @@
      "资产合计",
      "资产总计",
      "资产总额"
+    ],
+    "es": [
+     "Total activos",
+     "Total activo"
     ]
    },
    "keyword_hints": [
@@ -4858,6 +4922,10 @@
      "已发行及缴足股本",
      "已发行股本",
      "股本"
+    ],
+    "es": [
+     "Capital suscrito y pagado",
+     "Capital social"
     ]
    },
    "keyword_hints": [
@@ -4915,6 +4983,10 @@
     "zh": [
      "股份溢价",
      "股份溢价账"
+    ],
+    "es": [
+     "Prima en emisión de acciones",
+     "Prima en colocación de acciones"
     ]
    },
    "keyword_hints": [
@@ -5180,6 +5252,9 @@
      "储备",
      "儲備",
      "储备总额"
+    ],
+    "es": [
+     "Reservas"
     ]
    },
    "in_output": false,
@@ -5245,6 +5320,10 @@
      "未分配利润",
      "留存收益",
      "累计亏损"
+    ],
+    "es": [
+     "Resultados acumulados",
+     "Ganancias acumuladas"
     ]
    },
    "keyword_hints": [
@@ -5525,6 +5604,10 @@
      "非控股权益应占全面收益总额",
      "非控股股东应占溢利",
      "非控股股东权益"
+    ],
+    "es": [
+     "Participación no controladora",
+     "Participaciones no controladoras"
     ]
    },
    "keyword_hints": [
@@ -5564,6 +5647,9 @@
      "股东权益合计",
      "權益總額",
      "總權益"
+    ],
+    "es": [
+     "Total patrimonio"
     ]
    },
    "keyword_hints": [
@@ -5686,6 +5772,9 @@
      "银行贷款",
      "长期借款",
      "非流动借款"
+    ],
+    "es": [
+     "Préstamos y financiaciones"
     ]
    },
    "keyword_hints": [
@@ -6555,6 +6644,9 @@
      "应计费用及其他应付款项",
      "贸易及其他应付款",
      "贸易应付款、其他应付款及应计费用"
+    ],
+    "es": [
+     "Cuentas comerciales y otras cuentas por pagar"
     ]
    },
    "keyword_hints": [
@@ -6734,6 +6826,9 @@
      "递延所得税负债",
      "递延税项负债",
      "非流动递延税项负债（净额）"
+    ],
+    "es": [
+     "Pasivos por impuestos diferidos"
     ]
    },
    "keyword_hints": [
@@ -6816,6 +6911,10 @@
      "拨备",
      "长期拨备",
      "预计负债"
+    ],
+    "es": [
+     "Provisiones y contingencias",
+     "Provisiones"
     ]
    },
    "keyword_hints": [
@@ -6843,6 +6942,10 @@
      "非流动负债合计",
      "非流动负债总计",
      "非流动负债总额"
+    ],
+    "es": [
+     "Total pasivos no corrientes",
+     "Total pasivo no corriente"
     ]
    },
    "keyword_hints": [
@@ -7049,6 +7152,9 @@
      "长期借款的流动部分",
      "长期负债的流动部分",
      "非流动借款"
+    ],
+    "es": [
+     "Préstamos y financiaciones"
     ]
    },
    "keyword_hints": [
@@ -8247,6 +8353,9 @@
      "Tax and zakat",
      "Current tax liabilities",
      "Current tax liability"
+    ],
+    "es": [
+     "Pasivos por impuestos corrientes"
     ]
    },
    "keyword_hints": [
@@ -8471,6 +8580,9 @@
      "贸易及其他应付款",
      "贸易应付款、其他应付款及应计费用",
      "贸易及其他应付款项"
+    ],
+    "es": [
+     "Cuentas comerciales y otras cuentas por pagar"
     ]
    },
    "keyword_hints": [
@@ -8857,6 +8969,10 @@
      "大修拨备",
      "拨备",
      "长期拨备"
+    ],
+    "es": [
+     "Provisiones y contingencias",
+     "Provisiones"
     ]
    },
    "keyword_hints": [
@@ -8884,6 +9000,10 @@
      "流动负债合计",
      "流动负债总计",
      "流动负债总额"
+    ],
+    "es": [
+     "Total pasivos corrientes",
+     "Total pasivo corriente"
     ]
    },
    "keyword_hints": [
@@ -9118,6 +9238,10 @@
     ],
     "zh": [
      "负债合计"
+    ],
+    "es": [
+     "Total pasivos",
+     "Total pasivo"
     ]
    },
    "keyword_hints": [
@@ -9177,6 +9301,10 @@
      "负债和所有者权益（或股东权益）总计",
      "负债和股东权益总计",
      "负债和股东权益（或所有者权益）总计"
+    ],
+    "es": [
+     "Total pasivos y patrimonio",
+     "Total pasivo y patrimonio"
     ]
    },
    "keyword_hints": [
@@ -9419,6 +9547,10 @@
      "营业成本",
      "销售成本",
      "销货成本"
+    ],
+    "es": [
+     "Costos de ventas",
+     "Costo de ventas"
     ]
    },
    "keyword_hints": [
@@ -9711,6 +9843,10 @@
      "毛利润",
      "毛损",
      "营业毛利"
+    ],
+    "es": [
+     "Utilidad bruta",
+     "Ganancia bruta"
     ]
    },
    "keyword_hints": [
@@ -10038,6 +10174,9 @@
      "行政及其他经营开支",
      "行政开支",
      "行政费用"
+    ],
+    "es": [
+     "Gastos de administración"
     ]
    },
    "keyword_hints": [
@@ -10955,6 +11094,10 @@
      "经营活动业绩",
      "经营亏损",
      "经营溢利"
+    ],
+    "es": [
+     "Resultado de la operación",
+     "Utilidad operacional"
     ]
    },
    "keyword_hints": [
@@ -11230,6 +11373,9 @@
      "利息收入",
      "银行利息收入",
      "银行存款利息收入"
+    ],
+    "es": [
+     "Ingresos financieros"
     ]
    },
    "keyword_hints": [
@@ -11519,6 +11665,9 @@
      "融资成本",
      "财务成本",
      "银行及其他借款之利息开支"
+    ],
+    "es": [
+     "Gastos financieros"
     ]
    },
    "keyword_hints": [
@@ -11791,6 +11940,10 @@
      "应占联营公司损益",
      "应占联营公司溢利及亏损",
      "联营公司"
+    ],
+    "es": [
+     "Participación en los resultados de compañías",
+     "Participación en los resultados de asociadas y negocios conjuntos"
     ]
    },
    "keyword_hints": [
@@ -12662,6 +12815,10 @@
      "除税前亏损",
      "除税前溢利",
      "除税前溢利/（亏损）"
+    ],
+    "es": [
+     "Utilidad antes de impuesto a las ganancias",
+     "Ganancia antes de impuestos"
     ]
    },
    "keyword_hints": [
@@ -12859,6 +13016,9 @@
      "税项",
      "税项开支",
      "所得税收益/（支出）"
+    ],
+    "es": [
+     "Gasto por impuesto a las ganancias"
     ]
    },
    "keyword_hints": [
@@ -12933,6 +13093,10 @@
      "期间利润",
      "本年净利润",
      "本年度亏损"
+    ],
+    "es": [
+     "Utilidad neta del año",
+     "Ganancia del año"
     ]
    },
    "keyword_hints": [
@@ -13088,7 +13252,9 @@
     "Profit attributable to non-controlling interests",
     "Loss attributable to non-controlling interests",
     "Holders of perpetual securities",
-    "Holders of perpetual capital securities"
+    "Holders of perpetual capital securities",
+    "Net profit attributable to minority shareholders",
+    "Profit or loss attributable to minority shareholders"
    ],
    "aliases_i18n": {
     "en": [
@@ -13098,7 +13264,9 @@
      "Profit attributable to non-controlling interests",
      "Loss attributable to non-controlling interests",
      "Holders of perpetual securities",
-     "Holders of perpetual capital securities"
+     "Holders of perpetual capital securities",
+     "Net profit attributable to minority shareholders",
+     "Profit or loss attributable to minority shareholders"
     ],
     "zh": [
      "少数股东应占全面收益总额",
@@ -13111,6 +13279,10 @@
      "非控股权益应占全面收益总额",
      "非控股股东应占溢利",
      "非控股股东权益"
+    ],
+    "es": [
+     "Participación no controladora",
+     "Participaciones no controladoras"
     ]
    },
    "keyword_hints": [
@@ -13131,7 +13303,10 @@
      "非控制性权益",
      "非控股股東應佔",
      "非控股股东应占",
-     "holders of perpetual (?:capital )?securities"
+     "holders of perpetual (?:capital )?securities",
+     "minority shareholders?",
+     "participaci[oó]n no controladora",
+     "participaciones no controladoras"
     ]
    },
    "inherits": "is_pl",
@@ -13503,6 +13678,9 @@
      "年内其他全面收入",
      "年内其他全面收益",
      "年内其他全面收益/（亏损）"
+    ],
+    "es": [
+     "Otros resultados integrales, neto de impuestos"
     ]
    },
    "keyword_hints": [
@@ -13621,6 +13799,10 @@
      "年内全面亏损总额",
      "全面收益总额",
      "全面收益總額"
+    ],
+    "es": [
+     "Total resultado integral, neto de impuestos",
+     "Total resultado integral"
     ]
    },
    "exclude_hints": [
@@ -13991,6 +14173,9 @@
      "除税前溢利",
      "除税前溢利/（亏损）",
      "净利润"
+    ],
+    "es": [
+     "Utilidad neta del año"
     ]
    },
    "keyword_hints": [
@@ -14067,6 +14252,9 @@
      "税务开支",
      "税项",
      "税项开支"
+    ],
+    "es": [
+     "Gasto por impuesto a las ganancias"
     ]
    },
    "keyword_hints": [
@@ -14125,6 +14313,9 @@
      "折旧与摊销",
      "折舊與攤銷",
      "折舊及攤銷"
+    ],
+    "es": [
+     "Depreciación, agotamiento y amortización"
     ]
    },
    "keyword_hints": [
@@ -14827,6 +15018,9 @@
      "Tax paid - net",
      "Net tax paid",
      "Tax paid"
+    ],
+    "es": [
+     "Impuesto de renta pagado"
     ]
    },
    "keyword_hints": [
@@ -14994,6 +15188,9 @@
     "zh": [
      "经营活动产生的现金流量净额",
      "经营活动所用现金流量净额"
+    ],
+    "es": [
+     "Efectivo neto procedente de las actividades de operación"
     ]
    },
    "keyword_hints": [
@@ -15468,6 +15665,9 @@
     ],
     "zh": [
      "购建固定资产、无形资产和其他长期资产支付的现金"
+    ],
+    "es": [
+     "Inversión en propiedades, planta y equipo"
     ]
    },
    "keyword_hints": [
@@ -16090,6 +16290,9 @@
     "zh": [
      "投资活动产生的现金流量净额",
      "投资活动所用现金流量净额"
+    ],
+    "es": [
+     "Efectivo neto usado en actividades de inversión"
     ]
    },
    "keyword_hints": [
@@ -16540,6 +16743,9 @@
      "已付股利",
      "已付股息",
      "支付股东股息"
+    ],
+    "es": [
+     "Dividendos pagados"
     ]
    },
    "keyword_hints": [
@@ -16658,6 +16864,9 @@
      "筹资活动产生的现金流量净额",
      "融资活动产生的现金流量净额",
      "融资活动所用现金流量净额"
+    ],
+    "es": [
+     "Efectivo neto usado en actividades de financiación"
     ]
    },
    "keyword_hints": [
@@ -16808,6 +17017,9 @@
      "汇率变动的影响净额",
      "汇率变动对现金及现金等价物的影响",
      "汇率变动对现金及现金等价物的影响额"
+    ],
+    "es": [
+     "Efecto de la variación en tasas de cambio sobre efectivo y equivalentes de efectivo"
     ]
    },
    "keyword_hints": [
@@ -16853,6 +17065,9 @@
      "期初现金及现金等价物",
      "期初现金及现金等价物余额",
      "现金及现金等价物的期初余额"
+    ],
+    "es": [
+     "Efectivo y equivalentes de efectivo al inicio del año"
     ]
    },
    "keyword_hints": [
@@ -16900,6 +17115,9 @@
      "期末现金及现金等价物",
      "期末现金及现金等价物余额",
      "现金及现金等价物的期末余额"
+    ],
+    "es": [
+     "Efectivo y equivalentes de efectivo al final del año"
     ]
    },
    "keyword_hints": [
@@ -20340,6 +20558,10 @@
     "zh": [
      "主营业务收入",
      "主营业务"
+    ],
+    "es": [
+     "Ingresos procedentes de contratos con clientes",
+     "Ingresos de actividades ordinarias"
     ]
    },
    "match_priority": 14,
@@ -22209,7 +22431,8 @@
    "note_source": {
     "note_title_any": [],
     "row_caption_any": [
-     "^\\s*(?:其中\\s*[:：]?\\s*)?(?:其他业务|其他業務)(?:收入)?\\s*$"
+     "^\\s*(?:其中\\s*[:：]?\\s*)?(?:其他业务|其他業務)(?:收入)?\\s*$",
+     "^\\s*(?:including\\s*:\\s*)?other\\s+business(?:es)?(?:\\s+(?:revenue|income))?\\s*$"
     ],
     "row_caption_none": [
      "^\\s*(?:合计|合計|小计|小計|总计|總計|subtotal|total)",
@@ -22220,7 +22443,9 @@
     "prose_landed_in": [],
     "note_terms": [
      "营业收入",
-     "營業收入"
+     "營業收入",
+     "operating revenue",
+     "revenue"
     ],
     "row_terms": [],
     "row_terms_none": []
