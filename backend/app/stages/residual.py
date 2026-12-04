@@ -1737,8 +1737,23 @@ def _opens_its_statement(idx: int, ordered: list, li, stmt: str | None, statemen
 
     "First" is by printing order among the face rows that carry a figure: the nearest such row
     above it belongs to another statement, or there is none.
+
+    fix-all r3 review P1 — A TOTAL THAT HEADS THE ROWS PRINTED UNDER IT is no such row: the rows
+    printed beneath it carry its caption as their block heading (``section_hint``), so it totals
+    them, printed above its parts. Kweichow Moutai 2025 (sheet 81) opens its consolidated income
+    statement on 'I. Total operating revenue 172,054,171,890.91' over 'Including: Operating revenue'
+    and 'Interest income'. While the column-heading line 'Items Note 2025 2024' was read as a row
+    above it, the total was not the first figure; read as the heading it is, the total was swept
+    as a part of Other operating expenses and profit before tax came to (57.4bn) against the
+    114.8bn printed. Moroil's 'Cash generated from operations' heads no block of its own.
     """
     if getattr(li, "printed_in", None) is not PrintedIn.FACE or not stmt:
+        return False
+    own = " ".join((li.source_label or "").split()).casefold()
+    nxt = next((r for r in ordered[idx + 1:]
+                if getattr(r, "printed_in", None) is PrintedIn.FACE and _has_value(r)), None)
+    if own and nxt is not None \
+            and " ".join((getattr(nxt, "section_hint", None) or "").split()).casefold() == own:
         return False
     for prev in reversed(ordered[:idx]):
         if getattr(prev, "printed_in", None) is not PrintedIn.FACE or not _has_value(prev):

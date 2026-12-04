@@ -225,3 +225,20 @@ def test_the_column_heading_line_is_no_part_of_the_face_revenue(set_name):
         assert [li.source_label for li in revenue] == ["I. Operating revenue"]
         assert _figures(doc, "I. Operating revenue") == [Decimal("98318530088.73"),
                                                          Decimal("94526736836.41")]
+
+
+@pytest.mark.parametrize("set_name", SETS)
+def test_a_total_that_heads_the_rows_under_it_is_not_swept_as_the_statement_opens(set_name):
+    # Kweichow Moutai 2025, consolidated income statement (sheet 81): with the heading line 'Items
+    # Note 2025 2024' read as the heading it is, 'I. Total operating revenue 172,054,171,890.91' is
+    # the statement's first figure. It heads 'Including: Operating revenue' and 'Interest income'
+    # (their block is its caption), so it is their total, not a part of Other operating expenses
+    # (`residual._opens_its_statement`); swept there, profit before tax came to (57.4bn) against
+    # the 114.8bn printed.
+    doc, _ = _run(set_name, "r3c_moutai_consolidated_income_statement", normalise=True)
+    total = _line(doc, "I. Total operating revenue")
+    assert not (total.canonical_key or "").startswith(("is_pl__other", "pl_icon__other"))
+    assert not any(f.startswith("residual_opens_its_statement") for f in total.confidence.flags)
+    if set_name == "hk":
+        assert [li.source_label for li in doc.line_items
+                if li.canonical_key == "sub__face_principal_revenue"] == ["Including: Operating revenue"]
