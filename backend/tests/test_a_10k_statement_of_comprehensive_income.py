@@ -399,6 +399,12 @@ def test_a_10k_less_row_printing_both_signs_keeps_them():
     assert _normalised(("-214", "-166", "164"), True) == ["-214", "-166", "164"]
 
 
-def test_a_less_row_is_still_a_deduction_off_a_10k_or_printed_one_way():
-    assert _normalised(("1168", "782", "-169"), False) == ["-1168", "-782", "-169"]
+def test_a_less_row_printing_both_signs_keeps_them_off_a_10k_too():
+    # fix-all r4 lane A: the row's own layout decides on every filing (Mukand 2024-25 standalone
+    # cash flow, 'Less : Direct taxes paid (net of refunds) 8.65 / (2.37)').
+    assert _normalised(("1168", "782", "-169"), False) == ["1168", "782", "-169"]
+
+
+def test_a_less_row_printed_one_way_is_still_a_deduction():
     assert _normalised(("1168", "782", "169"), True) == ["-1168", "-782", "-169"]
+    assert _normalised(("1168", "782", "169"), False) == ["-1168", "-782", "-169"]

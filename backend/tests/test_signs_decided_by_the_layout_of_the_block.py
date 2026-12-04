@@ -110,14 +110,17 @@ def test_a_less_tax_row_under_a_loss_is_a_credit(set_name):
 
 
 @pytest.mark.parametrize("set_name", SETS)
-def test_a_less_row_of_the_cash_flow_is_deducted_as_its_caption_says(set_name):
-    # 'Cash Flow from Operations 159.77', 'Less : Direct taxes paid (net of refunds) 8.65', 'Net Cash
-    # Inflow from Operating Activities 168.42'. The printed total adds the row (a net refund), but a
-    # printed total decides nothing (review R1): the cue deducts it, and the operating total's check
-    # shows the difference. The prior year prints (2.37), and -|figure| keeps it.
+def test_a_less_row_printing_both_signs_keeps_its_own(set_name):
+    # 'Cash Flow from Operations 159.77 / 93.58', 'Less : Direct taxes paid (net of refunds) 8.65 /
+    # (2.37)', 'Net Cash Inflow from Operating Activities 168.42 / 91.21'. fix-all r4 lane A: the
+    # ROW's layout decides (review R1), never the printed total — it prints a bare figure in one
+    # column and a bracketed one in the other, so each figure carries its own sign (a net refund,
+    # then a payment), on every filing and not only a 10-K (`normalize._prints_both_signs`).
+    # The printed 168.42 / 91.21 is only the check.
     doc, _ = _run(set_name, "xt_mukand_standalone_cash_flow", normalise=True)
     assert _figures(doc, "Less : Direct taxes paid (net of refunds)") == {
-        "current": Decimal("-8.65"), "prior": Decimal("-2.37")}
+        "current": Decimal("8.65"), "prior": Decimal("-2.37")}
+
 
 
 @pytest.fixture

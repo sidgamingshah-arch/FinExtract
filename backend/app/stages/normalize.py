@@ -92,8 +92,15 @@ def _prints_both_signs(li) -> bool:
     "Less:" rule's -|figure| turned 1,168, 782 and 164 negative, so two of the six net changes no
     longer added up. A row whose every figure is positive is still a deduction the caption names,
     and one whose every figure is negative is unchanged by -|figure|; only a row printing both signs
-    proves the signs are its own. Asked only on a filing `regime.is_us_10k_filing` detected
-    (`ctx.us_10k_filing`): an HKFRS or CAS "Less:" row prints a magnitude, and no such filing moves.
+    proves the signs are its own.
+
+    fix-all r4 lane A: ON EVERY FILING, not only a 10-K. The test is the row's own layout — one
+    column bracketed, the other bare — never a printed total, and a magnitude row (every figure
+    unsigned) is still deducted. Mukand 2024-25 standalone cash flow (sheet 122) prints 'Cash Flow
+    from Operations 159.77 / 93.58', then 'Less : Direct taxes paid (net of refunds) 8.65 / (2.37)':
+    a net refund in 2024-25 and a payment in 2023-24, each with its own sign. The cue's -|figure|
+    made both a payment. Of the 51 runs of the round-4 kit only that row and Alphabet's two
+    reclassifications print both signs under a "Less:"/"Add:" cue.
     """
     raws = [ev.value_raw for ev in li.values.values() if ev.value_raw is not None]
     return any(r < 0 for r in raws) and any(r > 0 for r in raws)
@@ -1183,14 +1190,13 @@ class NormalizeStage:
             if any(rx.search(li.source_label or "") for rx in sign_by_key.get(li.canonical_key or "", []))}
 
         changed = 0
-        us_10k = bool(getattr(ctx, "us_10k_filing", False))
         signed_as_printed = 0
         for li in doc.line_items:
             label = li.source_label or ""
             less = bool(_LESS.search(label))
             add = bool(_ADD.search(label))
-            if (less or add) and us_10k and _prints_both_signs(li):
-                # A 10-K ROW PRINTING BOTH SIGNS IS SIGNED AS PRINTED — see `_prints_both_signs`.
+            if (less or add) and _prints_both_signs(li):
+                # A ROW PRINTING BOTH SIGNS IS SIGNED AS PRINTED — see `_prints_both_signs`.
                 less = add = False
                 signed_as_printed += 1
             flips = sign_by_key.get(li.canonical_key or "", [])
@@ -1259,12 +1265,13 @@ class NormalizeStage:
 
         ctx.log(f"normalize:sign_adjusted={changed}")
         if signed_as_printed:
-            ctx.log(f"normalize:us_10k_prefix_rows_signed_as_printed={signed_as_printed} (a "
+            ctx.log(f"normalize:prefix_rows_signed_as_printed={signed_as_printed} (a "
                     f"'Less:'/'Add:' row printing both signs keeps them)")
         # The "Less:" cue above is checked against its block's printed arithmetic (review P3).
         _sign_less_rows_as_their_block_adds(doc, ctx)
         self._negate_unsigned_cas_outflows(doc, ctx)
         orient_deducted_cash_flow_blocks(doc, ctx)
+        mark_numbered_lists_printed_over_their_total(doc, ctx)
         # AFTER the per-row adjustments above, so a "less:" prefix or a sign_rule flip has already
         # had its say and the cohort is judged on finished figures. BEFORE `_check_expectations`, so
         # a statement this negates is not then reported as carrying the wrong sign — the whole point
@@ -1872,7 +1879,22 @@ def mark_parts_printed_below_their_anchor(doc: DocumentModel, ctx: PipelineConte
     associates and joint ventures, net of tax' 0.29, 'VIII. Profit for the year after share ...'
     890.14). Each figure of such a part printed after a row bound to its anchor — the same basis,
     on the anchor's page or the next — carries `rollups.PRINTED_BELOW` + the anchor. A layout
-    decides it, never a figure."""
+    decides it, never a figure.
+
+    fix-all r4 lane A — …AND WHERE THE ANCHOR'S PRINTED TOTAL IS BOUND TO NO LINE, the total row
+    printed directly over the part, on a page and basis where no row is bound to the anchor.
+    Mukand 2024-25 standalone balance sheet (sheet 119) closes its
+    current assets on 'Total (B) 2,690.22 / 2,357.54', which names no section and binds no line,
+    and prints '(C) Assets Held for Sale 7.57 / 23.24' as a block of its own under it, then
+    'Total - Assets'. With no row bound to total current assets the part was counted inside it:
+    2,697.79 / 2,380.78. A part's figure is printed below its anchor also where the face row
+    printed directly above it (same page and basis) reads as a block total
+    (`_reads_as_block_total`) and is bound to no line, every row of the anchor's other parts on
+    that page and basis is printed above that row, and the next row printed under the part is
+    not another such total (which would be the anchor's own, with the part inside it). Where the
+    anchor's row is bound, its position alone decides: Hindustan Unilever 2024-25 (sheet 143)
+    prints an uncaptioned subtotal of the current assets, then 'Assets held for sale 23 / 12',
+    then 'Total - Current assets (B)', which counts it."""
     from app.services.rollups import PRINTED_BELOW, calculated_nodes
 
     template = getattr(ctx, "template_def", None) or getattr(ctx, "template", None)
@@ -1888,12 +1910,14 @@ def mark_parts_printed_below_their_anchor(doc: DocumentModel, ctx: PipelineConte
     if not pairs:
         return 0
     marked = 0
+    face = sorted((li for li in doc.line_items if li.printed_in is PrintedIn.FACE),
+                  key=lambda li: li.ordinal)
     for key, anchor in sorted(pairs):
         anchors = [li for li in doc.line_items if li.canonical_key == anchor
                    and li.printed_in is PrintedIn.FACE
                    and (li.confidence.method or "") not in ("", "residual")]
-        if not anchors:
-            continue
+        siblings = set(((nodes.get(anchor) or {}).get("rollup") or {}).get("children") or ()) \
+            - {key}
         for li in doc.line_items:
             if li.canonical_key != key or li.printed_in is not PrintedIn.FACE:
                 continue
@@ -1904,7 +1928,10 @@ def mark_parts_printed_below_their_anchor(doc: DocumentModel, ctx: PipelineConte
                 if any(_page_of(aev) is not None and str(aev.basis) == str(ev.basis)
                        and (_page_of(aev) == page and a.ordinal < li.ordinal
                             or _page_of(aev) == page - 1)
-                       for a in anchors for aev in a.values.values()):
+                       for a in anchors for aev in a.values.values()) \
+                        or (not any(_page_of(aev) == page and str(aev.basis) == str(ev.basis)
+                                    for a in anchors for aev in a.values.values())
+                            and _under_an_unbound_total(face, li, ev, siblings)):
                     flag = PRINTED_BELOW + anchor
                     if flag not in ev.confidence.flags:
                         ev.confidence.flags.append(flag)
@@ -1912,6 +1939,35 @@ def mark_parts_printed_below_their_anchor(doc: DocumentModel, ctx: PipelineConte
     if marked:
         ctx.log(f"normalize:parts_printed_below_their_anchor marked={marked}")
     return marked
+
+
+def _bound_to_no_line(li) -> bool:
+    return not li.canonical_key or "engine_unclassified_face" in li.confidence.flags
+
+
+def _under_an_unbound_total(face: list, part, ev, siblings: set) -> bool:
+    """Whether ``part``'s figure ``ev`` is printed directly under a block total bound to no line,
+    which closes the block of the part's siblings (`mark_parts_printed_below_their_anchor`)."""
+    page, basis = _page_of(ev), str(ev.basis)
+
+    def figure_rows():
+        for li in face:
+            if any(_page_of(x) == page and str(x.basis) == basis and x.value is not None
+                   for x in li.values.values() if getattr(x, "column_index", None) is None):
+                yield li
+    rows = list(figure_rows())
+    if part not in rows:
+        return False
+    i = rows.index(part)
+    if i == 0:
+        return False
+    above = rows[i - 1]
+    if not (_bound_to_no_line(above) and _reads_as_block_total(above)):
+        return False
+    if i + 1 < len(rows) and _bound_to_no_line(rows[i + 1]) and _reads_as_block_total(rows[i + 1]):
+        return False
+    return (any(r.canonical_key in siblings for r in rows[:i - 1])
+            and not any(r.canonical_key in siblings for r in rows[i:]))
 
 
 def _orient_exceptional_items_by_printed_profits(doc: DocumentModel, ctx: PipelineContext) -> int:
@@ -2265,8 +2321,7 @@ def _sign_less_rows_as_their_block_adds(doc: DocumentModel, ctx: PipelineContext
     the income statement's page — a "Less:" row whose caption names a tax takes the sign opposite
     to the items printed directly above it (the rows back to the previous printed total or block
     total, the same basis and column): where they add to a loss, the tax is stored +|figure|.
-    Anywhere else the cue stands: 'Less : Direct taxes paid (net of refunds) 8.65' under 'Cash Flow
-    from Operations 159.77' (Mukand standalone, sheet 122) is deducted, as its caption says.
+    Anywhere else the cue stands (a row printing both signs keeps its own, `_prints_both_signs`).
     """
     changed = 0
     bottom_line = set(sign_keys(ctx, "profit_for_the_year"))
@@ -2376,6 +2431,57 @@ def orient_deducted_cash_flow_blocks(doc: DocumentModel, ctx: PipelineContext) -
             ctx.log(f"normalize:deducted_block_oriented page={page} {head[:30]!r} rows={len(block)}")
             i = k + 1
     return changed
+
+
+# A ROW'S PRINTED LIST NUMBER: '(1) Depreciation', '(13) Increase/(Decrease) in ...', '1. ...', '1) ...'.
+_LIST_NUMBER = re.compile(r"^\W*?(?:\(\s*(\d{1,2})\s*\)|(\d{1,2})\s*[.)])\s*\S")
+
+
+def _list_number(li) -> int | None:
+    m = _LIST_NUMBER.match(li.source_label or "")
+    return int(m.group(1) or m.group(2)) if m else None
+
+
+def mark_numbered_lists_printed_over_their_total(doc: DocumentModel, ctx: PipelineContext) -> int:
+    """fix-all r4 lane A — A NUMBERED LIST PRINTED DIRECTLY OVER A TOTAL holds that total's parts.
+
+    Mukand 2024-25 standalone cash flow (sheet 122) prints its working-capital changes as a list
+    '(1) (Increase)/Decrease in Trade Receivables 94.54 / (17.11)' … '(13) Increase/(Decrease) in
+    Others Financial Liabilities Non Current - / 0.12', and straight under the last item 'Net
+    Working Capital changes (138.72) / (184.61)'. The mainland sub-enumeration test of the sweep
+    (`residual._CAS_SUB_ENUMERATED`) read '(2)' … '(13)' as breakdowns of a row above and refused
+    the nine rows no matcher bound, so the operating cash flow (a formula) left them out: 133.72 /
+    21.37 against 168.42 / 91.21 printed on the Ind AS set.
+
+    THE LAYOUT DECIDES, never the printed total. On a cash flow face, a run of rows with figures
+    numbered (1), (2), … (n), n ≥ 2, that starts at its first item, counts up by one with no row
+    between, and is followed directly by a printed total (`_reads_as_block_total`) is the list of
+    that total's parts: each row is marked `ARITHMETIC_PARTS_FLAG`, which the sweep reads as a
+    part whatever its enumeration. A list under a numbered head, which does not open on (1) or
+    runs into a row that is not its next number, is left to the sub-enumeration test.
+    """
+    marked = 0
+    for (page, _stmt), rows in _face_pages(doc, ("cash_flow",)).items():
+        rows = [li for li in rows if _slots(li)]
+        i = 0
+        while i < len(rows):
+            if _list_number(rows[i]) != 1:
+                i += 1
+                continue
+            k = i
+            while k + 1 < len(rows) and _list_number(rows[k + 1]) == _list_number(rows[k]) + 1:
+                k += 1
+            closing = rows[k + 1] if k + 1 < len(rows) else None
+            if k > i and closing is not None and _list_number(closing) is None \
+                    and _reads_as_block_total(closing):
+                for li in rows[i:k + 1]:
+                    if ARITHMETIC_PARTS_FLAG not in li.confidence.flags:
+                        li.confidence.flags.append(ARITHMETIC_PARTS_FLAG)
+                        marked += 1
+                ctx.log(f"normalize:numbered_list_over_its_total page={page} items={k - i + 1} "
+                        f"total={(closing.source_label or '')[:40]!r}")
+            i = k + 1
+    return marked
 
 
 _NCI_LINE = "is_pl__minority_interests_pl"

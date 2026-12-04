@@ -2654,13 +2654,16 @@ class ResidualStage:
         # Stage S8: a balance sheet printing its liabilities in brackets is oriented BEFORE the
         # sweep, which otherwise refuses every unbound liability row as contradicting its section
         # (`normalize.orient_liabilities_printed_negative`).
-        from app.stages.normalize import (orient_deducted_cash_flow_blocks,
+        from app.stages.normalize import (mark_numbered_lists_printed_over_their_total,
+                                          orient_deducted_cash_flow_blocks,
                                           orient_liabilities_printed_negative)
         orient_liabilities_printed_negative(doc, ctx)
         # fix-all r3 lane B: and so is a cash flow's block printed unsigned under a deducting
         # heading, by that heading (review R1); the rows of the block printed over its total are
         # marked parts of it for the sweep below (`normalize.ARITHMETIC_PARTS_FLAG`).
         orient_deducted_cash_flow_blocks(doc, ctx)
+        # fix-all r4 lane A: and so are the rows of a numbered list printed directly over a total.
+        mark_numbered_lists_printed_over_their_total(doc, ctx)
         if framework is not None and doc.line_items:
             token = _THREE_YEAR_FACES.set(bool(getattr(ctx, "us_10k_filing", False)))
             columns = _PAGE_COLUMNS.set(_page_columns(doc.line_items))

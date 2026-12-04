@@ -207,12 +207,54 @@ def _span_origin(span: dict) -> tuple[float, float] | None:
         return None
 
 
+# …AND A SPAN THE EXTRACTOR HAS PADDED WITH REAL SPACES. On a justified line the extractor puts a
+# real U+0020 into a wide gap between two words, and in the shifted font that is a character the
+# font itself never set (its own space is code 3). Mukand 2024-25 standalone profit and loss
+# (sheet 120) prints '(h) Expenditure transferred to Capital Accounts / Capital Work-in-Progress'
+# as one span '\x03([SHQGLWXUH\x03 7UDQVIHUUHG\x03 WR\x03 &DSLWDO\x03 $FFRXQWV\x03 \x12\x03'; the
+# test of shifted codes only refused it for those spaces, the caption stayed undecoded and bound
+# no line, and its prior-year (1.06) was lost: the prior profit before tax read 125.98 against
+# 127.04 printed. Such a span is decoded only where the page's text trace says its glyphs are the
+# unmapped ones (a trace is needed: without one a padded span is never read as shifted). Each
+# padding space stays a space; a real glyph of code 32 in that font (it is in the trace, the
+# padding is not) is the font's '='.
+def _first_glyph_origin(span: dict) -> tuple[float, float] | None:
+    for ch in span.get("chars") or ():
+        if (ch or {}).get("c", " ") != " ":
+            try:
+                return (round(float(ch["origin"][0]), 1), round(float(ch["origin"][1]), 1))
+            except (KeyError, TypeError, ValueError, IndexError):
+                return None
+    return _span_origin(span)
+
+
+def _padded_shifted_span(span: dict, fonts: frozenset[str],
+                         unmapped: frozenset[tuple[float, float]] | None) -> bool:
+    """A span in one of the page's shifted font names that holds real spaces, is otherwise made of
+    shifted codes only, and whose first glyph the text trace finds unmapped."""
+    text = _span_text(span)
+    if not unmapped or " " not in text or str(span.get("font") or "") not in fonts:
+        return False
+    if not _shifted_codes_only(text.replace(" ", "")):
+        return False
+    origin = _first_glyph_origin(span)
+    return origin is not None and origin in unmapped
+
+
+def _unshifted_padded(text: str) -> str:
+    """A padded span decoded, its padding spaces kept."""
+    return " ".join(unshifted(part) for part in text.split(" "))
+
+
 def in_shifted_font(span: dict, fonts: frozenset[str],
                     unmapped: frozenset[tuple[float, float]] | None = None) -> bool:
     """Whether ``span`` is set in the shifted font: one of the page's shifted font names, made of
     shifted codes only, and — where the page's text trace is given (`unmapped_glyph_origins`) — set
-    in glyphs that map to no character; with no trace, not shaped as plain text (`_PLAIN_SPAN`)."""
+    in glyphs that map to no character; with no trace, not shaped as plain text (`_PLAIN_SPAN`).
+    A span padded with real spaces counts where the trace says so (`_padded_shifted_span`)."""
     text = _span_text(span)
+    if _padded_shifted_span(span, fonts, unmapped):
+        return True
     if str(span.get("font") or "") not in fonts or not _shifted_codes_only(text):
         return False
     if unmapped:
@@ -233,7 +275,9 @@ def unshift_spans(spans, page=None, *, unmapped=None) -> int:
         unmapped = unmapped_glyph_origins(page)
     for span in spans if fonts else ():
         if in_shifted_font(span, fonts, unmapped):
-            span["text"] = unshifted(span.get("text", ""))
+            text = span.get("text", "")
+            # The dict shape carries no glyph origins, so a padded span's spaces all stay spaces.
+            span["text"] = _unshifted_padded(text) if " " in text else unshifted(text)
             n += 1
     return n
 
@@ -249,7 +293,13 @@ def _unshifted_words(page) -> list[tuple] | None:
                           for sp in line.get("spans", []))
     if not fonts:
         return None
-    unmapped = unmapped_glyph_origins(page)
+    return _words_from_raw(blocks, fonts, unmapped_glyph_origins(page))
+
+
+def _words_from_raw(blocks, fonts: frozenset[str],
+                    unmapped: frozenset[tuple[float, float]] | None) -> list[tuple]:
+    """`_unshifted_words` over a page's ``rawdict`` blocks, the shifted fonts and the unmapped
+    glyph origins already known."""
     out: list[tuple] = []
     for bi, block in enumerate(blocks):
         for li, line in enumerate(block.get("lines", [])):
@@ -269,7 +319,12 @@ def _unshifted_words(page) -> list[tuple] | None:
                 shifted = in_shifted_font(span, fonts, unmapped)
                 for ch in span.get("chars") or []:
                     c = ch.get("c", "")
-                    if shifted:
+                    if shifted and c == " ":
+                        # padding the extractor put in, or the font's own code 32 ('=')
+                        o = ch.get("origin") or (0, 0)
+                        if unmapped and (round(float(o[0]), 1), round(float(o[1]), 1)) in unmapped:
+                            c = unshifted(c)
+                    elif shifted:
                         c = unshifted(c)
                     if not c or c.isspace() or ord(c[0]) < 32:
                         flush()

@@ -1173,11 +1173,21 @@ def section_relations(template: TemplateDefinition, ontology,
                     severity="blocking", tol_per_row=per_row, note=text, extra=extra,
                     broken="section_signs_not_declared_one_way"))
                 continue
+            # fix-all r4 lane A — A PART THE SUBTOTAL COUNTS ONLY WHERE IT IS PRINTED ABOVE IT is
+            # left out of the section's sum where the layout prints it below, as the subtotal's
+            # rollup leaves it out (`Rollup.counted_above`). Mukand 2024-25 consolidated (sheet
+            # 177) prints 'Assets Held for Sale 7.57 / 23.24' under 'Total Current Assets': the
+            # rollup of total current assets passed without it, and the section reconciliation of
+            # the same total failed by exactly 7.57 / 23.24.
+            sub_node = next((c for c in kids if c.canonical_key == subtotal), None)
+            sub_rollup = getattr(sub_node, "rollup", None)
+            counted_above = {c: a for c, a in (getattr(sub_rollup, "counted_above", None)
+                                               or {}).items() if c in inside}
             out.append(Relation(
                 id=f"section_reconciliation:{section.node_id}", kind="section_reconciliation",
                 statement=st.type.value, target=subtotal, components=members, op="sum",
                 severity="blocking", tol_per_row=per_row, note=text, extra=extra,
-                standins=standins,
+                standins=standins, counted_above=counted_above,
                 # A section the template gives no subtotal node can never be reconciled; the
                 # rulebook says so itself ("flagged unreconciled"), so it is reported as that
                 # rather than as an extraction gap.
@@ -1595,6 +1605,9 @@ def evaluate_structure(template: TemplateDefinition,
                        if rel.kind == "rollup" and rel.op == "sum" and not rel.signs}
     roles = {n.canonical_key: n.role for n in template.all_nodes() if n.canonical_key}
     every_rollup = {rel.target: rel.components for rel in declared if rel.kind == "rollup"}
+    # Each rollup's parts counted only where printed above an anchor (`Rollup.counted_above`).
+    counted_above = {rel.target: rel.counted_above for rel in declared
+                     if rel.kind == "rollup" and rel.counted_above}
 
     base_vals = vals
     computed_keys = frozenset(
@@ -1732,7 +1745,7 @@ def evaluate_structure(template: TemplateDefinition,
                         continue
                     through = _sum_of_printed_parts(c, slot, vals, rollup_children,
                                                     nil_absent, rel.statement, every_rollup,
-                                                    roles)
+                                                    roles, counted_above)
                     if through is not None:
                         stood_in[c] = through
                         covered.add(c)
@@ -1872,8 +1885,15 @@ def _role_name(role) -> str:
 def _sum_of_printed_parts(key: str, slot: Slot, vals: MappedValues, rollup_children: dict,
                           nil_absent: dict, statement: str,
                           every_rollup: dict | None = None,
-                          line_roles: dict | None = None) -> Decimal | None:
+                          line_roles: dict | None = None,
+                          counted_above: dict | None = None) -> Decimal | None:
     """The sum of a calculated node's printed parts in one slot, or None when one part is unknown.
+
+    fix-all r4 lane A: a part its node counts only where printed above an anchor
+    (`Rollup.counted_above`) is left out where the layout prints it below, as the grid's formula
+    leaves it out: Mukand 2024-25 standalone (sheet 119) prints assets held for sale under 'Total
+    (B)', and total current assets stood in for total assets with it inside, the 7.57 counted
+    twice beside `Rollup.added_below`.
 
     A part with no figure is read through its own parts in turn; a part the template declares nil
     when absent, or a calculated part none of whose own parts is printed or unknown, counts as nil;
@@ -1895,8 +1915,13 @@ def _sum_of_printed_parts(key: str, slot: Slot, vals: MappedValues, rollup_child
         if not children or depth > 4:
             return None
         total, found = Decimal(0), 0
+        above_only = (counted_above or {}).get(k) or {}
         for ch in children:
             v = vals.get(ch, slot)
+            if v is not None and ch in above_only:
+                if (ch, slot, above_only[ch]) in vals.below:
+                    continue
+                v = v - vals.below_part.get((ch, slot, above_only[ch]), Decimal(0))
             if v is not None:
                 total += v
                 found += 1
