@@ -206,3 +206,23 @@ def test_cash_at_the_beginning_and_end_of_the_fiscal_year():
         "cf_financing__beg_of_period_cash_and_cash_equiv"
     assert keys["CASH AND CASH EQUIVALENTS AT END OF FISCAL YEAR"] == \
         "cf_financing__end_of_period_cash_and_cash_equiv"
+
+
+# ── the equity's total captioned by the section's name, printed below its rows ──────────────────
+
+def test_shareholders_equity_printed_below_its_rows_is_the_equitys_total():
+    # Ahold Delhaize 2025 parent company (sheet 281): seven equity rows, then 'Shareholders’ equity'
+    # 14,195 / 15,454 and the non-current liabilities after it. The equity rows were read in the
+    # non-current liabilities the next printed total closes.
+    doc, _ = _run("d_ahold_2025_company_balance_sheet")
+    keys = {li.source_label: li.canonical_key for li in doc.line_items}
+    assert keys["Shareholders’ equity"] == "bs_equity__total_equity_and_reserves"
+    assert keys["Additional paid-in capital"] == "bs_equity__share_premium"
+    assert keys["Accumulated surplus"].startswith("bs_equity__")
+
+
+def test_shareholders_equity_alone_names_the_equity_section():
+    from app.services.mapping import section_of_banner_only
+
+    assert section_of_banner_only("Shareholders’ equity") == "equity"
+    assert section_of_banner_only("Equity investments designated") is None

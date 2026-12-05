@@ -1066,7 +1066,12 @@ SECTION_WORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
                             "short term liabilities", "流动负债", "pasivos corrientes",
                             "pasivo corriente")),
     ("current_assets", ("current assets", "流动资产", "activos corrientes", "activo corriente")),
-    ("equity", ("equity", "capital and reserves", "stockholders deficit", "shareholders deficit",
+    # fix-all r4 lane D: "Shareholders' equity" printed as the section's own total below its rows
+    # (Ahold Delhaize 2025 parent, sheet 281; Sasol 2026 company) left "shareholders" over, so it
+    # named no section and the equity rows were read in the non-current liabilities below them.
+    # Listed before "equity", which would otherwise take the shorter match first.
+    ("equity", ("shareholders equity", "stockholders equity", "shareholders funds",
+                "equity", "capital and reserves", "stockholders deficit", "shareholders deficit",
                 "stockholders deficiency", "shareholders deficiency", "members deficit",
                 "partners capital", "partners deficit",
                 "权益", "股本及储备", "资本及储备", "patrimonio")),
