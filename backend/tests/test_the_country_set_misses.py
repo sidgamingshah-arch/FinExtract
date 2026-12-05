@@ -98,3 +98,28 @@ def test_the_titles_second_line_is_no_oci_banner():
     items, _ = read("d_pmetal_2025_profit_or_loss_half", page_index=157)
     revenue = next(li for li in items if li.source_label == "Revenue")
     assert revenue.section_hint is None
+
+
+
+# ── a cash-flow total captioned with its letter in the statement's arithmetic ───────────────────
+
+def test_a_lettered_total_is_its_activitys_total():
+    # HCLTech 2025-26 (sheet 378): 'Net cash flow from operating activities (A)' 19,975,
+    # '... investing activities (B)', '... financing activities (C)'.
+    doc, _ = _run("d_hcltech_2026_consolidated_cash_flow")
+    for caption, key in (("Net cash flow from operating activities (A)",
+                          "cf_oper_indirect__cash_flows_oper_activ_indirect"),
+                         ("Net cash flow used in investing activities (B)",
+                          "cf_investing__cash_flows_from_invest_activities"),
+                         ("Net cash flow used in financing activities (C)",
+                          "cf_financing__cash_flows_from_finance_activities")):
+        assert [li.canonical_key for li in doc.line_items if li.source_label == caption] == [key]
+
+
+def test_the_letter_is_not_part_of_the_name():
+    from app.services.mapping import normalize_label
+
+    assert normalize_label("Net decrease in cash and cash equivalents (A+B+C)") == \
+        "net decrease in cash and cash equivalents"
+    # A lower-case enumeration opening a caption is untouched.
+    assert normalize_label("(a) Property, plant and equipment") == "a property plant and equipment"

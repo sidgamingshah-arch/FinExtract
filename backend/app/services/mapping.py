@@ -757,6 +757,12 @@ def normalize_label(text: str, patterns: CaptionPatterns | None = None) -> str:
     # A CITATION OF SEVERAL NOTES — "(Notes 1, 5 and 24)", "(note 10, 11.1, 11.2)" — is a pointer
     # too; the single-note form is already stripped by `note_citation`.
     text = _NOTE_LIST.sub(" ", text)
+    # A TOTAL'S LETTER IN THE STATEMENT'S OWN ARITHMETIC — "Net cash flow from operating activities
+    # (A)", "... (B)", "Net decrease in cash and cash equivalents (A+B+C)" (HCLTech 2025-26, sheet
+    # 379), "Total income (I)" — names the line for the sum printed below it, not the concept. Kept,
+    # it left " a" on the caption, no anchored hint matched it, and the cash flow's three totals
+    # were read as rows of their sections.
+    text = _LETTERED_REFERENCE.sub(" ", text)
     text = p.abbrev_gloss.sub(" ", text)
     text = p.note_citation.sub(" ", text)
     text = p.trailing_numeric_note.sub(" ", text)
@@ -796,6 +802,8 @@ _NOTE_LIST = re.compile(
     r"\s*(?:[)\uff09]|,?\s*(?:and|&)?\s*$)",
     re.IGNORECASE)
 _NONCURRENT = re.compile(r"\bnoncurrent\b")
+_LETTERED_REFERENCE = re.compile(
+    r"\s*[(\uff08]\s*(?:[A-H]|[IVX]{1,5})(?:\s*[+\-\u2212\u2013]\s*(?:[A-H]|[IVX]{1,5}))*\s*[)\uff09]\s*$")
 
 
 # THE PERIOD A MOVEMENT IS CAPTIONED BY, at the head of its caption. A statement of changes in
