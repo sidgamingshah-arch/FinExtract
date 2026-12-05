@@ -193,3 +193,16 @@ def test_the_line_a_dangling_title_continues_on_is_no_oci_banner():
     items, _ = read("d_astra_2025_company_profit_or_loss", page_index=564)
     revenue = next(li for li in items if li.source_label == "Net revenue")
     assert revenue.section_hint is None
+
+
+# ── the opening and closing cash of a fiscal year ───────────────────────────────────────────────
+
+def test_cash_at_the_beginning_and_end_of_the_fiscal_year():
+    # LVMH 2025 parent company (sheet 421): 'CASH AND CASH EQUIVALENTS AT BEGINNING OF FISCAL YEAR'
+    # 29.6 / 28.0 and '... AT END OF FISCAL YEAR'.
+    doc, _ = _run("d_lvmh_2025_company_cash_flow")
+    keys = {li.source_label: li.canonical_key for li in doc.line_items}
+    assert keys["CASH AND CASH EQUIVALENTS AT BEGINNING OF FISCAL YEAR"] == \
+        "cf_financing__beg_of_period_cash_and_cash_equiv"
+    assert keys["CASH AND CASH EQUIVALENTS AT END OF FISCAL YEAR"] == \
+        "cf_financing__end_of_period_cash_and_cash_equiv"

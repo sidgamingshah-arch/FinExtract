@@ -17145,8 +17145,8 @@
    "route": "face",
    "regex_hints": [
     "^Beg\\s+of\\s+Period[\\-–—]?Cash\\s+\\&\\s+Cash\\s+Equiv$",
-    "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: net of (?:bank )?overdrafts?)?(?: (?:at|as of|as at|on))? (?:the )?(?:beginning|start|commencement) of (?:the )?(?:financial )?(?:year|period)(?: net of (?:bank )?overdrafts?)?(?: excluding restricted cash)?$",
-    "^(?:at |balance at )?(?:the )?(?:beginning|start) of (?:the )?(?:financial )?(?:year|period)$",
+    "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: net of (?:bank )?overdrafts?)?(?: (?:at|as of|as at|on))? (?:the )?(?:beginning|start|commencement) of (?:the )?(?:financial |fiscal )?(?:year|period)(?: net of (?:bank )?overdrafts?)?(?: excluding restricted cash)?$",
+    "^(?:at |balance at )?(?:the )?(?:beginning|start) of (?:the )?(?:financial |fiscal )?(?:year|period)$",
     "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: (?:at|as of|as at|on))? (?:0?1 (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w* 0?1)(?: (?:19|20)\\d\\d)?$"
    ]
   },
@@ -17229,9 +17229,9 @@
    ],
    "regex_hints": [
     "^End\\s+of\\s+Period[\\-–—]?Cash\\s+\\&\\s+Cash\\s+Equiv$",
-    "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: net of (?:bank )?overdrafts?)?(?: (?:at|as of|as at|on))? (?:the )?end of (?:the )?(?:financial )?(?:year|period|january|february|march|april|may|june|july|august|september|october|november|december)(?: net of (?:bank )?overdrafts?)?(?: excluding restricted cash)?$",
+    "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: net of (?:bank )?overdrafts?)?(?: (?:at|as of|as at|on))? (?:the )?end of (?:the )?(?:financial |fiscal )?(?:year|period|january|february|march|april|may|june|july|august|september|october|november|december)(?: net of (?:bank )?overdrafts?)?(?: excluding restricted cash)?$",
     "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: at)? (?:the )?year end$",
-    "^(?:at |balance at )?(?:the )?end of (?:the )?(?:financial )?(?:year|period)$",
+    "^(?:at |balance at )?(?:the )?end of (?:the )?(?:financial |fiscal )?(?:year|period)$",
     "^(?:net )?cash(?: and (?:cash )?equiv\\w*)?(?: (?:at|as of|as at|on))? (?:(?:2[89]|3[01]) (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\\w* (?:2[89]|3[01]))(?: (?:19|20)\\d\\d)?$"
    ]
   },
