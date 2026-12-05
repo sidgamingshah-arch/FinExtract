@@ -3717,7 +3717,11 @@
    "inherits": "bs_ca",
    "face_only": false,
    "namespace": "template",
-   "route": "face"
+   "route": "face",
+   "regex_hints": [
+    "^Assets\\s+Related\\s+to\\s+Disc\\s+Ops$",
+    "^(?:non current )?assets? (?:(?:of|in) (?:a |the )?disposal groups? )?(?:classified as )?held for (?:sale|distribution)(?: (?:and|or) discontinued operations?)?$"
+   ]
   },
   {
    "key": "bs_ca__pledged_deposits",
@@ -8057,6 +8061,38 @@
     "^net current\\s*\\(?\\s*(?:assets|liabilities)",
     "^total assets less current liabilities"
    ]
+  },
+  {
+   "key": "sub__cl_liabilities_held_for_sale",
+   "parent": "bs_cl__other_current_liabilities",
+   "namespace": "internal",
+   "in_output": false,
+   "route": "face",
+   "inherits": "bs_cl",
+   "statement": "balance_sheet",
+   "section_scope": [
+    "bs_cl"
+   ],
+   "order": 10,
+   "face_only": false,
+   "label": "Liabilities held for sale (printed)",
+   "definition": "The balance-sheet row printing the liabilities directly associated with assets (or disposal groups) classified as held for sale. They are current liabilities whatever line of the face they are printed on, and the template has no line of their own, so this part is added into Other Current Liabilities, its parent. It is not a provision or a payable printed under current liabilities, and not the assets held for sale.",
+   "aliases": [
+    "Liabilities directly associated with assets classified as held for sale",
+    "Liabilities associated with assets held for sale"
+   ],
+   "aliases_i18n": {
+    "en": [
+     "Liabilities directly associated with assets classified as held for sale",
+     "Liabilities associated with assets held for sale"
+    ]
+   },
+   "regex_hints": [
+    "^liabilities (?:(?:directly )?(?:associated|related) with (?:the )?(?:non current )?assets? (?:(?:of|in) (?:a |the )?disposal groups? )?|(?:of|in) (?:a |the )?disposal groups? |)(?:classified as )?held for (?:sale|distribution)$"
+   ],
+   "keyword_hints": [],
+   "match_priority": 90,
+   "sign_rule": {}
   },
   {
    "key": "bs_cl__customer_advances_cp",

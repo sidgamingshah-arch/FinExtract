@@ -353,9 +353,11 @@ def test_an_expenses_subtotal_captioned_income_is_no_income_block():
 def test_a_total_printed_above_its_rows_places_them():
     # Turk Telekom 2025 sheets 2-3.
     doc, _ = _run("s5_ttkom_balance_sheet_assets", "s5_ttkom_balance_sheet_liabilities")
-    for caption in ("- Other current assets due from unrelated parties",
-                    "Non-current assets classified as held for sale"):
-        assert _row(doc, caption).canonical_key == "bs_ca__other_current_assets", caption
+    assert _row(doc, "- Other current assets due from unrelated parties").canonical_key == \
+        "bs_ca__other_current_assets"
+    # fix-all r4 lane D: the held-for-sale assets are their own current-assets line now.
+    assert _row(doc, "Non-current assets classified as held for sale").canonical_key == \
+        "bs_ca__assets_related_to_disc_ops"
     assert _keys(doc, "Prepayments - Prepayments to unrelated parties") == [
         "bs_ca__other_current_assets", "bs_nca__other_non_current_assets"]
     assert _keys(doc, "- Trade payables to unrelated parties") == [
@@ -380,7 +382,7 @@ def test_a_rolled_up_line_read_as_a_subtotal_does_not_end_the_block():
         pages.append(face(fixture(name)["statement"], i))
     doc, _ = run(items, pages)
     assert _row(doc, "Non-current assets classified as held for sale").canonical_key == \
-        "bs_ca__other_current_assets"
+        "bs_ca__assets_related_to_disc_ops"
 
 
 # ── S5-10: a section reached by position ends at an unbound printed total ──────────────────────

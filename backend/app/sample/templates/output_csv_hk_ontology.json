@@ -3957,7 +3957,8 @@
     "Assets Related to Disc Ops"
    ],
    "regex_hints": [
-    "^Assets\\s+Related\\s+to\\s+Disc\\s+Ops$"
+    "^Assets\\s+Related\\s+to\\s+Disc\\s+Ops$",
+    "^(?:non current )?assets? (?:(?:of|in) (?:a |the )?disposal groups? )?(?:classified as )?held for (?:sale|distribution)(?: (?:and|or) discontinued operations?)?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Assets Related to Disc Ops in Balance Sheet / bs_ca."

@@ -125,6 +125,28 @@ def test_the_letter_is_not_part_of_the_name():
     assert normalize_label("(a) Property, plant and equipment") == "a property plant and equipment"
 
 
+# ── assets held for sale and the liabilities that go with them ──────────────────────────────────
+
+def test_held_for_sale_rows_are_current_assets_and_a_part_of_other_current_liabilities():
+    # OMV 2025 (sheet 375): 'Assets held for sale' 10,594 / 425 and 'Liabilities associated with
+    # assets held for sale' 3,510 / 56, printed outside both section totals.
+    doc, _ = _run("s4_omv_balance_sheet")
+    keys = {li.source_label: li.canonical_key for li in doc.line_items}
+    assert keys["Assets held for sale"] == "bs_ca__assets_related_to_disc_ops"
+    assert keys["Liabilities associated with assets held for sale"] == \
+        "sub__cl_liabilities_held_for_sale"
+
+
+def test_the_held_for_sale_part_is_added_into_other_current_liabilities():
+    from tests.face_row_harness import shipped
+
+    part = next(d for d in shipped().items if d.key == "sub__cl_liabilities_held_for_sale")
+    assert (part.parent, part.namespace, part.in_output) == (
+        "bs_cl__other_current_liabilities", "internal", False)
+    assert str(getattr(part.statement, "value", part.statement)) == "balance_sheet"
+    assert list(part.section_scope) == ["bs_cl"]
+
+
 # ── a statement title matched by its first line ─────────────────────────────────────────────────
 
 def test_the_line_a_dangling_title_continues_on_is_no_oci_banner():
