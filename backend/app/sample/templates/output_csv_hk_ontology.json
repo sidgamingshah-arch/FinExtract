@@ -16436,7 +16436,8 @@
     "^net cash(?: flows?)?(?: (?:from|provided|by|used|in|generated|inflow|outflow|retained|applied|utilised|utilized|arising|out of|of|for))+ (?:the )?operating activities(?: continuing and discontinued operations)?$",
     "^cash(?: flows?)? (?:provided|used|retained|applied|utilised|utilized|inflow|outflow)(?: (?:from|provided|by|used|in|generated|inflow|outflow|retained|applied|utilised|utilized|arising|out of|of|for))* (?:the )?operating activities$",
     "^cash flows? from (?:the )?operating activities continuing and discontinued operations$",
-    "^(?:net )?operating cash flows?$"
+    "^(?:net )?operating cash flows?$",
+    "^cash (?:available|generated) and (?:retained|utilised|utilized|applied) (?:from|by|in) (?:the )?operating activities$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Cash Flows Oper Activ(Indirect) in Cash Flow / cf_oper_indirect."
