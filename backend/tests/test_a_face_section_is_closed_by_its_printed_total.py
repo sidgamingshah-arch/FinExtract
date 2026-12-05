@@ -262,7 +262,12 @@ def test_turk_telekom_totals_printed_above_their_rows_do_not_close_the_rows_belo
     doc, _ = run(rows, [face(BS)])
     from app.stages.map_ontology import POSITION_SECTION_FLAG
 
-    assert not any(f.startswith(POSITION_SECTION_FLAG) for r in rows for f in r.confidence.flags)
+    # fix-all r4 lane D: each total OPENS its section instead — the rows below a total are read in
+    # it, never in the section a later total closes.
+    def _read_in(r):
+        return [f.split(":", 1)[1] for f in r.confidence.flags if f.startswith(POSITION_SECTION_FLAG)]
+    assert all(_read_in(r) == ["Current assets"] for r in rows[1:6]), [_read_in(r) for r in rows]
+    assert all(_read_in(r) == ["Non-current assets"] for r in rows[7:9])
     assert rows[2].canonical_key == "bs_ca__inventories", rows[2].canonical_key
     assert not (rows[1].canonical_key or "").startswith("bs_nca__"), rows[1].canonical_key
 

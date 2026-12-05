@@ -483,6 +483,27 @@ def balance_sheet_sections_by_position(doc, matcher, statement_of) -> tuple[dict
             first_figured = next((r for r in ordered if _bs_slot_figures(r) and not _years_only(r)),
                                  None)
             if first_figured is not None and id(first_figured) in exact:
+                # fix-all r4 lane D — …BUT EACH TOTAL OPENS ITS SECTION. Turk Telekom prints no
+                # banner over its liabilities, only 'Total current liabilities' and then its rows,
+                # 'Total non-current liabilities' and then its rows: with no section in force,
+                # '- Lease liabilities' 36,896 / 2,613,540 and 'Employee benefit obligations'
+                # 2,040,102 printed under the current total took the non-current lines their
+                # captions name first, and 4,690,538 moved from current to non-current
+                # liabilities. A row with no banner of its own, below a section's total and above
+                # the next total or grand total, is read in that section.
+                if statement == "balance_sheet":
+                    current = None
+                    for row in ordered:
+                        caption = (row.source_label or "").strip()
+                        if id(row) in exact:
+                            current = exact[id(row)]
+                            continue
+                        if _GRAND_TOTAL.search(caption) or _years_only(row):
+                            current = None
+                            continue
+                        if (current is not None and row.values
+                                and section_of_banner(row.section_hint or "") is None):
+                            where.setdefault(id(row), set()).add(labels[current])
                 continue
             closed: set[str] = set()
             open_rows: list = []

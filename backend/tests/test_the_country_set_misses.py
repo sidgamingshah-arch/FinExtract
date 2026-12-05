@@ -226,3 +226,20 @@ def test_shareholders_equity_alone_names_the_equity_section():
 
     assert section_of_banner_only("Shareholders’ equity") == "equity"
     assert section_of_banner_only("Equity investments designated") is None
+
+
+# ── a balance sheet that prints each section's total above its rows ─────────────────────────────
+
+def test_a_total_printed_above_its_rows_opens_its_section_for_the_mapper():
+    # Turk Telekom 2025 (sheets 2-3): 'Total current liabilities' and then its rows, no banner.
+    # '- Lease liabilities' 36,896 / 96,898 and 2,613,540 / 1,987,961 and 'Employee benefit
+    # obligations' 2,040,102 / 2,655,248 are current; the 2,809,079 under 'Total non-current
+    # liabilities' is not.
+    doc, _ = _run("s5_ttkom_balance_sheet_assets", "s5_ttkom_balance_sheet_liabilities")
+    lease = [li.canonical_key for li in sorted(doc.line_items, key=lambda r: r.ordinal)
+             if li.source_label == "- Lease liabilities"]
+    assert lease == ["bs_cl__lease_liabilities_cp", "bs_cl__lease_liabilities_cp",
+                     "bs_ncl__lease_liabilities_ltp"]
+    assert next(li.canonical_key for li in doc.line_items
+                if li.source_label == "Employee benefit obligations") == \
+        "bs_cl__retirement_benefits_cp"
