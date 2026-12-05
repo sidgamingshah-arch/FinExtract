@@ -19,6 +19,8 @@ from decimal import Decimal
 
 import pytest
 
+from app.core.models.enums import Basis
+
 from app.services import rollups
 from app.services.mapping import section_of_banner
 from app.services.rollups import PRINTED_SIGNED_FLAG, prints_loss_with_minus
@@ -115,19 +117,111 @@ def test_the_minority_share_is_read_off_its_english_caption():
                                                             Decimal("-2990257731.99")]
 
 
-def test_the_english_other_business_row_is_the_other_business_part():
-    import re
+def _revenue_note_part(key: str, words=None):
+    """The shipped part, found BY MEANING (its `note_terms`, as the stage finds it), resolved by its
+    own rollup over the real p144 note 44 page, or over that page's words as given."""
+    import json
 
+    from app.services import note_sourced
+    from app.services.notes_extract import extract_note_tables
+    from app.services.row_reconstruct import Word, in_force_rules
+    from app.core.models.geometry import BBox
+    from tests.b2_page import fixture
     from tests.test_code_fixes_hold_on_every_template import _set
 
-    item = next(i for i in _set("hk").items
-                if i.key == "sub__revenue_note_other_business_revenue")
-    src = item.note_source
-    # p144, note 44 '(1) Operating revenue and operating costs': 'Other business 63,517,327.14'.
-    assert any(re.search(p, "Other business", re.IGNORECASE) for p in src.row_caption_any)
-    assert not any(re.search(p, "Other business", re.IGNORECASE) for p in src.row_caption_none)
-    assert not any(re.search(p, "Primary business", re.IGNORECASE) for p in src.row_caption_any)
+    item = next(i for i in _set("hk").items if i.key == key)
+    words = words if words is not None else json.loads(json.dumps(fixture("s6_moutai_revenue_note")["words"]))
+    scope, norm = in_force_rules()
+    tables = extract_note_tables([Word(text=t, bbox=BBox(x0=a, y0=b, x1=c, y1=d))
+                                  for t, a, b, c, d in words],
+                                 page_index=0, document_id="fixture", source_kind="native",
+                                 scope=scope, normalisation=norm, carry_note=None)
+    hits = note_sourced.select_rows(item, tables, {"current", "prior"})
+    return item, {slot: amount for slot, (amount, _rows) in
+                  note_sourced.resolve(hits, item.rollup).items()}
+
+
+def test_the_english_other_business_row_is_the_other_business_part():
+    # p144, note 44 '(1) Operating revenue and operating costs': 'Primary business 168,774,585,187.65
+    # / 170,611,838,052.02', 'Other business 63,517,327.14 / 287,314,224.32', 'Total
+    # 168,838,102,514.79 / 170,899,152,276.34'; table (2), the breakdown, repeats 'Other business
+    # 63,517,327.14 86,377,431.32' (revenue and COST of 2025). The part is the (1) row, once.
+    item, got = _revenue_note_part("sub__revenue_note_other_business_revenue")
     assert item.parent == "is_pl__other_operating_income"
+    assert got == {("consolidated", "current"): Decimal("63517327.14"),
+                   ("consolidated", "prior"): Decimal("287314224.32")}
+    # …and Sales(Revenues) is the Primary business row.
+    principal, got = _revenue_note_part("sub__revenue_note_principal_revenue")
+    assert principal.parent == "is_pl__sales_revenues"
+    assert got == {("consolidated", "current"): Decimal("168774585187.65"),
+                   ("consolidated", "prior"): Decimal("170611838052.02")}
+
+
+def test_an_ifrs_revenue_note_with_an_other_businesses_segment_is_not_the_other_business_part():
+    # Review R3: the same real page, its note and rows renamed as an IFRS revenue note prints them
+    # ('Revenue from contracts with customers', a segment 'Other businesses'), cut before table
+    # (2). That segment revenue is inside the face's Revenue already; read into Other Operating
+    # Income it would be counted twice. The CAS note is 'operating revenue' (营业收入), and its row
+    # is 'Other business', singular.
+    import json
+
+    from tests.b2_page import fixture
+
+    words = json.loads(json.dumps(fixture("s6_moutai_revenue_note")["words"]))
+    cut = next(i for i in range(len(words)) if words[i][0] == "(2)")
+    words = words[:cut]
+    renames = [(["44.", "Operating", "revenue", "and", "operating", "costs"],
+                ["5.", "Revenue", "from", "contracts", "with", "customers"]),
+               (["(1)", "Operating", "revenue", "and", "operating", "costs"],
+                ["(a)", "Disaggregation", "of", "revenue", "by", "segment"]),
+               (["Primary", "business"], ["Property", "development"]),
+               (["Other", "business"], ["Other", "businesses"])]
+    for old, new in renames:
+        at = next(i for i in range(len(words)) if [w[0] for w in words[i:i + len(old)]] == old)
+        for j, text in enumerate(new):
+            words[at + j][0] = text
+    _item, got = _revenue_note_part("sub__revenue_note_other_business_revenue", words)
+    assert got == {}
+
+def test_the_english_parent_company_chapter_holds_the_companys_notes():
+    # Review P1, p186 / p192 / p193: 'XVIII. Notes to the main items of the parent Company's
+    # financial statements' opens the parent company's notes (1. Accounts receivable ...), note 4
+    # 'Operating revenue and operating costs' prints 'Primary business 98,259,160,287.86 /
+    # 94,221,119,876.28' and 'Other business 59,369,800.87 / 305,616,960.13', and 'XIX.
+    # Supplementary information' ends the chapter. The company's notes are read as the company's,
+    # as 十九、母公司财务报表主要项目注释 is on a Chinese filing, so the standalone basis splits its
+    # revenue the way the consolidated one does; their bare numbers stay as printed.
+    from app.services import note_sourced
+    from app.services.notes_extract import extract_note_tables
+    from app.services.row_reconstruct import in_force_rules
+    from tests.b2_page import words
+    from tests.test_code_fixes_hold_on_every_template import _set
+
+    scope, norm = in_force_rules()
+    chapter, carry, tables = [None, 0, "", None, 0], None, []
+    for index, name in enumerate(("fix_moutai_parent_notes_heading",
+                                  "fix_moutai_parent_revenue_note",
+                                  "fix_moutai_parent_notes_end")):
+        opened: list = []
+        tables += extract_note_tables(words(name), page_index=index, document_id="fixture",
+                                      source_kind="native", scope=scope, normalisation=norm,
+                                      carry_note=carry, chapter=chapter, open_out=opened)
+        carry = opened[-1] if opened else None
+    by_title = {(t.note_number, t.title): t.basis for t in tables}
+    assert by_title[("2", "Others")] is None                       # XVII, above the heading
+    assert by_title[("1", "Accounts receivable")] == Basis.STANDALONE
+    assert by_title[("4", "Operating revenue and operating costs")] == Basis.STANDALONE
+    assert by_title[("5", "Investment income")] == Basis.STANDALONE
+    assert by_title[("1", "Details of current non-recurring profit and loss")] is None   # XIX
+    expected = {"sub__revenue_note_other_business_revenue": ("59369800.87", "305616960.13"),
+                "sub__revenue_note_principal_revenue": ("98259160287.86", "94221119876.28")}
+    for key, (current, prior) in expected.items():
+        item = next(i for i in _set("hk").items if i.key == key)
+        hits = note_sourced.select_rows(item, tables, {"current", "prior"})
+        got = {slot: amount for slot, (amount, _rows) in
+               note_sourced.resolve(hits, item.rollup).items()}
+        assert got == {("standalone", "current"): Decimal(current),
+                       ("standalone", "prior"): Decimal(prior)}, key
 
 
 # ── Ecopetrol: the Spanish faces ──────────────────────────────────────────────────────────────────
@@ -211,10 +305,63 @@ def test_the_spanish_cash_flow_totals_bind_their_lines():
             assert shown[key] == pytest.approx(printed), (period, key)
 
 
-@pytest.mark.parametrize("set_name", ["indas", "icon", "usgaap"])
+def test_the_spanish_working_capital_rows_bind_their_own_lines():
+    # Review P2, p14: under 'Cambios netos en operación con activos y pasivos:' the seven
+    # working-capital movements bind the section's specific lines, not Other Non-Cash Adjs. The
+    # non-cash adjustments other than tax and depreciation add to 8,871 / 6,782, and the operating
+    # total is still its formula, 33,342 / 45,127.
+    got, _logs, doc = _shown("hk", "c_ecopetrol_cash_flow")
+    for caption, key in (
+            ("Cuentas comerciales y otras cuentas por cobrar", "cf_oper_indirect__chg_in_trade_receivables"),
+            ("Inventarios", "cf_oper_indirect__chg_in_inventories"),
+            ("Cuentas comerciales y otras cuentas por pagar", "cf_oper_indirect__chg_in_trade_payables"),
+            ("Activos y pasivos por impuestos corrientes", "cf_oper_indirect__chg_in_taxes_payable"),
+            ("Provisiones corrientes por beneficios a empleados",
+             "cf_oper_indirect__chg_in_other_current_liab"),
+            ("Provisiones y contingencias", "cf_oper_indirect__chg_in_provisions"),
+            ("Otros activos y pasivos", "cf_oper_indirect__chg_in_other_wkng_capital_items")):
+        assert _row(doc, caption).canonical_key == key, caption
+    # The non-cash expense above the banner stays an adjustment to profit.
+    assert _row(doc, "Gasto por provisiones y contingencias").canonical_key == \
+        "cf_oper_indirect__other_non_cash_adjs_oper"
+    for period, (other, receivables, payables, cfo) in (("current", (8871, 296, -1290, 33342)),
+                                                        ("prior", (6782, 9052, -1275, 45127))):
+        shown, calc = got[period]
+        assert shown["cf_oper_indirect__other_non_cash_adjs_oper"] == pytest.approx(other)
+        assert shown["cf_oper_indirect__chg_in_trade_receivables"] == pytest.approx(receivables)
+        assert shown["cf_oper_indirect__chg_in_trade_payables"] == pytest.approx(payables)
+        assert calc["cf_oper_indirect__cash_flows_oper_activ_indirect"].complete
+        assert shown["cf_oper_indirect__cash_flows_oper_activ_indirect"] == pytest.approx(cfo)
+
+
+def _add_block_rows(doc, costs) -> set[str]:
+    """The captions of the rows printed inside an "Add:" block, read off the page as printed (lead
+    "Add:", up to the numbered "III." line), that the set binds to a cost-magnitude line."""
+    import re
+
+    inside, out = False, set()
+    for li in sorted(doc.line_items, key=lambda li: li.ordinal):
+        label = li.source_label or ""
+        if re.match(r"^\W*(?:[IVX]+\s*\.|less\s*:)", label, re.IGNORECASE):
+            inside = False
+        if re.match(r"^\W*add\s*:", label, re.IGNORECASE):
+            inside = True
+        if inside and li.canonical_key in costs:
+            out.add(label)
+    return out
+
+
+def _flagged(doc) -> set[str]:
+    return {li.source_label for li in doc.line_items
+            if any(PRINTED_SIGNED_FLAG in ev.confidence.flags for ev in li.values.values())}
+
+
+@pytest.mark.parametrize("set_name", ["hk", "indas", "icon", "usgaap"])
 def test_the_add_block_reads_only_the_active_sets_cost_magnitudes(set_name):
     # On every template the marker is read off the active template's own `cost_magnitude_children`,
-    # never a key list: a set that spends no cost by its magnitude marks nothing.
+    # never a key list: exactly the Add-block rows the set binds to one of them are marked, and a
+    # set that spends no cost by its magnitude (US GAAP) marks nothing. On the HK set that is the
+    # p81 'Credit impairment loss' row alone ('Selling expenses' is above the block).
     from tests.test_code_fixes_hold_on_every_template import _template
 
     from app.stages.normalize import _cost_magnitude_keys
@@ -224,6 +371,95 @@ def test_the_add_block_reads_only_the_active_sets_cost_magnitudes(set_name):
 
     costs = _cost_magnitude_keys(_Ctx())
     doc, _logs = _run(set_name, "r3c_moutai_consolidated_income_statement", normalise=True)
-    for li in doc.line_items:
-        if any(PRINTED_SIGNED_FLAG in ev.confidence.flags for ev in li.values.values()):
-            assert li.canonical_key in costs
+    assert _flagged(doc) == _add_block_rows(doc, costs)
+    if set_name == "hk":
+        assert _flagged(doc) == {"Credit impairment loss"}
+    if not costs:
+        assert _flagged(doc) == set()
+
+
+# ── Review R1 / R2: the "Add:" block across a page break, and past a "Net ..." row ─────────────────
+
+def _pages_shown(set_name: str, *names: str):
+    from app.api.routes.extractions import _serialize_rows
+    from app.services.working_view import build_working_view
+    from tests.test_code_fixes_hold_on_every_template import _set, _template
+
+    doc, logs = _run(set_name, *names, normalise=True)
+    rows = _serialize_rows(doc, build_working_view(_set(set_name)))
+    basis = next(v["basis"] for r in rows for v in r["values"])
+    return {period: rollups.evaluate_rows(_template(set_name), rows, basis, period)
+            for period in ("current", "prior")}, logs, doc
+
+
+def _variant(tmp_path, monkeypatch, name: str, pages: list[list]) -> list[str]:
+    """The real page's words as given, one fixture per page, read from a folder of their own."""
+    import json
+
+    import tests.b2_page as b2_page
+
+    source = json.loads((b2_page.FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    names = []
+    for i, words in enumerate(pages):
+        (tmp_path / f"{name}__{i}.json").write_text(json.dumps(dict(source, words=words)),
+                                                    encoding="utf-8")
+        names.append(f"{name}__{i}")
+    monkeypatch.setattr(b2_page, "FIXTURES", tmp_path)
+    return names
+
+
+def test_a_page_break_inside_the_add_block_does_not_close_it():
+    # 河钢股份 000709 2024, consolidated income statement: 加：其他收益 541,118,945.69 and 投资收益 are
+    # printed at the foot of page index 85, and 信用减值损失 27,075,719.69 / -85,480,110.92 and
+    # 资产减值损失 at the top of page index 86. The block runs on to them.
+    doc, logs = _run("hk", "fix_hesteel_income_statement_page1",
+                     "fix_hesteel_income_statement_page2", normalise=True)
+    assert _flagged(doc) == {"信用减值损失（损失以“-”号填列）", "资产减值损失（损失以“-”号填列）"}
+    assert any("row_printed_signed_in_an_add_block page=1" in line for line in logs)
+
+
+def _moutai_bad_debt(calc):
+    return _component(calc["is_pl__net_operating_profit"], "is_pl__bad_debt_expense")
+
+
+def test_the_english_add_block_split_across_two_pages_still_adds_the_reversal(tmp_path,
+                                                                              monkeypatch):
+    # Review R1: the real p81 face, broken into two pages before 'Investment income (or less:
+    # losses)', as 000709's face breaks. The 2025 reversal 17,234,379.37 still adds.
+    from tests.b2_page import fixture
+
+    words = fixture("r3c_moutai_consolidated_income_statement")["words"]
+    at = next(i for i in range(len(words))
+              if [w[0] for w in words[i:i + 2]] == ["Investment", "income"])
+    names = _variant(tmp_path, monkeypatch, "r3c_moutai_consolidated_income_statement",
+                     [words[:at], words[at:]])
+    got, _logs, doc = _pages_shown("hk", *names)
+    assert _flagged(doc) == {"Credit impairment loss"}
+    for period, printed in (("current", 17234379.37), ("prior", -23248436.03)):
+        part = _moutai_bad_debt(got[period])
+        assert not part.as_magnitude
+        assert part.contribution == pytest.approx(printed)
+
+
+def test_a_net_caption_inside_the_add_block_does_not_close_it(tmp_path, monkeypatch):
+    # Review R2: the real p81 face with its fair-value row captioned as a translation may print it,
+    # 'Net gains from fair value changes (or less: losses)' 76,162,597.66 / 60,980,724.35 — above
+    # the credit-impairment row, as 净敞口套期收益 'Net exposure hedging gains' is on every CAS face.
+    import json
+
+    from tests.b2_page import fixture
+
+    words = json.loads(json.dumps(fixture("r3c_moutai_consolidated_income_statement")["words"]))
+    old = ["Gains", "on", "changes", "in", "fair", "value"]
+    at = next(i for i in range(len(words)) if [w[0] for w in words[i:i + len(old)]] == old)
+    for j, text in enumerate(["Net", "gains", "from", "fair", "value", "changes"]):
+        words[at + j][0] = text
+    names = _variant(tmp_path, monkeypatch, "r3c_moutai_consolidated_income_statement", [words])
+    got, _logs, doc = _pages_shown("hk", *names)
+    assert any((li.source_label or "").startswith("Net gains from fair value changes")
+               for li in doc.line_items)
+    assert "Credit impairment loss" in _flagged(doc)
+    for period, printed in (("current", 17234379.37), ("prior", -23248436.03)):
+        part = _moutai_bad_debt(got[period])
+        assert not part.as_magnitude
+        assert part.contribution == pytest.approx(printed)

@@ -15659,6 +15659,9 @@
      "Decrease/(increase) in trade and other receivables",
      "Increase in trade and other receivables",
      "Decrease in trade and other receivables"
+    ],
+    "es": [
+     "Cuentas comerciales y otras cuentas por cobrar"
     ]
    }
   },
@@ -15739,6 +15742,9 @@
      "(Increase)/decrease in inventories",
      "Increase in inventories",
      "Decrease in inventories"
+    ],
+    "es": [
+     "Inventarios"
     ]
    }
   },
@@ -15891,6 +15897,9 @@
      "Increase in trade and other payables",
      "Increase/(decrease) in trade and other payables",
      "(Decrease)/increase in trade and other payables"
+    ],
+    "es": [
+     "Cuentas comerciales y otras cuentas por pagar"
     ]
    }
   },
@@ -15926,6 +15935,9 @@
     "en": [
      "Chg in Provisions",
      "Increase/Decrease/Change in Provisions"
+    ],
+    "es": [
+     "Provisiones y contingencias"
     ]
    }
   },
@@ -16010,6 +16022,9 @@
      "Increase/Decrease/Changes in customer advances",
      "Increase/Decrease/Change in",
      "payable"
+    ],
+    "es": [
+     "Provisiones corrientes por beneficios a empleados"
     ]
    }
   },
@@ -16045,6 +16060,9 @@
     "en": [
      "Chg in Other Wkng Capital Items",
      "Increase/Decrease/Change in Other Working Capital Items"
+    ],
+    "es": [
+     "Otros activos y pasivos"
     ]
    }
   },
@@ -16078,6 +16096,9 @@
    "aliases_i18n": {
     "en": [
      "Chg in Taxes Payable"
+    ],
+    "es": [
+     "Activos y pasivos por impuestos corrientes"
     ]
    }
   },

@@ -14628,6 +14628,9 @@
     ],
     "zh": [
      "经营性应收项目的减少"
+    ],
+    "es": [
+     "Cuentas comerciales y otras cuentas por cobrar"
     ]
    },
    "keyword_hints": [
@@ -14687,6 +14690,9 @@
     ],
     "zh": [
      "存货的减少"
+    ],
+    "es": [
+     "Inventarios"
     ]
    },
    "keyword_hints": [
@@ -14794,6 +14800,9 @@
     ],
     "zh": [
      "经营性应付项目的增加"
+    ],
+    "es": [
+     "Cuentas comerciales y otras cuentas por pagar"
     ]
    },
    "keyword_hints": [
@@ -14817,6 +14826,9 @@
     "en": [
      "Chg in Provisions",
      "Increase/Decrease/Change in Provisions"
+    ],
+    "es": [
+     "Provisiones y contingencias"
     ]
    },
    "keyword_hints": [
@@ -14877,6 +14889,9 @@
      "Increase/Decrease/Changes in customer advances",
      "Increase/Decrease/Change in",
      "payable"
+    ],
+    "es": [
+     "Provisiones corrientes por beneficios a empleados"
     ]
    },
    "keyword_hints": [
@@ -14900,6 +14915,9 @@
     "en": [
      "Chg in Other Wkng Capital Items",
      "Increase/Decrease/Change in Other Working Capital Items"
+    ],
+    "es": [
+     "Otros activos y pasivos"
     ]
    },
    "keyword_hints": [
@@ -14921,6 +14939,9 @@
    "aliases_i18n": {
     "en": [
      "Chg in Taxes Payable"
+    ],
+    "es": [
+     "Activos y pasivos por impuestos corrientes"
     ]
    },
    "keyword_hints": [
@@ -22432,7 +22453,7 @@
     "note_title_any": [],
     "row_caption_any": [
      "^\\s*(?:其中\\s*[:：]?\\s*)?(?:其他业务|其他業務)(?:收入)?\\s*$",
-     "^\\s*(?:including\\s*:\\s*)?other\\s+business(?:es)?(?:\\s+(?:revenue|income))?\\s*$"
+     "^\\s*(?:including\\s*:\\s*)?other\\s+business(?:\\s+(?:revenue|income))?\\s*$"
     ],
     "row_caption_none": [
      "^\\s*(?:合计|合計|小计|小計|总计|總計|subtotal|total)",
@@ -22444,8 +22465,7 @@
     "note_terms": [
      "营业收入",
      "營業收入",
-     "operating revenue",
-     "revenue"
+     "operating revenue"
     ],
     "row_terms": [],
     "row_terms_none": []

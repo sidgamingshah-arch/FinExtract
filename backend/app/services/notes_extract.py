@@ -353,6 +353,55 @@ def chapter_ordinal(numeral: str) -> int | None:
 # computing a consolidated figure can decline a company-only note instead of summing across bases.
 _COMPANY_CHAPTER = re.compile(r"母公司")
 
+# …AND ITS ENGLISH PRINTING. An English translation of a CSRC filing numbers its chapters with
+# Roman numerals and translates 十九、母公司财务报表主要项目注释 as, on Kweichow Moutai 2025 (p186),
+# "XVIII. Notes to the main items of the parent Company's financial statements" — the parent
+# company's notes 1-5 follow, then "XIX. Supplementary information". Read as chapters, those
+# headings would re-number every note of an English filing (its face cites bare "44"), so they set
+# the BASIS only: the notes printed after a Roman-numeral heading that names the parent company's
+# financial statements are the company's, up to the next Roman-numeral heading of a HIGHER number
+# (a note's own "I. Original book value" restarts at I and does not close it).
+_ROMAN_CHAPTER_HEADING = re.compile(r"^\s*(?P<ch>[IVXL]{1,7})\s*\.\s+(?P<title>[A-Za-z].{0,150})$")
+_COMPANY_CHAPTER_EN = re.compile(
+    r"\bparent\s+company(?:['’]s)?\s+(?:\w+\s+){0,2}financial\s+statements\b"
+    r"|\bfinancial\s+statements\s+of\s+the\s+parent\s+company\b", re.IGNORECASE)
+_ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50}
+
+
+def roman_ordinal(numeral: str) -> int | None:
+    """A Roman numeral as an integer — "XVIII" -> 18 — or None if it is not a well-formed one."""
+    total, prev = 0, 0
+    for ch in reversed(numeral.upper()):
+        value = _ROMAN.get(ch)
+        if value is None:
+            return None
+        total = total - value if value < prev else total + value
+        prev = max(prev, value)
+    return total if total > 0 and _to_roman(total) == numeral.upper() else None
+
+
+def _to_roman(n: int) -> str:
+    out = ""
+    for value, mark in ((50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        while n >= value:
+            out, n = out + mark, n - value
+    return out
+
+
+def company_chapter_step(row: list[Word], open_ordinal: int) -> int:
+    """The English company chapter in force after this row: the ordinal of the open
+    "XVIII. Notes to the ... parent Company's financial statements" chapter, or 0 when none is."""
+    text = " ".join(w.text for w in row).strip()
+    match = _ROMAN_CHAPTER_HEADING.match(text)
+    if match is None:
+        return open_ordinal
+    ordinal = roman_ordinal(match.group("ch"))
+    if ordinal is None:
+        return open_ordinal
+    if _COMPANY_CHAPTER_EN.search(match.group("title")):
+        return ordinal
+    return 0 if open_ordinal and ordinal > open_ordinal else open_ordinal
+
 
 def read_chapter(rows: list[list[Word]], seen: int) -> tuple[str, int, str] | None:
     """The last top-level chapter heading on this page, as ``(numeral, ordinal, title)``, or None.
@@ -1739,9 +1788,19 @@ def extract_note_tables(words: list[Word], *, page_index: int, document_id: str 
     remembers = chapter is not None and len(chapter) > 3
     if remembers and open_note is None and page_start[0]:
         open_note = chapter[3]
+    # THE ENGLISH COMPANY CHAPTER (`company_chapter_step`), carried in the chapter cell's fifth
+    # place by a caller that passes one (`pdf_extract` does). Each section takes the state in
+    # force on the row it starts on.
+    company_en = int(chapter[4] or 0) if chapter is not None and len(chapter) > 4 else 0
+    stamped = 0
     i = 0
     while i < len(rows):
         row = rows[i]
+        for sec in sections[stamped:]:
+            sec.setdefault("company_en", company_en)
+        stamped = len(sections)
+        if chapter is not None and len(chapter) > 4 and not _scan_row(row)[2]:
+            company_en = company_chapter_step(row, company_en)
         # A CHAPTER HEADING ENDS THE OPEN NOTE AND OPENS ONE OF ITS OWN. A note cannot run on into
         # the next chapter, and the heading row used to reach the `words.extend` arm below and be
         # folded into whatever note was open — its text, and every row after it until the next note
@@ -1885,6 +1944,10 @@ def extract_note_tables(words: list[Word], *, page_index: int, document_id: str 
         i += 1
     if remembers:
         chapter[3] = open_note
+    for sec in sections[stamped:]:
+        sec.setdefault("company_en", company_en)
+    if chapter is not None and len(chapter) > 4:
+        chapter[4] = company_en
 
     tables: list[NotesTable] = []
     # The printed-column header the previous section was named by, and which note it belonged to.
@@ -1961,8 +2024,8 @@ def extract_note_tables(words: list[Word], *, page_index: int, document_id: str 
         # and the concepts these notes state are the same ones the group's notes state. A carried
         # note's own basis wins, for the reason given where it is carried.
         chapter_basis = (Basis.STANDALONE
-                         if sec_chapter_title and _COMPANY_CHAPTER.search(sec_chapter_title)
-                         else None)
+                         if (sec_chapter_title and _COMPANY_CHAPTER.search(sec_chapter_title))
+                         or sec.get("company_en") else None)
         sec_basis = sec["basis"] if "basis" in sec else chapter_basis
         # WHY, recorded beside it (`NotesTable.basis_from`): a continued note is explicit when
         # the note it continues was; a basis carried from the face's default stays a default.

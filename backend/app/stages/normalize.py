@@ -2440,6 +2440,11 @@ def orient_deducted_cash_flow_blocks(doc: DocumentModel, ctx: PipelineContext) -
 _ADD_BLOCK_LEAD = re.compile(r"^\W*(?:add|plus)\s*[:：]|^\W*加\s*[:：]", re.IGNORECASE)
 _LESS_BLOCK_LEAD = re.compile(r"^\W*(?:less|deduct)\s*[:：]|^\W*减\s*[:：]", re.IGNORECASE)
 _NUMBERED_FACE_LINE = re.compile(r"^\s*(?:[IVX]{1,5}\s*\.|[一二三四五六七八九十]+\s*[、.])")
+# The printed total an "Add:" block closes on, by its caption: "Total ..." or "Subtotal ...", never
+# "Net ...". A CAS face prints 'Net exposure hedging gains' (净敞口套期收益) INSIDE the block, and an
+# English translation may open its fair-value row on "Net gains ..." too (review R2).
+_ADD_BLOCK_TOTAL_CAPTION = re.compile(
+    r"^\W*(?:(?:[ivxlc]{1,5}|[a-h])(?:\s*[.)]\s*|\s+))?(?:total|sub-?\s*total)\b", re.IGNORECASE)
 
 
 def mark_rows_printed_signed_in_an_add_block(doc: DocumentModel, ctx: PipelineContext) -> int:
@@ -2457,11 +2462,20 @@ def mark_rows_printed_signed_in_an_add_block(doc: DocumentModel, ctx: PipelineCo
 
     THE LAYOUT DECIDES, never a printed total. On an income statement face, a row whose caption
     opens on "Add:" (加：) opens the block, and the block holds the rows after it up to a row that
-    opens on "Less:" (减：), a numbered line or a printed total (`_reads_as_block_total`). The
-    figures, as printed, of the rows in it bound to a line the template spends as a cost
-    magnitude are marked `rollups.PRINTED_SIGNED_FLAG`: the formulas then follow the printed sign
-    for them, as they do for a caption that carries the note. A figure a sign rule already turned
-    (`sign_normalised`) is not printed as it stands, and is left alone.
+    opens on "Less:" (减：), a numbered line or a printed total (its role, or a caption opening on
+    "Total" / "Subtotal": `_ADD_BLOCK_TOTAL_CAPTION`). A caption opening on "Net" does NOT close
+    it: the CAS order prints 净敞口套期收益 'Net exposure hedging gains' and the fair-value gains
+    inside the block, above the impairment rows. The figures, as printed, of the rows in it bound
+    to a line the template spends as a cost magnitude are marked `rollups.PRINTED_SIGNED_FLAG`:
+    the formulas then follow the printed sign for them, as they do for a caption that carries the
+    note. A figure a sign rule already turned (`sign_normalised`) is not printed as it stands, and
+    is left alone.
+
+    A PAGE BREAK DOES NOT CLOSE THE BLOCK. 河钢股份 000709's consolidated income statement prints
+    加：其他收益 at the foot of one page and 信用减值损失 at the top of the next. The block runs on
+    from the last row of a page to the first row of the NEXT page of the same statement, while
+    the rows carry the same bases; a page that is not the next one, or a row of another basis,
+    closes it.
     """
     from app.services.rollups import PRINTED_SIGNED_FLAG
 
@@ -2469,31 +2483,57 @@ def mark_rows_printed_signed_in_an_add_block(doc: DocumentModel, ctx: PipelineCo
     if not costs:
         return 0
     marked = 0
-    for (page, _stmt), rows in _face_pages(doc, ("profit_and_loss",)).items():
+    by_statement: dict = {}
+    for (page, stmt), rows in _face_pages(doc, ("profit_and_loss",)).items():
+        by_statement.setdefault(stmt, []).append((page, rows))
+    for pages in by_statement.values():
         open_block = False
-        for li in rows:
-            label = li.source_label or ""
-            if (_LESS_BLOCK_LEAD.match(label) or _NUMBERED_FACE_LINE.match(label)
-                    or _reads_as_block_total(li)):
+        last_page, last_bases = None, None
+        for page, rows in sorted(pages, key=lambda pr: pr[0]):
+            if last_page is not None and page != last_page + 1:
                 open_block = False
-            if _ADD_BLOCK_LEAD.match(label):
-                open_block = True
-            if not open_block or li.canonical_key not in costs:
-                continue
-            turned = 0
-            for ev in _slots(li).values():
-                if ev.sign_normalised or ev.value_raw is None or ev.value != ev.value_raw:
+            last_page = page
+            for li in rows:
+                self_bases = {basis for basis, _period in _slots(li)}
+                if self_bases and last_bases is not None and self_bases != last_bases:
+                    open_block = False
+                if self_bases:
+                    last_bases = self_bases
+                open_block = _add_block_step(li, open_block)
+                if not open_block or li.canonical_key not in costs:
                     continue
-                if PRINTED_SIGNED_FLAG not in ev.confidence.flags:
-                    ev.confidence.flags.append(PRINTED_SIGNED_FLAG)
-                    turned += 1
-            if turned:
-                marked += turned
-                if PRINTED_SIGNED_FLAG not in li.confidence.flags:
-                    li.confidence.flags.append(PRINTED_SIGNED_FLAG)
-                ctx.log(f"normalize:row_printed_signed_in_an_add_block page={page} "
-                        f"{label[:40]!r} -> {li.canonical_key}")
+                marked += _mark_printed_signed(li, PRINTED_SIGNED_FLAG, ctx, page)
     return marked
+
+
+def _add_block_step(li, open_block: bool) -> bool:
+    """Whether the "Add:" block is open AT this row: a Less:/减： lead, a numbered face line or a
+    printed total closes it, and an Add:/加： lead opens it."""
+    label = li.source_label or ""
+    if (_LESS_BLOCK_LEAD.match(label) or _NUMBERED_FACE_LINE.match(label)
+            or li.role in (LineRole.SUBTOTAL, LineRole.TOTAL)
+            or _ADD_BLOCK_TOTAL_CAPTION.match(label)):
+        open_block = False
+    if _ADD_BLOCK_LEAD.match(label):
+        open_block = True
+    return open_block
+
+
+def _mark_printed_signed(li, flag: str, ctx, page) -> int:
+    """Mark the row's figures as printed (those no sign rule turned) printed signed."""
+    turned = 0
+    for ev in _slots(li).values():
+        if ev.sign_normalised or ev.value_raw is None or ev.value != ev.value_raw:
+            continue
+        if flag not in ev.confidence.flags:
+            ev.confidence.flags.append(flag)
+            turned += 1
+    if turned:
+        if flag not in li.confidence.flags:
+            li.confidence.flags.append(flag)
+        ctx.log(f"normalize:row_printed_signed_in_an_add_block page={page} "
+                f"{(li.source_label or '')[:40]!r} -> {li.canonical_key}")
+    return turned
 
 
 # A ROW'S PRINTED LIST NUMBER: '(1) Depreciation', '(13) Increase/(Decrease) in ...', '1. ...', '1) ...'.

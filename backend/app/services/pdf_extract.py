@@ -1200,8 +1200,10 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
     # is printed once at its start, so a filing that puts a face page or a signature page inside
     # its notes would lose every chapter after it. There is nothing to reset TO either: the
     # chapter only ever advances.
-    # The fourth cell is the last note number read in the chapter — see `extract_note_tables`.
-    notes_chapter: list = [None, 0, "", None]
+    # The fourth cell is the last note number read in the chapter — see `extract_note_tables`;
+    # the fifth, the English company chapter open (its Roman ordinal, or 0) —
+    # `notes_extract.company_chapter_step`.
+    notes_chapter: list = [None, 0, "", None, 0]
     # ONE EXCEPTION: THE STATEMENTS OPEN THE NOTES' OWN NUMBERING. A chapter read BEFORE the
     # financial statements is the report's front matter or governance section, not the notes, and
     # its numerals must not gate the notes' (the strictly-increasing rule refuses any chapter not
@@ -1335,7 +1337,7 @@ def extract_pdf(data: bytes, doc, ctx: PipelineContext, *, scope=None,
             if notes_chapter[0]:
                 ctx.log(f"extract:page={ps.index}:statements_open_notes_numbering"
                         f"(forgot_chapter={notes_chapter[0]}、{notes_chapter[2]})")
-                notes_chapter[:] = [None, 0, "", None]
+                notes_chapter[:] = [None, 0, "", None, 0]
                 # Nor does a section open before the statements continue into them.
                 notes_carry, notes_grid, notes_group, notes_header = None, None, None, None
                 # What those chapters numbered keeps its number, out of the notes' namespace: with
