@@ -13857,7 +13857,7 @@
    ],
    "regex_hints": [
     "^Total\\s+Income\\s+Tax$",
-    "^(?:less )?(?:total )?(?:zakat and )?(?:(?:income|corporate) )?tax(?:es|ation)?(?: on (?:income|profits?)(?: and (?:income|profits?))?)?(?: (?:expenses?|charges?|credits?|benefits?|income|reversal))*(?: net)?(?: for the (?:year|period))?$",
+    "^(?:less )?(?:total )?(?:zakat and )?(?:(?:income|corporate) )?tax(?:es|ation)?(?: and zakat)?(?: on (?:income|profits?)(?: and (?:income|profits?))?)?(?: (?:expenses?|charges?|credits?|benefits?|income|reversal))*(?: net)?(?: for the (?:year|period))?$",
     "^provision for (?:benefit from )?income tax(?:es)?$"
    ],
    "include": [

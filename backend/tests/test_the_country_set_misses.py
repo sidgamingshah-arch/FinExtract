@@ -125,6 +125,15 @@ def test_the_letter_is_not_part_of_the_name():
     assert normalize_label("(a) Property, plant and equipment") == "a property plant and equipment"
 
 
+# ── the tax charge captioned 'Income taxes and zakat' ─────────────────────────────────────────────
+
+def test_income_taxes_and_zakat_is_the_tax_charge():
+    # Saudi Aramco 2025 (sheet 12): 'Income taxes and zakat' (352,650) / (383,588).
+    doc, _ = _run("d_aramco_2025_income_statement")
+    assert [li.canonical_key for li in doc.line_items
+            if li.source_label == "Income taxes and zakat"] == ["is_pl__total_income_tax"]
+
+
 # ── the operating total captioned as cash available and retained ─────────────────────────────────
 
 def test_cash_available_and_retained_from_operating_activities_is_the_operating_total():
