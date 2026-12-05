@@ -5226,6 +5226,7 @@ _FOLIO_HEAD = 0.1
 # y 0.11. Past the edge's tenth, the folio was the balance sheet's first figure, the Group | Company
 # band below it was never read, and every column was filed as the Company's.
 _TEXT_TOP: ContextVar[float] = ContextVar("text_top", default=0.0)
+_TOP_MARGIN = 0.06
 # A folio stands apart from the running header it is printed with — farther than words are spaced
 # (BHP's "128" is 0.028 of the width from "BHP", Eni's "284" 0.019 from "ENI"), and a numbered
 # section title is not ("1 Consolidated Financial Statements": 0.005).
@@ -10263,7 +10264,10 @@ def build_line_items(words: list[Word], **kwargs) -> tuple[list[LineItem], int]:
     token = _EQUITY_DATE_CAPTIONS.set(equity)
     chrome_token = _CHROME_WORDS.set(_chrome_word_set(kwargs.get("page_chrome")))
     index_token = _PAGE_INDEX.set(kwargs.get("page_index"))
-    top_token = _TEXT_TOP.set(min((w.bbox.y0 for w in words if (w.text or "").strip()), default=0.0))
+    # Only a page whose text starts in the sheet's own top margin (a running head or navigation band
+    # set above the page's header) moves its head down; any other page keeps the edge's tenth.
+    _top = min((w.bbox.y0 for w in words if (w.text or "").strip()), default=0.0)
+    top_token = _TEXT_TOP.set(_top if _top < _TOP_MARGIN else 0.0)
     try:
         blocks = (_equity_entity_blocks(words, kwargs.get("number_format"),
                                         kwargs.get("page_fold", DETECT_FOLD))
