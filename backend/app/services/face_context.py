@@ -607,15 +607,33 @@ _ATTRIBUTION_ROW = re.compile(
 _COMPREHENSIVE_TOTAL = re.compile(
     r"(?i)total\s+comprehensive\s+(?:income|expense|loss)|綜合收益總額|综合收益总额|全面收益總額"
     r"|全面收益总额|全面收入總額|綜合收入總額")
+# fix-all r4 lane D — …AND THE BOTTOM LINE NAMED AS NET INCOME OR AS THE PROFIT AFTER TAX. MediaTek
+# 2025 (sheet 9) heads its profit split "Net income for the periods attributable to :" and prints
+# the total comprehensive income above it; the banner named no total of either kind, so the nearest
+# total, the comprehensive one, named the split, and 'Non-controlling interests' 798,320 / 754,045
+# was refused as a share of comprehensive income. OMV ("Net income for the year"), ICL ("Net
+# income"), LATAM ("NET INCOME FOR THE YEAR") and BHP ("Profit after taxation") print the same.
 _PROFIT_TOTAL = re.compile(
     r"(?i)\b(?:profit|loss|earnings)(?:\s*/\s*\(?(?:loss|profit)\)?)?\s+for\s+the\s+(?:year|period)"
-    r"|^\W*net\s+(?:profit|loss)\b|年度溢利|年內溢利|期內溢利|年度虧損|年內虧損|本年度溢利"
+    r"|^\W*net\s+(?:profit|loss|income|earnings)\b"
+    r"|^\W*(?:profit|loss|earnings)(?:\s*/\s*\(?(?:loss|profit)\)?)?\s+after\s+(?:income\s+)?tax"
+    r"|年度溢利|年內溢利|期內溢利|年度虧損|年內虧損|本年度溢利"
     r"|净利润|淨利潤|净亏损|淨虧損")
 # A caption that already names which total it is a share of — and earnings per share.
 _NAMES_ITS_TOTAL = re.compile(
     r"(?i)profit|loss|comprehensive|earnings|per\s+share|损益|損益|利润|利潤|溢利|虧損|亏损"
     r"|综合收益|綜合收益|全面收益|每股")
 _ATTRIBUTABLE = re.compile(r"(?i)attributable|ownership|應佔|应占|归属|歸屬|所有权|所有權")
+
+
+# THE OWNERS' SHARE OF AN ATTRIBUTION, named as such: "Owners of the Company", "thereof attributable to
+# stockholders of the parent", 归属于母公司股东的净利润. A set with no owners' line of its own (Hong Kong:
+# the owners' profit is a formula) reads an attribution's pairs by it — see
+# `map_ontology.MapOntologyStage._one_share_per_attribution`.
+OWNERS_SHARE_ROW = re.compile(
+    r"(?i)owners?\s+of\s+the\s+(?:company|parent)|equity\s+holders\s+of\s+the"
+    r"|(?:share|stock)holders\s+of\s+the\s+(?:company|parent)"
+    r"|母公司股东|母公司股東|母公司所有者|母公司擁有人|母公司拥有人|本公司擁有人|本公司拥有人")
 
 
 def _total_kind(caption: str) -> str:

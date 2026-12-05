@@ -14074,7 +14074,9 @@
     "Minority Interests(PL)"
    ],
    "regex_hints": [
-    "^Minority\\s+Interests\\(PL\\)$"
+    "^Minority\\s+Interests\\(PL\\)$",
+    "^(?:thereof |of which |[a-z] )?(?:(?:net )?(?:profit|income|loss|earnings|result)s?(?: loss)? )?(?:attributable to )?(?:the )?(?:other )?non ?controlling (?:interests?|shareholders?)(?: in subsidiaries)?$",
+    "^(?:thereof |of which )?(?:attributable to )?(?:the )?(?:holders of )?(?:perpetual (?:capital )?securities|hybrid (?:capital|bonds?|notes?))(?: holders| owners)?$"
    ],
    "include": [
     "Amounts or disclosures explicitly reported for Minority Interests(PL) in Income Statement / is_pl."
@@ -14127,7 +14129,7 @@
     "flip_if_label_matches": [
      "少数股东损益",
      "少數股東損益",
-     "non-controlling interests?",
+     "non[-–—\\s]?controlling interests?",
      "minority interests?",
      "非控股權益",
      "非控股权益",
@@ -14138,7 +14140,9 @@
      "holders of perpetual (?:capital )?securities",
      "minority shareholders?",
      "participaci[oó]n no controladora",
-     "participaciones no controladoras"
+     "participaciones no controladoras",
+     "perpetual (?:capital )?securities holders",
+     "hybrid (?:capital|bonds?|notes?) (?:owners|holders)"
     ]
    }
   },

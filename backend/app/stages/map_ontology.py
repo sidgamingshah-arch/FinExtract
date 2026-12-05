@@ -40,6 +40,7 @@ from app.core.models.enums import (AllocationStatus, Basis, LineRole, MappingMet
                                    PrintedIn)
 from app.core.models.line_item import ExtractedValue, LineItem
 from app.core.stage import PipelineContext
+from app.services.face_context import OWNERS_SHARE_ROW
 from app.services.buckets import statement_resolver
 from app.services import line_item_notes, line_item_routes
 from app.services.caption_shape import prose_reasons
@@ -2733,8 +2734,15 @@ class MapOntologyStage:
                        and (li.canonical_key == "sub__total_comprehensive_income"
                             or _TCI_ROW.match(normalize_label(li.source_label or "")))]
                 # …or the other share's row printed after the first: the next attribution opens.
+                # fix-all r4 lane D — A SET WITH NO OWNERS' LINE (Hong Kong: the owners' profit is
+                # the formula's) reads the other share by the owners' CAPTION. HCLTech 2025-26
+                # (sheets 374-375) prints three pairs under the total comprehensive income, the
+                # profit's, the OCI's and the total comprehensive income's, and on the Hong Kong set
+                # all three 'Non-controlling interest' rows (10, 4, 14) bound its one line.
                 paired = [li for li in face if basis in _bases_of(li) and li.ordinal > first.ordinal
-                          and li.canonical_key in other]
+                          and (li.canonical_key in other
+                               or (not other and li.canonical_key not in share_keys
+                                   and OWNERS_SHARE_ROW.search(li.source_label or "")))]
                 cuts = [c for c in (tci[0].ordinal if tci else None,
                                     paired[0].ordinal if paired else None) if c is not None]
                 cut = min(cuts) if cuts else None

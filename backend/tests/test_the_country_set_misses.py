@@ -1,0 +1,62 @@
+"""The 50-country set's misses (fix-all round 4, lane D).
+
+Every page here is a real page of a filing in the 50-country set, cut as the product's own word reader
+reads it (tests/fixtures/b2/*.json), and run through the shipped Hong Kong line-item set's mapping,
+residual and normalising stages. Each test names the filing, the sheet and the printed figure.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+
+from tests.test_face_line_binding_and_sign_orientation import _run
+
+NCI = "is_pl__minority_interests_pl"
+
+
+def _bound(doc, key):
+    return sorted((li for li in doc.line_items if li.canonical_key == key), key=lambda li: li.ordinal)
+
+
+def _figures(li) -> list[Decimal]:
+    return [ev.value for ev in li.values.values()]
+
+
+# ── the non-controlling interests' share of the profit ───────────────────────────────────────────
+
+def test_the_share_of_profit_is_read_whatever_its_caption_says_around_the_owners():
+    # OMV 2025 (sheets 373-374): 'thereof attributable to hybrid capital owners' 60 / 64 and
+    # 'thereof attributable to non-controlling interests' 443 / 571 under 'Net income for the year'
+    # 1,520 / 2,024; the owners' 1,017 / 1,389 is the profit less both. The same captions under the
+    # total comprehensive income (sheet 374) are its shares, not the profit's.
+    doc, _ = _run("s4_omv_income_statement", "s4_omv_oci")
+    rows = _bound(doc, NCI)
+    assert [li.source_label for li in rows] == ["thereof attributable to hybrid capital owners",
+                                                "thereof attributable to non-controlling interests"]
+    assert [_figures(li) for li in rows] == [[Decimal(-60), Decimal(-64)],
+                                             [Decimal(-443), Decimal(-571)]]
+
+
+def test_a_profit_split_headed_net_income_is_the_profits():
+    # MediaTek 2025 (sheet 9) heads the split 'Net income for the periods attributable to :' and
+    # prints the total comprehensive income above it: 'Non-controlling interests' 798,320 / 754,045
+    # is the profit's share, the 793,242 / 780,663 below the comprehensive income's.
+    doc, _ = _run("s5_mediatek_income_statement")
+    assert [_figures(li) for li in _bound(doc, NCI)] == [[Decimal(-798320), Decimal(-754045)]]
+
+
+def test_the_variant_captions_of_the_share():
+    # Nestle 2025 'of which attributable to non-controlling interests' 221 / 290; Lucky Cement 2026
+    # (sheet 288) 'Non–controlling interest' printed with an en dash, 7,414,072 / 7,542,230.
+    doc, _ = _run("s3_nestle_income_statement")
+    assert [_figures(li) for li in _bound(doc, NCI)] == [[Decimal(-221), Decimal(-290)]]
+    doc, _ = _run("s3_lucky_income_statement")
+    assert [_figures(li) for li in _bound(doc, NCI)] == [[Decimal(-7414072), Decimal(-7542230)]]
+
+
+def test_three_attributions_under_one_total_bind_the_first_only_on_the_hong_kong_set():
+    # HCLTech 2025-26 (sheets 374-375) prints the profit's, the OCI's and the total comprehensive
+    # income's attributions one after another (NCI 10, 4, 14). The Hong Kong set has no owners' line
+    # of its own; the owners' caption opens each next attribution.
+    doc, _ = _run("xr_hcltech_consolidated_income_statement_374",
+                  "xr_hcltech_consolidated_income_statement_375")
+    assert [_figures(li) for li in _bound(doc, NCI)] == [[Decimal(-10), Decimal(-9)]]
