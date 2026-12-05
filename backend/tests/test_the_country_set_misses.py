@@ -123,3 +123,15 @@ def test_the_letter_is_not_part_of_the_name():
         "net decrease in cash and cash equivalents"
     # A lower-case enumeration opening a caption is untouched.
     assert normalize_label("(a) Property, plant and equipment") == "a property plant and equipment"
+
+
+# ── a statement title matched by its first line ─────────────────────────────────────────────────
+
+def test_the_line_a_dangling_title_continues_on_is_no_oci_banner():
+    from tests.b2_page import read
+
+    # Astra International 2025 sheet 564 (parent entity): the classifier matched the title's first
+    # line, "STATEMENTS OF PROFIT OR LOSS AND".
+    items, _ = read("d_astra_2025_company_profit_or_loss", page_index=564)
+    revenue = next(li for li in items if li.source_label == "Net revenue")
+    assert revenue.section_hint is None

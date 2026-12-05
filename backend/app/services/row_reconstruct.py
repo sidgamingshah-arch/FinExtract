@@ -11084,6 +11084,10 @@ def _build_page_rows(words: list[Word], *, page_index: int, document_id: str | N
     seen_sections: set[str] = set()
     last_section_text: str | None = None
     memo_rows = 0
+    # A matched title that ends on a connective ("... PROFIT OR LOSS AND") goes on to the next line.
+    _dangle = re.search(r"\b(and|of|or)$", normalize_label(page_title or ""))
+    title_dangles = _dangle.group(1) if _dangle else ""
+    title_continues = False
     for row in rows:
         held, held_head = held_head, None
         above, held_line = held_line, None
@@ -11549,11 +11553,22 @@ def _build_page_rows(words: list[Word], *, page_index: int, document_id: str | N
                 # 20-F p164; "MEDIATEK INC. AND SUBSIDIARIES", MediaTek 2025 p10) became the section
                 # once the title no longer was, and Toyota's income statement rows were then swept
                 # into other operating expenses.
+                # fix-all r4 lane D — …AND THE LINE A DANGLING TITLE CONTINUES ON. The classifier
+                # matched Astra International's parent statement (2025, sheet 564) by its first
+                # line, "STATEMENTS OF PROFIT OR LOSS AND"; the second, "OTHER COMPREHENSIVE
+                # INCOME", is no part of that string, so it was read as the OCI banner and the
+                # company's revenue, costs, tax and profit were all placed in OCI.
+                continues_title = title_continues
+                title_continues = False
                 if (on_face and title_zone and not opens_on_restated_bottom_line
-                        and (_is_page_title(label_words, page_title)
+                        and (continues_title or _is_page_title(label_words, page_title)
                              or _STATEMENT_TITLE_LINE.match(caption)
                              or (heading and banner is None and not sub_head
                                  and not _ends_with_colon(label, steps)))):
+                    # The line that carries the title's last word, however its words were
+                    # ordered (Astra's bilingual line is read "OF PROFIT OR LOSS AND STATEMENTS").
+                    title_continues = (not continues_title and title_dangles
+                                       and title_dangles in normalize_label(label).split())
                     if log:
                         log(f"extract:page={page_index}:title_not_a_section({label[:60]!r})")
                     continue
