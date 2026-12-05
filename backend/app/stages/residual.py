@@ -1450,6 +1450,11 @@ def _reads_as_total(label: str) -> str | None:
 _PL_RESULT_CAPTION = re.compile(
     r"^\W*(?:[ivxl]{1,6}\W+|[a-h]\W+|\d{1,2}\W+)?"
     r"(?:(?:gross|operating|net)\s+\(?(?:profit|loss|income|earnings)\)?"
+    # fix-all r4 lane D: the preposition is looked for past the "/(loss)" spelling as well, which
+    # the optional group below could otherwise give back: 'Net income/(loss) from equity accounted
+    # investments' (Equinor 2025 sheet 77, OMV Petrom 2025 sheet 213) was refused as a printed result.
+    r"(?!(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?(?:\s*\(\s*loss\s*\))?"
+    r"\s+(?:on|from|of|in)\b(?!\s+(?:continuing\s+)?operations\b))"
     r"(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?(?:\s*\(\s*loss\s*\))?"
     r"(?!\s+(?:on|from|of|in)\b(?!\s+(?:continuing\s+)?operations\b))(?:\W|$)"
     r"|\(?(?:profit|loss|income|earnings)\)?(?:\s*/\s*\(?(?:profit|loss|income|earnings)\)?)?"

@@ -125,6 +125,22 @@ def test_the_letter_is_not_part_of_the_name():
     assert normalize_label("(a) Property, plant and equipment") == "a property plant and equipment"
 
 
+# ── the share of results of equity-accounted investments ────────────────────────────────────────
+
+def test_a_share_of_equity_accounted_results_is_a_part_of_the_profit():
+    # Equinor 2025 (sheet 77): 'Net income/(loss) from equity accounted investments' 18 / 49 within
+    # its revenues and other income; BHP 2026: 'Profit/(loss) from equity accounted investments,
+    # related impairments and expenses' 574 / 153 above 'Profit from operations'.
+    doc, _ = _run("d_equinor_2025_income_statement")
+    li = next(r for r in doc.line_items
+              if r.source_label == "Net income/(loss) from equity accounted investments")
+    assert li.canonical_key == "is_pl__other_operating_income"
+    doc, _ = _run("s3_bhp_income_statement")
+    li = next(r for r in doc.line_items if (r.source_label or "").startswith(
+        "Profit/(loss) from equity accounted investments"))
+    assert li.canonical_key and not li.canonical_key.startswith("engine_")
+
+
 # ── assets held for sale and the liabilities that go with them ──────────────────────────────────
 
 def test_held_for_sale_rows_are_current_assets_and_a_part_of_other_current_liabilities():

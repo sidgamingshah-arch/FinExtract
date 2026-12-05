@@ -10534,7 +10534,7 @@
    "route": "face",
    "exclude_hints": [
     "^\\s*total\\b",
-    "^\\s*(?:\\(?(?:profit|loss)\\)?(?:\\s*/\\s*\\(?(?:profit|loss)\\)?)?)\\s+(?:before|from|for|after)\\b(?!\\s+(?:the\\s+)?(?:sale|disposal|acquisition)s?\\b)",
+    "^\\s*(?:\\(?(?:profit|loss)\\)?(?:\\s*/\\s*\\(?(?:profit|loss)\\)?)?)\\s+(?:before|from|for|after)\\b(?!\\s+(?:the\\s+)?(?:(?:sale|disposal|acquisition)s?|equity[\\s-]accounted|associates?|joint\\s+ventures?)\\b)",
     "^\\s*(?:gross|operating|net)\\s+(?:profit|loss)\\b",
     "^\\s*(?:合计|合計|总计|總計|小计|小計)",
     "营业利润",
