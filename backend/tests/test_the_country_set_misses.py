@@ -60,3 +60,41 @@ def test_three_attributions_under_one_total_bind_the_first_only_on_the_hong_kong
     doc, _ = _run("xr_hcltech_consolidated_income_statement_374",
                   "xr_hcltech_consolidated_income_statement_375")
     assert [_figures(li) for li in _bound(doc, NCI)] == [[Decimal(-10), Decimal(-9)]]
+
+
+# ── a 2-up spread whose running head crosses the fold ────────────────────────────────────────────
+
+def test_a_spread_is_cut_at_its_fold_under_a_running_head_across_it():
+    from app.services import page_spread
+    from tests.b2_page import words
+
+    # Press Metal 2025 sheet 156 (the directors' report beside the statements of financial
+    # position): the section navigation crosses the fold at the top of the sheet.
+    assert abs(page_spread.gutter_x(words("d_pmetal_2025_sheet_156")) - 0.4975) < 0.01
+    # A narrow gap between two columns of one table is still no fold (Atlas Copco 2025 sheet 106).
+    assert abs(page_spread.gutter_x(words("s2_atlas_balance_sheet")) - 0.43) < 0.01
+
+
+def test_the_folio_under_the_running_head_leaves_the_group_and_company_band_readable():
+    from tests.b2_page import read
+
+    # Press Metal 2025 sheet 156, right half: 'SECTION 6: FINANCIAL STATEMENTS 311' a line below
+    # the navigation; 'Total assets' 19,185,412 / 16,634,211 (Group), 5,620,372 / 5,156,979 (Company).
+    items, logs = read("d_pmetal_2025_financial_position_half", page_index=156)
+    assert any("two_basis_header" in line for line in logs)
+    total = next(li for li in items if li.source_label == "Total assets")
+    got = sorted((ev.basis.value, ev.period_label, ev.value) for ev in total.values.values())
+    assert got == [("consolidated", "current", Decimal(19185412)),
+                   ("consolidated", "prior", Decimal(16634211)),
+                   ("standalone", "current", Decimal(5620372)),
+                   ("standalone", "prior", Decimal(5156979))]
+
+
+def test_the_titles_second_line_is_no_oci_banner():
+    from tests.b2_page import read
+
+    # Press Metal 2025 sheet 157, left half: "Statements of Profit or Loss and / Other Comprehensive
+    # Income" under the running header and its folio.
+    items, _ = read("d_pmetal_2025_profit_or_loss_half", page_index=157)
+    revenue = next(li for li in items if li.source_label == "Revenue")
+    assert revenue.section_hint is None

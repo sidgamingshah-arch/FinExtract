@@ -5219,6 +5219,13 @@ _FOLIO_FOOT = 0.9
 # off; Press Metal's and Singtel's Company columns were read as the Group's; and BHP's 128 kept a
 # phantom column of the titles' years alive, so every 2026 figure was filed under 2025.
 _FOLIO_HEAD = 0.1
+# fix-all r4 lane D — …COUNTED FROM THE TOP OF THE PAGE'S TEXT, not from the sheet's edge. A 2-up
+# spread half is read in the sheet's height, under the sheet's own head: Press Metal 2025 prints its
+# section navigation across the top of every spread sheet (y 0.02-0.03), and each half's running
+# header with its folio ("SECTION 6: FINANCIAL STATEMENTS 311", sheet 156) a line lower, ending at
+# y 0.11. Past the edge's tenth, the folio was the balance sheet's first figure, the Group | Company
+# band below it was never read, and every column was filed as the Company's.
+_TEXT_TOP: ContextVar[float] = ContextVar("text_top", default=0.0)
 # A folio stands apart from the running header it is printed with — farther than words are spaced
 # (BHP's "128" is 0.028 of the width from "BHP", Eni's "284" 0.019 from "ENI"), and a numbered
 # section title is not ("1 Consolidated Financial Statements": 0.005).
@@ -5287,7 +5294,7 @@ def _is_head_folio_row(tokens: list[Word], fmt=None) -> bool:
     """A row in the top tenth of the page that is the page's folio: a lone ungrouped integer of at
     most three digits, or one printed first or last on a running header, set apart from it, whose
     every other word is the page template's (years aside)."""
-    if not tokens or max(w.bbox.y1 for w in tokens) > _FOLIO_HEAD:
+    if not tokens or max(w.bbox.y1 for w in tokens) > _TEXT_TOP.get() + _FOLIO_HEAD:
         return False
     if _changing_header_with_its_folio(tokens, fmt):
         return True
@@ -10256,6 +10263,7 @@ def build_line_items(words: list[Word], **kwargs) -> tuple[list[LineItem], int]:
     token = _EQUITY_DATE_CAPTIONS.set(equity)
     chrome_token = _CHROME_WORDS.set(_chrome_word_set(kwargs.get("page_chrome")))
     index_token = _PAGE_INDEX.set(kwargs.get("page_index"))
+    top_token = _TEXT_TOP.set(min((w.bbox.y0 for w in words if (w.text or "").strip()), default=0.0))
     try:
         blocks = (_equity_entity_blocks(words, kwargs.get("number_format"),
                                         kwargs.get("page_fold", DETECT_FOLD))
@@ -10275,6 +10283,7 @@ def build_line_items(words: list[Word], **kwargs) -> tuple[list[LineItem], int]:
         return items, ordinal
     finally:
         _PAGE_INDEX.reset(index_token)
+        _TEXT_TOP.reset(top_token)
         _CHROME_WORDS.reset(chrome_token)
         _EQUITY_DATE_CAPTIONS.reset(token)
 
@@ -11081,7 +11090,13 @@ def _build_page_rows(words: list[Word], *, page_index: int, document_id: str | N
         label_words, note_ref, value_words = _scan_row(
             row, number_format, extract_note_refs=on_face, note_x=note_x)
         title_zone = not figures_seen
-        if value_words:
+        # fix-all r4 lane D — THE RUNNING HEADER'S FOLIO IS NOT THE PAGE'S FIRST FIGURE. Press Metal
+        # 2025 (sheet 157, left half) prints "SECTION 6: FINANCIAL STATEMENTS ... 313" over its
+        # title "Statements of Profit or Loss and / Other Comprehensive Income"; the folio ended the
+        # title zone, the title's second line was read as the OCI banner, and every row from
+        # Revenue down was placed in other comprehensive income.
+        if value_words and not (on_face and title_zone and _is_head_folio_row(
+                [w for w in row if w.text.strip()], number_format)):
             figures_seen = True
         if on_face and section and section != last_section_text:
             last_section_text = section

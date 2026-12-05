@@ -58,6 +58,10 @@ import re
 
 # The fold has to be a real space, not the gap between two columns of one table.
 _MIN_GUTTER = 0.025
+# The sheet's top and bottom margins, as a fraction of its height, and the band a binding leaves
+# between a spread's two pages once they are set aside (`gutter_x`).
+_MARGIN = 0.06
+_MIN_BOUND_GUTTER = 0.05
 # A spread's fold is near the middle. Binding is not printed dead centre on every filing, so the
 # band is generous — but a "gutter" at x=0.25 is a column break and this refuses it.
 _CENTRE_BAND = (0.40, 0.60)
@@ -163,8 +167,26 @@ def gutter_x(words) -> float | None:
     """
     if len(words) < 2 * _MIN_WORDS_PER_HALF:
         return None
-    candidates = [(b1 - b0, (b0 + b1) / 2) for b0, b1 in _empty_bands(words)
-                  if (b1 - b0) >= _MIN_GUTTER]
+    fold = _fold_among(words, words, _MIN_GUTTER)
+    if fold is not None:
+        return fold
+    # THE SHEET'S RUNNING HEAD AND FOOT DO NOT CLOSE A SPREAD'S FOLD. Press Metal 2025 prints its
+    # section navigation ("Effective Stewardship through Good Governance") across the top of every
+    # spread sheet, over the fold; no band was empty, so sheet 156 (the directors' report beside
+    # the statements of financial position) and sheet 157 (profit or loss beside changes in
+    # equity) were each read as one page, and neither the balance sheet nor the income statement
+    # was read at all. Asked again with the top and bottom margins left out, for a band as wide as
+    # a binding's two page margins (0.07 to 0.08 of the sheet there): a gap between two columns of
+    # one table is far narrower (Atlas Copco's parent balance sheet, sheet 150: 0.035), and the
+    # other tests are asked of every word as before.
+    body = [w for w in words if _MARGIN <= (w.bbox.y0 + w.bbox.y1) / 2 <= 1.0 - _MARGIN]
+    return _fold_among(words, body, _MIN_BOUND_GUTTER)
+
+
+def _fold_among(words, body, min_gutter: float) -> float | None:
+    """`gutter_x`'s fold: the widest band of `body` at least `min_gutter` wide that the tests pass."""
+    candidates = [(b1 - b0, (b0 + b1) / 2) for b0, b1 in _empty_bands(body)
+                  if (b1 - b0) >= min_gutter]
     if not candidates:
         return None
     # WIDEST FIRST. A spread's fold is the biggest empty space on the page; a narrow column break
